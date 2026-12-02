@@ -40,3 +40,4 @@
 {"ts": "2026-12-02T22:28:45Z", "actor": "Claude", "event": "advance", "ref": "T-002", "frm": "in-verify", "to": "in-progress", "why": "owner asked to tighten the pr URL check before merge (review lows)"}
 {"ts": "2026-12-02T22:29:32Z", "actor": "Claude", "event": "advance", "ref": "T-002", "frm": "in-progress", "to": "in-verify", "why": null}
 {"ts": "2026-12-02T22:30:28Z", "actor": "Claude", "event": "advance", "ref": "T-001", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-02T22:31:15Z", "actor": "Claude", "event": "review", "ref": "T-002", "result": "PASS"}
