@@ -53,3 +53,9 @@
 {"ts": "2026-12-02T22:42:09Z", "actor": "Claude", "event": "advance", "ref": "T-003", "frm": "open", "to": "in-progress", "why": null}
 {"ts": "2026-12-02T22:47:06Z", "actor": "Claude", "event": "advance", "ref": "T-003", "frm": "in-progress", "to": "in-verify", "why": null}
 {"ts": "2026-12-02T22:49:59Z", "actor": "Claude", "event": "review", "ref": "T-003", "result": "PASS"}
+{"ts": "2026-12-02T23:02:21Z", "actor": "Claude", "event": "advance", "ref": "T-003", "frm": "in-verify", "to": "in-pr", "why": "merged locally into claude/pensive-tesla-1bkdrq on the owner's chat word (no forge yet)"}
+{"ts": "2026-12-02T23:02:21Z", "actor": "Claude", "event": "advance", "ref": "T-003", "frm": "in-pr", "to": "done", "why": "merged into claude/pensive-tesla-1bkdrq; owner said 'merge T-003' in chat"}
+{"ts": "2026-12-02T23:02:21Z", "actor": "Claude", "event": "advance", "ref": "T-005", "frm": "open", "to": "blocked", "why": "deferred by the owner to a future wave (chat: \"we'll delay T-005 for a future wave\")"}
+{"ts": "2026-12-02T23:02:22Z", "actor": "Claude", "event": "new", "ref": "I-007", "type": "intake"}
+{"ts": "2026-12-02T23:02:26Z", "actor": "Claude", "event": "advance", "ref": "T-004", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-02T23:02:26Z", "actor": "Claude", "event": "advance", "ref": "T-006", "frm": "open", "to": "in-progress", "why": null}
