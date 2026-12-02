@@ -256,12 +256,43 @@ project or another plugin (`tracker = "./.yanf/adapters/linear.py"`), so
 adding Linear later doesn't touch the engine. Status mappings live in config,
 as in v0.
 
+### Code-host adapters (pull requests)
+
+Where pull requests live is configured separately from where issues live,
+because the two are often different (e.g. Jira issues, GitHub pull requests).
+`yanf.toml` sets `forge = "github" | "gitlab"` independently of `tracker`.
+
+| Operation | github | gitlab |
+|---|---|---|
+| `open_pr(task, base)` | `gh pr create` | `glab mr create` |
+| `stack_submit(tasks)` | `gh stack submit` (native stacked pull requests) | `glab stack sync` (stacked diffs) |
+| `stack_sync()` | `gh stack sync` / `gh stack rebase` | `glab stack sync` |
+| `pr_status(ref)` | `gh pr view --json` | `glab mr view` |
+
+One pull request per task. Dependent tasks are submitted as a stack, so each
+pull request shows only its own task's changes, and the host retargets the
+rest of the stack when the bottom one merges. `yanf deps` gives the stack
+order from `depends_on`.
+
+Native stacking isn't stable on either host yet: GitHub's `gh stack` is in
+preview and GitLab's `glab stack` is experimental. So:
+
+- `yanf forge preflight` detects whether native stacking is available.
+- **Fallback:** plain chained branches, with each pull request's base set to
+  its prerequisite's branch, plus a `yanf forge restack` script that
+  retargets and rebases after a merge.
+- GitLab's stacked diffs treat each diff as a single commit. The adapter
+  squashes each task's branch to one commit before syncing the stack.
+- **Merging stays with people.** Agents may submit and sync stacks; the
+  merge commands (`gh stack merge`, `gh pr merge`, `glab mr merge`) are
+  denied to agents by hook and permission rules.
+
 ## 8. Gates
 
 | Gate | Check | Enforcement |
 |---|---|---|
 | **PRD approval** | `yanf gate check prd/<name>`: approval recorded with a person's identity (tracker label or transition by a non-bot user; for markdown, `yanf gate approve` run by a person) | A `PreToolUse` hook denies agents `yanf gate approve *` and any edit that sets `approved_by`. Stages that consume `prd:approved` refuse to start otherwise. |
-| **Merge** | Pull request approved by a person | Branch protection on `main`. Permission deny rules plus a hook for `gh pr merge`, `git push * main`, `git push --force*`. |
+| **Merge** | Pull request approved by a person | Branch protection on `main`. Permission deny rules plus a hook for `gh pr merge`, `gh stack merge`, `glab mr merge`, `git push * main`, `git push --force*`. |
 | **Risk-based extras** | Tasks with `risk: high` also need plan approval and release approval | Same mechanism as PRD approval. Risk is set at plan time and can only be lowered by a person |
 | **Task scope** | Edits stay inside the task's `scope` globs | A `PreToolUse` hook on Edit/Write returns `ask` for paths outside scope, so an agent can't wander across the codebase unnoticed |
 | **Done means checked** | Build can't report done without a passing `yanf check` | A `SubagentStop` hook on the implementer role runs `yanf check` and blocks the stop on failure |
@@ -346,17 +377,17 @@ and the bash reporting scripts (ported to Python in the engine).
 | M0 | This design | Open questions answered |
 | M1 | Engine core: artifacts, schemas, `status/next/validate/new/advance`, lifecycle loader, `components`, `check`, `inbox`, `readiness`; markdown adapter; unit tests | `yanf` runs a full lifecycle by hand with no Claude; `readiness` scores a sample repo |
 | M2 | Conductor + `yanf-sdlc` default skills and roles (ported from ccpm); gate, scope and done-means-checked hooks; approval packets; PR review guide | `/yanf:run` takes a fixture from idea to pull request with both gates, touching you only through `yanf inbox` |
-| M3 | `github` and `jira` adapters (+ `jira-mcp`) | The same fixture syncs to each tracker |
+| M3 | `github` and `jira` tracker adapters (+ `jira-mcp`); `github` and `gitlab` code-host adapters with native stacking and the fallback | The same fixture syncs to each tracker; a three-task dependent epic ships as a stack on each host |
 | M4 | Scheduled PM loop; `maintenance` profile; `watch` stage | A daily digest arrives without anyone at the terminal; a low-risk bug goes to a pull request unprompted |
 | M5 | Fixture comparisons, variants + decisions, contracts, learnings, `tune`, `[[extend]]`, `discovery` profile | Two PRD writers can be compared on fixtures; a new role can be added with config alone; a stale rule is flagged and removed |
 
 ## 13. Open questions
 
 1. ~~Pull request granularity~~ **Decided:** one pull request per task,
-   because smaller pull requests are easier to review. A task that depends on
-   another task's unmerged work branches from that task's branch (a stacked
-   pull request); otherwise every task branches from `main`. Merging the last
-   task's pull request is what completes the epic.
+   because smaller pull requests are easier to review. Dependent tasks are
+   submitted as a native stack on GitHub or GitLab (see §7, code-host
+   adapters); independent tasks branch from `main`. Merging the last task's
+   pull request is what completes the epic.
 2. **Where the PM loop posts:** tracker, Slack, email, or a file in the repo?
 3. **Relationship to ccpm-jira:** YANF absorbs it (proposed: its Jira logic
    becomes the `jira` and `jira-mcp` adapters), or the fork stays separate?
