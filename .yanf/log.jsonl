@@ -1,3 +1,11 @@
 {"ts": "2026-12-02T19:19:51Z", "actor": "Claude", "event": "init", "tracker": "markdown"}
 {"ts": "2026-12-02T21:26:06Z", "actor": "Claude", "event": "role-new", "slot": "skill-author"}
 {"ts": "2026-12-02T21:26:06Z", "actor": "Claude", "event": "role-new", "slot": "harness-engineer"}
+{"ts": "2026-12-02T21:29:39Z", "actor": "Claude", "event": "new", "ref": "I-001", "type": "intake"}
+{"ts": "2026-12-02T21:29:39Z", "actor": "Claude", "event": "new", "ref": "I-002", "type": "intake"}
+{"ts": "2026-12-02T21:29:39Z", "actor": "Claude", "event": "new", "ref": "I-003", "type": "intake"}
+{"ts": "2026-12-02T21:29:40Z", "actor": "Claude", "event": "new", "ref": "I-004", "type": "intake"}
+{"ts": "2026-12-02T21:29:40Z", "actor": "Claude", "event": "advance", "ref": "I-001", "frm": "new", "to": "triaged", "why": "next milestone; unblocks Jira and GitHub users"}
+{"ts": "2026-12-02T21:29:40Z", "actor": "Claude", "event": "new", "ref": "prd/m3-trackers-forges", "type": "prd"}
+{"ts": "2026-12-02T21:29:40Z", "actor": "Claude", "event": "advance", "ref": "I-001", "frm": "triaged", "to": "promoted", "why": null}
+{"ts": "2026-12-02T21:41:07Z", "actor": "Claude", "event": "advance", "ref": "prd/m3-trackers-forges", "frm": "draft", "to": "in-review", "why": null}
