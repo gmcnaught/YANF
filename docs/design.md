@@ -109,6 +109,8 @@ from cron, CI or a terminal.
 | `yanf inbox` | Everything waiting on a person: approvals, pull requests to review, blocked tasks, failed verifies. The one place to look. Command line only for now; `--json` is the stable interface a future web view will read |
 | `yanf readiness` | Score the repo for agent work (docs, tests, feedback-loop time, error-message quality, module boundaries) and list fixes |
 | `yanf tune` | List rules and learnings with age and how often they fire; flag candidates to remove after a model change |
+| `yanf risk assess <task> [--diff]` | Apply risk rules and signals; report the floor for impact and likelihood and the resulting tier |
+| `yanf risk set <task> impact=… likelihood=… --why "…"` | Record a rating; raising is open to anyone, **lowering is human-only** |
 | `yanf discard <ref>` | Drop a task or prototype branch and mark its records discarded |
 
 Skills pre-approve the commands they use, e.g.
@@ -125,7 +127,7 @@ schemas defined in the engine:
 | intake item | `.yanf/intake/I-NNN.md` | source, kind (idea/bug), triage status |
 | PRD | `.yanf/prds/<name>.md` | status, approved_by, approved_at; required sections include acceptance criteria, failure behavior and a verification plan |
 | epic | `.yanf/epics/<name>/epic.md` | prd, status, tracker_ref |
-| task | `.yanf/epics/<name>/T-NNN.md` | status, depends_on, conflicts_with, parallel, tracker_ref, branch, `scope` (path globs it may edit), `risk` (low/medium/high) |
+| task | `.yanf/epics/<name>/T-NNN.md` | status, depends_on, conflicts_with, parallel, tracker_ref, branch, `scope` (path globs it may edit), `impact`, `likelihood`, `risk` (tier from the matrix), `risk_why` (§8.1) |
 | decision | `.yanf/epics/<name>/decisions/D-NNN.md` | the variants built, evidence for each, choice, chosen_by |
 | contract | `.yanf/contracts/<name>.md` | edge tests (end-to-end, load) and the commands that run them; outlives rewrites |
 | verify report | `.yanf/epics/<name>/updates/T-NNN/verify.md` | result PASS/FAIL, `yanf check` output, contract results, evidence links |
@@ -207,9 +209,7 @@ when = "prd.contested"
 count = 2
 role = "yanf-sdlc:reviewer"             # writes the decision artifact; a person picks
 
-# Risk-based autonomy: higher risk adds human checkpoints.
-[risk.high]
-extra_gates = ["approve-plan", "approve-release"]
+# Risk = impact × likelihood; see §8.1 for the full [risk] configuration.
 
 # Extension point: add a stage or step without editing the defaults.
 [[extend]]
@@ -298,7 +298,7 @@ preview and GitLab's `glab stack` is experimental. So:
 | **PRD approval** | `yanf gate check prd/<name>`: approval recorded with a person's identity (tracker label or transition by a non-bot user; for markdown, `yanf gate approve` run by a person) | A `PreToolUse` hook denies agents `yanf gate approve *` and any edit that sets `approved_by`. Stages that consume `prd:approved` refuse to start otherwise. |
 | **Merge** | Pull request approved by a person | Branch protection on `main`. Permission deny rules plus a hook for `gh pr merge`, `gh stack merge`, `glab mr merge`, `git push * main`, `git push --force*`. |
 | **Proposals** | Changes to plan, priority or scope are applied only after a person accepts them | A `PreToolUse` hook denies agents `yanf proposal accept *` and `yanf proposal reject *`; the PM loop's allowlist omits them as well |
-| **Risk-based extras** | Tasks with `risk: high` also need plan approval and release approval | Same mechanism as PRD approval. Risk is set at plan time and can only be lowered by a person |
+| **Risk-based extras** | Extra gates and requirements by risk tier (§8.1) | Same mechanism as PRD approval. Agents and scripts can only raise risk; only a person can lower it |
 | **Task scope** | Edits stay inside the task's `scope` globs | A `PreToolUse` hook on Edit/Write returns `ask` for paths outside scope, so an agent can't wander across the codebase unnoticed |
 | **Done means checked** | Build can't report done without a passing `yanf check` | A `SubagentStop` hook on the implementer role runs `yanf check` and blocks the stop on failure |
 
@@ -315,6 +315,95 @@ watching.
 The person approves in their own terminal (`yanf gate approve prd/x`) or in
 the tracker. Agents may *request* approval (comment, notify) and may *check*
 it, but never grant it.
+
+### 8.1 Risk: impact × likelihood
+
+Each task is rated on two axes, each `low`, `medium` or `high`:
+
+- **Impact:** how bad it would be if this change went wrong. Examples: who
+  is affected, whether data or money is involved, whether it can be undone,
+  how many other parts of the system depend on it.
+- **Likelihood:** how likely it is to go wrong. Examples: how large and
+  novel the change is, how well the touched code is tested, how often this
+  area has broken before.
+
+A matrix in `yanf.toml` turns the pair into a tier:
+
+| Impact ↓ / Likelihood → | low | medium | high |
+|---|---|---|---|
+| **high** | medium | high | high |
+| **medium** | low | medium | high |
+| **low** | low | low | medium |
+
+**The two axes call for different responses.** A tier says how much
+oversight a task needs; the axis says what kind:
+
+- **High likelihood** → more verification: more tests, contract tests,
+  build variants, a second reviewer.
+- **High impact** → less damage when it goes wrong: feature flag, staged
+  rollout, a rollback plan, a reversible migration.
+
+**Who rates it, and when**
+
+| When | How |
+|---|---|
+| **Plan** | `yanf risk assess T-NNN --json` (script) applies the project's rules and computes signals; this sets a **floor** for each axis. The architect role then rates impact and likelihood with a short rationale, never below the floor. |
+| **Verify** | `yanf risk assess T-NNN --diff` re-runs the rules against the actual diff. If the change touched more than planned, risk goes up, and the gates for the new tier apply before the pull request opens. |
+| **Anytime (person)** | `yanf risk set T-NNN impact=… likelihood=… --why "…"` records a person's rating. **Lowering is human-only** (hook-enforced, like approvals). Raising is allowed for anyone. |
+
+The rating, rationale and tier are stored on the task (`impact`,
+`likelihood`, `risk`, `risk_why`) and mirrored to the tracker (a
+`risk:high` label on GitHub; a label or custom field on Jira).
+
+**Signals the script computes**
+
+| Axis | Signal | Source |
+|---|---|---|
+| Impact | Touched paths match impact rules (auth, payments, migrations, public API, infrastructure) | `[[risk.impact_rule]]` globs |
+| Impact | Blast radius: how many modules depend on the touched code | Import graph or a configured module map |
+| Impact | Irreversible changes: schema migrations, deleting data, public API removal | Path rules + diff patterns |
+| Likelihood | Size of the planned or actual change | Task estimate, then the diff |
+| Likelihood | Touched code with no tests | `yanf check` coverage output, where available |
+| Likelihood | Area history: past failed verifies, reverts, bugs linked to this area | `.yanf/` records and git history |
+| Likelihood | Novelty: new dependency, first change in a module, contested design | Diff + PRD `contested` flag |
+
+**What each tier changes** (defaults, configurable)
+
+| Tier | Gates | Verification | Rollout | Runs unattended? |
+|---|---|---|---|---|
+| **low** | PRD + merge | Standard `yanf check` + AI reviewer | Normal | Yes; eligible for the `maintenance` profile |
+| **medium** | PRD + merge | + contract tests; + specialist reviewer for the matched impact rule (e.g. security for auth paths) | Rollback notes in the pull request | Yes, but not in `maintenance` |
+| **high** | PRD + **plan approval** + merge + **release approval** | + all of the above; variants if likelihood is high | Required feature flag or staged rollout if impact is high; rollback plan | No: one at a time, with plan approved first |
+
+**Configuration**
+
+```toml
+[risk.matrix]                      # rows = impact; columns = likelihood low, medium, high
+high   = ["medium", "high", "high"]
+medium = ["low",    "medium", "high"]
+low    = ["low",    "low",    "medium"]
+
+[[risk.impact_rule]]
+paths = ["src/auth/**", "src/payments/**"]
+min   = "high"
+why   = "security and money"
+reviewer = "local:security-reviewer"
+
+[[risk.impact_rule]]
+paths = ["migrations/**"]
+min   = "high"
+why   = "data changes are hard to undo"
+
+[[risk.likelihood_rule]]
+signal = "untested_paths"           # touched code with no tests
+min    = "medium"
+
+[risk.tier.high]
+extra_gates = ["approve-plan", "approve-release"]
+require     = ["rollback-plan"]
+require_if_impact_high = ["feature-flag-or-staged-rollout"]
+maintenance = false
+```
 
 ## 9. Runtime
 
@@ -361,7 +450,7 @@ The digest script computes facts only:
 The agent reads the JSON and only does what needs judgment:
 
 - **Triage:** idea or bug, duplicate or not, which epic or PRD it belongs to,
-  suggested risk level
+  suggested impact and likelihood (§8.1)
 - **Diagnosis:** why a task is stuck, from its progress log and verify report
 - **Grooming:** split a task that keeps failing verify, re-order after new
   information, close what's no longer relevant, add a learning when the same
@@ -507,9 +596,11 @@ and the bash reporting scripts (ported to Python in the engine).
 6. ~~Where `yanf inbox` lives~~ **Decided:** command line only for now. A
    web view can come later, built on `yanf inbox --json` so it needs no
    engine changes.
-7. **Risk levels:** who sets them, and what makes a task high-risk (auth,
-   data migrations, payments, public APIs)? Should certain paths always count
-   as high-risk?
+7. ~~Risk levels~~ **Decided:** risk is a matrix of impact × likelihood
+   (§8.1). Scripts set a floor from path rules and signals, the architect
+   role rates above it, verify re-checks against the actual diff, and only a
+   person can lower a rating. Each project defines its own path rules in
+   `yanf.toml`.
 8. **Watch stage:** what signals exist after merge (CI on main, deploy
    status, error rates), and which can a script read?
 
