@@ -1,12 +1,14 @@
 ---
 name: m3-trackers-forges
 title: Trackers and code hosts
-status: in-review
+status: approved
 created: 2026-12-02T21:29:40Z
-updated: 2026-12-02T21:41:07Z
-approved_by:
-approved_at:
+updated: 2026-12-02T21:55:25Z
+approved_by: gmcnaught
+approved_at: 2026-12-02T21:55:25Z
 intake: I-001
+approved_via: chat
+approved_quote: approve prd/m3-trackers-forges
 ---
 
 # PRD: Trackers and code hosts

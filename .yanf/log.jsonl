@@ -9,3 +9,4 @@
 {"ts": "2026-12-02T21:29:40Z", "actor": "Claude", "event": "new", "ref": "prd/m3-trackers-forges", "type": "prd"}
 {"ts": "2026-12-02T21:29:40Z", "actor": "Claude", "event": "advance", "ref": "I-001", "frm": "triaged", "to": "promoted", "why": null}
 {"ts": "2026-12-02T21:41:07Z", "actor": "Claude", "event": "advance", "ref": "prd/m3-trackers-forges", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-02T21:55:25Z", "actor": "Claude", "event": "gate-approve", "ref": "prd/m3-trackers-forges", "by": "gmcnaught", "via": "chat", "quote": "approve prd/m3-trackers-forges"}
