@@ -45,3 +45,8 @@
 {"ts": "2026-12-02T22:34:01Z", "actor": "Claude", "event": "advance", "ref": "T-001", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
 {"ts": "2026-12-02T22:37:07Z", "actor": "Claude", "event": "advance", "ref": "T-001", "frm": "in-progress", "to": "in-verify", "why": null}
 {"ts": "2026-12-02T22:40:21Z", "actor": "Claude", "event": "review", "ref": "T-001", "result": "PASS"}
+{"ts": "2026-12-02T22:41:59Z", "actor": "Claude", "event": "advance", "ref": "T-002", "frm": "in-verify", "to": "in-pr", "why": "merged locally into claude/pensive-tesla-1bkdrq on the owner's chat word (no forge yet)"}
+{"ts": "2026-12-02T22:41:59Z", "actor": "Claude", "event": "advance", "ref": "T-002", "frm": "in-pr", "to": "done", "why": "merged into claude/pensive-tesla-1bkdrq; owner said 'merge T-001 T-002' in chat"}
+{"ts": "2026-12-02T22:41:59Z", "actor": "Claude", "event": "advance", "ref": "T-001", "frm": "in-verify", "to": "in-pr", "why": "merged locally into claude/pensive-tesla-1bkdrq on the owner's chat word (no forge yet)"}
+{"ts": "2026-12-02T22:41:59Z", "actor": "Claude", "event": "advance", "ref": "T-001", "frm": "in-pr", "to": "done", "why": "merged into claude/pensive-tesla-1bkdrq; owner said 'merge T-001 T-002' in chat"}
+{"ts": "2026-12-02T22:42:04Z", "actor": "Claude", "event": "new", "ref": "I-006", "type": "intake"}
