@@ -252,8 +252,8 @@ class Tracker(Protocol):
 |---|---|
 | `markdown` | No-op: the local files are the record |
 | `github` | `gh` CLI via `subprocess` |
-| `jira` | Jira REST with an API token from the environment. Works unattended in scheduled sessions, where MCP connectors may not be available |
-| `jira-mcp` (optional) | For interactive use with the Atlassian connector. The script prints the operations as JSON, the agent performs them through MCP, then `yanf tracker record` saves the resulting keys. This is ccpm-jira's current approach |
+| `jira` | **ccpm-jira's approach:** the Atlassian MCP connector. The script prints the operations as JSON (create, comment, transition, with ADF bodies already built), the agent performs them through MCP, then `yanf tracker record` saves the resulting keys. Used interactively and in scheduled sessions; the scheduled task is granted the Atlassian connector |
+| `jira-rest` (optional) | Jira REST with an API token from the environment, for runs with no agent at all (CI, cron). Same operations, applied directly |
 
 Adapters are chosen in `yanf.toml` (`tracker = "jira"`) and can come from a
 project or another plugin (`tracker = "./.yanf/adapters/linear.py"`), so
@@ -479,7 +479,7 @@ and the bash reporting scripts (ported to Python in the engine).
 | M0 | This design | Open questions answered |
 | M1 | Engine core: artifacts, schemas, `status/next/validate/new/advance`, lifecycle loader, `components`, `check`, `inbox`, `readiness`; markdown adapter; unit tests | `yanf` runs a full lifecycle by hand with no Claude; `readiness` scores a sample repo |
 | M2 | Conductor + `yanf-sdlc` default skills and roles (ported from ccpm); gate, scope and done-means-checked hooks; approval packets; PR review guide | `/yanf:run` takes a fixture from idea to pull request with both gates, touching you only through `yanf inbox` |
-| M3 | `github` and `jira` tracker adapters (+ `jira-mcp`); `github` and `gitlab` code-host adapters with native stacking and the fallback | The same fixture syncs to each tracker; a three-task dependent epic ships as a stack on each host |
+| M3 | `github` and `jira` (MCP) tracker adapters, `jira-rest` optional; `github` and `gitlab` code-host adapters with native stacking and the fallback | The same fixture syncs to each tracker; a three-task dependent epic ships as a stack on each host |
 | M4 | Scheduled PM loop (§9.1): digest, triage, proposals, `pm commit`; `maintenance` profile; `watch` stage | A daily digest arrives without anyone at the terminal; the loop raises a proposal and can't apply it; a low-risk bug goes to a pull request unprompted |
 | M5 | Fixture comparisons, variants + decisions, contracts, learnings, `tune`, `[[extend]]`, `discovery` profile | Two PRD writers can be compared on fixtures; a new role can be added with config alone; a stale rule is flagged and removed |
 
@@ -495,10 +495,13 @@ and the bash reporting scripts (ported to Python in the engine).
    designated issue); with markdown only, to one rolling `yanf/pm` pull
    request. See §9.1. Slack or email could be added later as another
    digest destination.
-3. **Relationship to ccpm-jira:** YANF absorbs it (proposed: its Jira logic
-   becomes the `jira` and `jira-mcp` adapters), or the fork stays separate?
-4. **Python version:** 3.11+ gives `tomllib` in the standard library. Is that
-   fine for every machine you'll run this on?
+3. ~~Relationship to ccpm-jira~~ **Decided:** ccpm-jira stays as it is,
+   separate from YANF. YANF's `jira` adapter follows the same approach
+   (Atlassian MCP connector) and reuses its conventions: config fields, ADF
+   bodies, transition lookup, bug linking. `jira-rest` is only for runs with
+   no agent.
+4. ~~Python version~~ **Decided:** Python 3.11 or later, standard library
+   only.
 5. **Profiles:** are per-change profiles (`quick`, `full`) useful from day
    one, or later?
 6. ~~Where `yanf inbox` lives~~ **Decided:** command line only for now. A
