@@ -1,0 +1,207 @@
+"""`yanf forge open <task>`: push the task's branch and open its pull request.
+
+The pull request is based on the task's stack base (`lifecycle.stack_base`),
+titled `<T-NNN>: <title>`, with the `yanf packet` body. If one already exists
+for the branch it is recorded instead. Then `pr` is written and the task
+moves to `in-pr`.
+
+Order, and what each step may run:
+
+1. A PASS verify report (reads `.yanf/` only; no subprocess) -> `not-verified`.
+   A task already `in-pr` with `pr` set returns it here, after a read-only
+   preflight: no push, no write to the host.
+2. The `in-pr` preconditions (`lifecycle._preconditions`: a local read-only
+   `git diff`) -> `risk-raised`, `gated`.
+3. A clean worktree (local `git status`) -> `dirty`.
+4. Preflight, the first host call; then look up a pull request for the branch.
+5. Native stacking whose submit rewrites branches -> `needs-person`, before
+   any push. (GitLab's only native command, `glab stack sync`, does.)
+6. `hostcli.push`: the task's own branch, never forced. The only push.
+7. Create the pull request; or, with native stacking, run the driver's
+   non-rewriting submit (`gh stack submit`) and check that it moved no remote
+   branch: the task's branch must still be at the SHA just pushed and every
+   other branch where it was (else `needs-person`).
+8. Write `pr` and save, then `lifecycle.advance(..., "in-pr")`. `pr` is saved
+   first, so a refused advance still leaves the pull request recorded.
+
+A failure after the push leaves the task `in-verify`; a rerun pushes the same
+branch again (a no-op) and finds any pull request already opened.
+"""
+
+from .. import hostcli, lifecycle, log, packet, worktree
+from ..errors import YanfFail
+from ..output import Result
+from ..validate import _is_url
+from . import preflight
+from .gitlab import MAX_DESCRIPTION_BYTES
+
+BODY_LIMIT = 65_536  # GitHub's limit on a pull request body, in characters
+
+
+def run(repo, driver, task):
+    ref = task.ref
+    # 1. Verified: reads .yanf/ only.
+    report = repo.verify_for(ref)
+    if report is None or report.meta.get("result") != "PASS":
+        raise YanfFail(f"{ref} needs a passing verify report first (`yanf review record {ref} --verdict PASS`)",
+                       code="not-verified", ref=ref)
+    if task.status == "in-pr" and task.meta.get("pr"):
+        check = preflight(driver)
+        return _result(task, task.meta["pr"], created=False, base=lifecycle.stack_base(task, repo),
+                       stacking=check["stacking"], truncated=False, note="already open")
+    if task.status not in ("in-verify", "in-pr"):
+        raise YanfFail(f"{ref} is '{task.status}'; `yanf forge open` takes a task in in-verify",
+                       code="bad-state", ref=ref)
+    branch = task.meta.get("branch")
+    why = hostcli.push_refusal(repo.config, branch)
+    if why:
+        raise YanfFail(f"can't open a pull request for {ref}: {why}", code="unsafe-push", ref=ref)
+
+    # 2. Risk floors and plan approval (local read-only git diff).
+    lifecycle._preconditions(repo, task, task.status, "in-pr", None)
+
+    # 3. Nothing uncommitted would be left out of the pull request.
+    wt = repo.config.worktree_for(ref)
+    if wt.is_dir():
+        if not worktree.is_clean(wt):
+            raise YanfFail(f"{ref}'s worktree has uncommitted changes; commit or discard them first",
+                           code="dirty", ref=ref)
+        cwd = wt
+    else:
+        cwd = repo.config.root  # the worktree is gone: push the branch from the control checkout
+    base = lifecycle.stack_base(task, repo)
+    drv = type(driver)(cwd=str(cwd), clock=driver.clock)
+
+    # 4. The host: preflight, then any pull request already open for the branch.
+    check = preflight(drv)
+    existing = drv.find_pr(branch)
+    if existing and existing["state"] == "closed":
+        raise YanfFail(f"{ref}'s pull request {existing['url']} was closed; a person reopens it, or clears it "
+                       "and reruns `yanf forge open`", code="needs-person", ref=ref)
+    native = existing is None and check["stacking"] == "native"
+
+    # 5. Never run a native command that rewrites branches.
+    if native and drv.native_submit.rewrites:
+        cmd = drv.native_submit.command
+        raise YanfFail(f"{drv.name}'s native stack submit, `{cmd}`, rewrites branches (it force-pushes), so YANF "
+                       f"doesn't run it: a person runs `{cmd}` for {ref}, or turns native stacking off",
+                       code="needs-person", ref=ref)
+
+    # 6. The one push.
+    sha = _local_sha(cwd, branch, ref)
+    pushed = hostcli.push(repo.config, task, cwd)
+    if pushed.code != 0:
+        raise YanfFail(f"pushing {branch} failed: {(pushed.stderr or pushed.stdout).strip()}", code="push-failed",
+                       ref=ref)
+
+    # 7. Record, submit or create.
+    truncated = False
+    if existing:
+        url, created = existing["url"], False
+    elif native:
+        before = _remote_heads(cwd, ref)
+        drv.run_native(drv.native_submit)
+        _check_remote_unchanged(before, _remote_heads(cwd, ref), branch, sha, drv.native_submit.command, ref)
+        found = drv.find_pr(branch)
+        if not found:
+            raise YanfFail(f"`{drv.native_submit.command}` ran but no pull request exists for {branch}",
+                           code="host-error", ref=ref)
+        url, created = found["url"], True
+    else:
+        body, truncated = fit(packet.pr_body(repo, task), ref, BODY_LIMIT,
+                              max_bytes=MAX_DESCRIPTION_BYTES if drv.name == "gitlab" else None)
+        url = drv.create_pr(base, branch, f"{ref}: {task.meta.get('title')}", body)
+        created = True
+
+    # 8. Record, then advance.
+    url = hostcli.strip_url_credentials(str(url or ""))
+    if not _is_url(url):
+        raise YanfFail(f"the host gave {hostcli.redact(url)!r} as the pull request URL, which isn't one; "
+                       "nothing was recorded", code="host-error", ref=ref)
+    task = repo.get(ref)
+    task.meta["pr"] = url
+    task.save()
+    repo.invalidate()
+    log.record(repo.config, "forge-open", ref=ref, pr=url, created=created)
+    side = []
+    if task.status != "in-pr":
+        task, side = lifecycle.advance(repo, ref, "in-pr")
+    note = None
+    if existing and existing.get("base") and existing["base"] != base:
+        note = f"the existing pull request targets {existing['base']}, not {base}"
+    return _result(task, url, created=created, base=base, stacking=check["stacking"], truncated=truncated,
+                   note=note, side=side)
+
+
+def _result(task, url, created, base, stacking, truncated, note=None, side=()):
+    data = {"task": task.ref, "pr": url, "created": created, "reused": not created, "base": base,
+            "stacking": stacking, "status": task.status, "truncated": truncated, "side_effects": list(side)}
+
+    def render(r):
+        verb = "opened" if created else "recorded"
+        out = [f"{task.ref}: {verb} {url} (base {base}) · {task.status}"]
+        if truncated:
+            out.append(f"  ! the description was cut to fit; see `yanf packet {task.ref}`")
+        if note:
+            out.append(f"  ! {note}")
+        return "\n".join(out)
+
+    return Result(data=data, render=render, next=["yanf commit"] if created or side else [])
+
+
+def fit(body, ref, max_chars, max_bytes=None):
+    """`(body, cut)`: the body, or as many whole lines of it as fit with a note
+    pointing to `yanf packet <ref>`, within max_chars (and max_bytes)."""
+
+    def fits(text):
+        return len(text) <= max_chars and (max_bytes is None or len(text.encode("utf-8")) <= max_bytes)
+
+    if fits(body):
+        return body, False
+    note = (f"\n\n---\n_This description was cut to fit the host's limit. "
+            f"The full text: `yanf packet {ref}`._\n")
+    out = ""
+    for line in body.splitlines(keepends=True):
+        if not fits(out + line + note):
+            break
+        out += line
+    if not out:  # one line longer than the limit: cut it
+        first = body.splitlines()[0] if body else ""
+        lo, hi = 0, len(first)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            lo, hi = (mid, hi) if fits(first[:mid] + note) else (lo, mid - 1)
+        out = first[:lo]
+    return out.rstrip("\n") + note, True
+
+
+def _local_sha(cwd, branch, ref):
+    r = hostcli.run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}^{{commit}}"], cwd=cwd)
+    sha = r.stdout.strip()
+    if r.code != 0 or not sha:
+        raise YanfFail(f"branch {branch} doesn't exist locally", code="no-branch", ref=ref)
+    return sha
+
+
+def _remote_heads(cwd, ref):
+    r = hostcli.run(["git", "ls-remote", "--heads", "origin"], cwd=cwd)
+    if r.code != 0:
+        raise YanfFail(f"couldn't list origin's branches: {(r.stderr or r.stdout).strip()}", code="host-error",
+                       ref=ref)
+    heads = {}
+    for line in r.stdout.splitlines():
+        sha, _, name = line.partition("\t")
+        if name.startswith("refs/heads/"):
+            heads[name.removeprefix("refs/heads/")] = sha.strip()
+    return heads
+
+
+def _check_remote_unchanged(before, after, branch, sha, command, ref):
+    moved = sorted(b for b in set(before) | set(after) if before.get(b) != after.get(b))
+    if after.get(branch) != sha and branch not in moved:
+        moved.append(branch)
+    if moved:
+        raise YanfFail(f"`{command}` changed origin's branches ({', '.join(moved)}); {branch} should still be at "
+                       f"{sha[:12]}. YANF only pushes through its own push: a person checks the stack, and the "
+                       f"driver's declaration that `{command}` doesn't rewrite branches is wrong",
+                       code="needs-person", ref=ref)
