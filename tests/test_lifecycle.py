@@ -209,7 +209,7 @@ class IntakeAndStatusTest(ProjectTest):
 
     def test_unimplemented_tracker(self):
         cfg = self.tmp / "yanf.toml"
-        cfg.write_text(cfg.read_text().replace('tracker = "markdown"', 'tracker = "jira"'))
+        cfg.write_text(cfg.read_text().replace('tracker = "markdown"', 'tracker = "jira-rest"'))
         self.fails("tracker", "sync", code=2, error="not-implemented")
 
 
