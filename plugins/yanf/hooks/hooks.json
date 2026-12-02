@@ -1,0 +1,20 @@
+{
+  "description": "YANF guardrails: people approve and merge; done means checked; edits stay in scope.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/yanf\" hook pre-tool-use", "timeout": 30 }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/yanf\" hook subagent-stop", "timeout": 30 }
+        ]
+      }
+    ]
+  }
+}

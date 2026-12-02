@@ -9,9 +9,10 @@ what, and which component (skill / role / script) is bound to that stage. It
 never does the work itself.
 """
 
+import json
 import shutil
 
-from . import log
+from . import log, worktree
 from . import risk as risk_mod
 from .deps import blockers, conflicting_active
 from .errors import YanfFail
@@ -24,7 +25,7 @@ from .validate import validate_artifact
 # --------------------------------------------------------------------------
 
 
-def advance(repo, ref, to, why=None):
+def advance(repo, ref, to, why=None, allow_unchecked=False):
     art = repo.get(ref)
     schema = SCHEMAS[art.type]
     frm = art.status
@@ -52,7 +53,7 @@ def advance(repo, ref, to, why=None):
             ref=art.ref,
         )
 
-    _preconditions(repo, art, frm, to, why)
+    _preconditions(repo, art, frm, to, why, allow_unchecked)
 
     side = []
     art.meta["status"] = to
@@ -77,12 +78,17 @@ def advance(repo, ref, to, why=None):
         side += _archive_verify(repo, art)
     art.save()
     repo.invalidate()
-    log.record(repo.config, "advance", ref=art.ref, frm=frm, to=to, why=why)
+    log.record(repo.config, "advance", ref=art.ref, frm=frm, to=to, why=why,
+               **({"unchecked": True} if allow_unchecked and to == "in-verify" else {}))
+    if art.type == "task" and to in ("done", "discarded"):
+        note = worktree.remove(repo.config, art)
+        if note:
+            side.append(f"{art.ref}: {note}")
     side += _epic_rollup(repo, art)
     return repo.get(art.ref), side
 
 
-def _preconditions(repo, art, frm, to, why):
+def _preconditions(repo, art, frm, to, why, allow_unchecked=False):
     if art.type != "task":
         return
     if to == "blocked" and not why:
@@ -100,6 +106,15 @@ def _preconditions(repo, art, frm, to, why):
                 code="gated",
                 ref=art.ref,
             )
+    if to == "in-verify" and not allow_unchecked:
+        # Done means checked: the build must have passed `yanf check` since it started.
+        ev = check_evidence(art)
+        if ev is None or not ev.get("ok") or str(ev.get("ran_at", "")) < str(art.meta.get("updated", "")):
+            raise YanfFail(
+                "run `yanf check --task " + art.ref + "` and get it passing before handing over to verify",
+                code="not-checked",
+                ref=art.ref,
+            )
     if to == "in-pr":
         report = repo.verify_for(art.ref)
         if report is None or report.meta.get("result") != "PASS":
@@ -108,6 +123,23 @@ def _preconditions(repo, art, frm, to, why):
                 code="not-verified",
                 ref=art.ref,
             )
+
+
+def check_start(repo, task):
+    """Raise YanfFail if task can't move from open to in-progress now."""
+    _preconditions(repo, task, "open", "in-progress", None)
+    busy = conflicting_active(task, repo)
+    if busy:
+        raise YanfFail(f"conflicts with {', '.join(busy)}, which is still active", code="conflict", ref=task.ref)
+
+
+def check_evidence(task):
+    """The latest `yanf check --task` result saved for a task, or None."""
+    p = task.path.parent / "updates" / task.ref / "check.json"
+    try:
+        return json.loads(p.read_text()) if p.is_file() else None
+    except (OSError, ValueError):
+        return None
 
 
 def _task_side_effects(repo, art, frm, to, why):
@@ -247,13 +279,14 @@ def next_actions(repo):
             if _clashes(t, offered):
                 continue  # offered next time, once the conflicting task is done
             offered.append(t)
-            base = _stack_base(t, repo)
+            base = stack_base(t, repo)
             acts.append(_action(cfg, "build", t.ref, "ready to build", base=base))
         elif st == "in-verify":
             report = repo.verify_for(t.ref)
             if report is not None and report.meta.get("result") == "PASS":
                 if on("ship"):
-                    acts.append(_action(cfg, "ship", t.ref, "verified; open the pull request"))
+                    acts.append(_action(cfg, "ship", t.ref, "verified; open the pull request",
+                                        base=stack_base(t, repo)))
             elif on("verify"):
                 acts.append(_action(cfg, "verify", t.ref, "built; needs verify"))
 
@@ -270,13 +303,13 @@ def _clashes(task, others):
     return any(o.ref in mine or task.ref in set(o.meta.get("conflicts_with") or []) for o in others)
 
 
-def _stack_base(task, repo):
+def stack_base(task, repo):
     """Branch to build on: a prerequisite still in review (stacked PR), else main."""
     for d in task.meta.get("depends_on") or []:
         dep = repo.find(str(d))
         if dep is not None and dep.status == "in-pr" and dep.meta.get("branch"):
             return dep.meta["branch"]
-    return "main"
+    return repo.config.base_branch
 
 
 def open_tasks(repo):

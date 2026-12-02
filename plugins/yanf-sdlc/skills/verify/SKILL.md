@@ -1,0 +1,45 @@
+---
+name: verify
+description: Verify a built YANF task. Runs the checks, has the QA and review roles judge the change against its acceptance criteria, and records one PASS/FAIL verdict with a review guide. Use when `yanf next` offers a verify action, or as the brief for a reviewer or qa role step.
+argument-hint: "T-NNN"
+allowed-tools: Bash(yanf *), Bash(git -C *)
+---
+
+# Verify a task
+
+Task: `$ARGUMENTS`. The verify stage's steps come from `yanf.toml` (default:
+`yanf check`, then `qa`, then `reviewer`). The author never verifies its own
+work, so never dispatch the implementer here.
+
+## 1. Checks (script)
+
+`yanf check --task T-NNN --json`. It runs in the task's worktree. If it fails,
+the build wasn't done: `yanf advance T-NNN in-progress --why "checks fail: …"`
+and stop. A slow suite runs only when a step names it (`--suite qa`).
+
+## 2. Role steps
+
+Each role step dispatches the agent bound to its slot, with the task id, the
+worktree path, the base branch and this brief:
+
+> Verify T-NNN as the <slot> step. Read the task, the check evidence and the
+> diff (`git -C <worktree> diff <base>...HEAD`). Judge it against every
+> acceptance criterion; say which ones the evidence proves and which it
+> doesn't. Rank findings [high]/[medium]/[low] with file:line.
+
+- **Earlier steps** (e.g. `qa`) return findings as text. They don't record.
+- **The last step** (by default `reviewer`) gets the earlier findings in its
+  brief and records the one verdict, with a review guide for the person who
+  reviews the pull request:
+  ```
+  yanf review record T-NNN --verdict PASS|FAIL --summary "…" --finding "…" --guide "…"
+  ```
+- When two steps resolve to the same agent (the default `qa` and `reviewer`),
+  dispatch it once with both briefs: QA first, then review.
+
+## 3. After the verdict
+
+- PASS: the conductor runs ship next.
+- FAIL: `yanf review record` moved the task back to in-progress. The conductor
+  sends the findings to the implementer (resume the build in the same worktree).
+  After three failures the task shows in `yanf inbox`; stop on it.

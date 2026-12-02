@@ -20,11 +20,17 @@ pull request; components do the rest.
 
 ## Status
 
-**M1 (engine core) is done**: artifacts and contracts, `status`, `next`,
-`validate`, `new`, `advance`, `gate`, `deps`, `components`, `check`, `inbox`,
-`readiness`, `review`, and the markdown tracker. A full lifecycle runs by hand
-with no Claude involved. Next is M2: the conductor skill, default roles and
-gate hooks. See the milestones in [docs/design.md](docs/design.md).
+**M2 is done.** `/yanf:run` takes an idea to a pull request with Claude Code:
+- the conductor skill
+- the default roles: Senior Product Manager, Software Architect, Principal
+  Reviewer and Implementer
+- stage and practice skills
+- one git worktree per task
+- approval packets and PR bodies with a review guide
+- hooks that keep approvals, merges and skipped checks with people
+
+The engine (M1) still runs a whole lifecycle by hand with no Claude. Next is
+M2.5: YANF building itself. See the milestones in [docs/design.md](docs/design.md).
 
 ## Try it
 
@@ -39,12 +45,17 @@ yanf readiness
 
 Then follow [A lifecycle by hand](docs/cli.md#a-lifecycle-by-hand).
 
-As a Claude Code plugin (puts `yanf` on the Bash tool's PATH):
+As Claude Code plugins:
 
 ```
 /plugin marketplace add gmcnaught/yanf
-/plugin install yanf@yanf
+/plugin install yanf@yanf          # engine on PATH, /yanf:run, /yanf:init, hooks
+/plugin install yanf-sdlc@yanf     # default roles and stage skills
 ```
+
+Then `/yanf:init` in your project, add an idea (`yanf new intake "…"`) and
+`/yanf:run`. You approve PRDs and high-risk plans with `yanf gate approve` in
+your own terminal, and merge the pull requests.
 
 ## Layout
 
@@ -52,8 +63,11 @@ As a Claude Code plugin (puts `yanf` on the Bash tool's PATH):
 |---|---|
 | `plugins/yanf/bin/yanf` | Entry point |
 | `plugins/yanf/lib/yanf/` | The engine (standard library only) |
+| `plugins/yanf/hooks/hooks.json` | Guardrail hooks (`yanf hook …`) |
+| `plugins/yanf/skills/` | `/yanf:run` (conductor) and `/yanf:init` |
 | `plugins/yanf/templates/yanf.toml` | Default lifecycle composition |
-| `tests/` | Test suite |
+| `plugins/yanf-sdlc/` | Default roles (`agents/`), stage and practice skills (`skills/`) |
+| `tests/` | Test suite; `tests/e2e/` builds a fixture for runs with Claude |
 | `docs/design.md` | Design |
 | `docs/habits.md` | Habits YANF is built around |
 | `docs/cli.md` | Command reference |

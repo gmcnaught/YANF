@@ -12,7 +12,8 @@ from pathlib import Path
 from . import __version__
 from . import check as check_mod
 from . import components as components_mod
-from . import gates, inbox as inbox_mod, lifecycle, log, readiness as readiness_mod
+from . import gates, hooks as hooks_mod, inbox as inbox_mod, lifecycle, log, readiness as readiness_mod
+from . import packet as packet_mod, roles as roles_mod, worktree as worktree_mod
 from . import risk as risk_mod
 from .artifacts import Repo, normalize_ref
 from .config import CONFIG_NAME, STATE_DIR, Config, find_root, template_path
@@ -64,7 +65,7 @@ def cmd_init(args):
         created.append(f"{STATE_DIR}/{d}/")
     gi = state / ".gitignore"
     if not gi.exists():
-        gi.write_text("cache/\n")
+        gi.write_text("cache/\nworktrees/\n")
         created.append(f"{STATE_DIR}/.gitignore")
     cfg = Config.load(root)
     log.record(cfg, "init", tracker=cfg.tracker)
@@ -241,7 +242,8 @@ def cmd_next(args):
 
 def cmd_advance(args):
     repo = _repo(args)
-    art, side = lifecycle.advance(repo, normalize_ref(args.ref), args.status, args.why)
+    art, side = lifecycle.advance(repo, normalize_ref(args.ref), args.status, args.why,
+                                  allow_unchecked=args.allow_unchecked)
     return Result(
         data={**art.summary(), "side_effects": side},
         render=lambda r: f"{art.ref} → {art.status}" + "".join(f"\n  · {s}" for s in side),
@@ -277,6 +279,32 @@ def cmd_deps(args):
     return Result(data={"epic": epic.ref, "waves": w, "order": order}, render=render)
 
 
+def cmd_start(args):
+    """Start building a task: its own worktree and branch, then in-progress."""
+    repo = _repo(args)
+    task = repo.get(normalize_ref(args.task))
+    if task.type != "task":
+        raise YanfFail(f"{task.ref} is not a task", code="bad-type", ref=task.ref)
+    if task.status not in ("open", "in-progress"):
+        raise YanfFail(f"{task.ref} is '{task.status}'; only open tasks can be started", code="bad-state",
+                       ref=task.ref)
+    if task.status == "open":
+        lifecycle.check_start(repo, task)
+    base = args.base or lifecycle.stack_base(task, repo)
+    path, created = worktree_mod.create(repo.config, task, base)
+    side = []
+    if task.status == "open":
+        task, side = lifecycle.advance(repo, task.ref, "in-progress")
+    data = {**task.summary(), "worktree": str(path), "branch": task.meta.get("branch"), "base": base,
+            "created": created, "side_effects": side}
+    return Result(
+        data=data,
+        next=[f"cd {path}", f"build, then: yanf check --task {task.ref}", f"yanf advance {task.ref} in-verify"],
+        render=lambda r: (f"{task.ref} in-progress on {data['branch']} (from {base})\n"
+                          f"  worktree: {path}{'' if created else ' (reused)'}"),
+    )
+
+
 # ---------------------------------------------------------------------------
 # components / check / inbox / readiness
 
@@ -309,10 +337,16 @@ def cmd_components(args):
 
 def cmd_check(args):
     repo = _repo(args)
-    rep = check_mod.run(repo.config, suite=args.suite, only=as_list(args.only) or None, cwd=args.cwd)
+    task = repo.get(normalize_ref(args.task)) if args.task else None
+    cwd = args.cwd
+    if cwd is None and task is not None and repo.config.worktree_for(task.ref).is_dir():
+        cwd = str(repo.config.worktree_for(task.ref))  # check the task's code, wherever yanf is run from
+    if cwd is None:
+        cwd = str(repo.config.work_dir)
+    rep = check_mod.run(repo.config, suite=args.suite, only=as_list(args.only) or None, cwd=cwd)
+    rep["cwd"] = cwd
     saved = None
-    if args.task:
-        task = repo.get(normalize_ref(args.task))
+    if task is not None:
         saved = _rel(repo, check_mod.save_for_task(repo, task, rep))
         rep["saved_to"] = saved
 
@@ -404,6 +438,8 @@ def cmd_review(args):
             "check_evidence": _rel(repo, evidence) if evidence.is_file() else None,
             "checks_passed": check_ok, "unchecked": bool(args.allow_unchecked and check_ok is not True)}
     body = TEMPLATES["verify"].format(task=task.ref, result=verdict, summary=args.summary or "", findings=findings)
+    if args.guide:
+        body = body.rstrip("\n") + "\n\n## Review Guide\n\n" + "\n".join(f"- {g}" for g in args.guide) + "\n"
     art = repo.create("verify", f"verify/{task.ref}", path, meta, body)
     log.record(repo.config, "review", ref=task.ref, result=verdict)
     side = []
@@ -413,6 +449,32 @@ def cmd_review(args):
     nxt = [f"yanf advance {task.ref} in-pr"] if verdict == "PASS" else [f"fix, then yanf advance {task.ref} in-verify"]
     return Result(data={**art.summary(), "side_effects": side}, next=nxt,
                   render=lambda r: f"Recorded {verdict} for {task.ref}" + "".join(f"\n  · {s}" for s in side))
+
+
+def cmd_packet(args):
+    repo = _repo(args)
+    kind, text = packet_mod.build(repo, normalize_ref(args.ref))
+    return Result(data={"ref": normalize_ref(args.ref), "kind": kind, "markdown": text}, render=lambda r: text)
+
+
+def cmd_role(args):
+    cfg = Config.load(find_root(getattr(args, "root", None)))
+    out = roles_mod.new(cfg, args.slot, args.description)
+    return Result(
+        data=out,
+        next=[f"write the charter in {out['agent']}", f"fill in {out['skill']}",
+              f"bind it to a stage in yanf.toml (role = \"{out['slot']}\")", "yanf components"],
+        render=lambda r: f"Role {out['slot']}: {out['agent']}, {out['skill']}\n  yanf.toml [roles]: {out['binding']}",
+    )
+
+
+def cmd_hook(args):
+    """Claude Code hook entry point. Prints raw hook JSON, not a Result (see CLAUDE.md)."""
+    payload = hooks_mod.read_payload(sys.stdin)
+    out, code = hooks_mod.handle(args.event, payload)
+    if out is not None:
+        sys.stdout.write(json.dumps(out) + "\n")
+    return code
 
 
 def cmd_tracker(args):
@@ -454,6 +516,7 @@ COMMANDS = {
     "next": cmd_next, "advance": cmd_advance, "gate": cmd_gate, "deps": cmd_deps,
     "components": cmd_components, "check": cmd_check, "inbox": cmd_inbox, "readiness": cmd_readiness,
     "review": cmd_review, "tracker": cmd_tracker, "log": cmd_log,
+    "start": cmd_start, "packet": cmd_packet, "role": cmd_role, "hook": cmd_hook,
 }
 
 
@@ -512,6 +575,8 @@ def build_parser():
     s.add_argument("ref")
     s.add_argument("status")
     s.add_argument("--why")
+    s.add_argument("--allow-unchecked", action="store_true",
+                   help="enter in-verify without passing check evidence (people only; logged)")
 
     s = sub.add_parser("gate", parents=[common], help="check or grant a human approval")
     s.add_argument("action", choices=["check", "approve"])
@@ -521,13 +586,17 @@ def build_parser():
     s = sub.add_parser("deps", parents=[common], help="dependency waves for an epic")
     s.add_argument("epic")
 
+    s = sub.add_parser("start", parents=[common], help="create a task's worktree and branch; mark it in-progress")
+    s.add_argument("task")
+    s.add_argument("--base", help="branch to start from (default: a stacked prerequisite, else the base branch)")
+
     sub.add_parser("components", parents=[common], help="what each stage runs; check bindings")
 
     s = sub.add_parser("check", parents=[common], help="run the [feedback] checks")
     s.add_argument("--suite", default="default")
     s.add_argument("--only", help="comma-separated check names")
     s.add_argument("--task", help="save results with this task as verify evidence")
-    s.add_argument("--cwd", help="run in this directory (e.g. a task worktree)")
+    s.add_argument("--cwd", help="run in this directory (default: the task's worktree, else where yanf runs)")
 
     sub.add_parser("inbox", parents=[common], help="everything waiting on a person")
 
@@ -542,6 +611,19 @@ def build_parser():
     r.add_argument("--summary")
     r.add_argument("--finding", action="append")
     r.add_argument("--allow-unchecked", action="store_true")
+    r.add_argument("--guide", action="append", help="where a human reviewer should look first (repeatable)")
+
+    s = sub.add_parser("packet", parents=[common], help="approval packet or pull request body for an artifact")
+    s.add_argument("ref")
+
+    s = sub.add_parser("role", parents=[common], help="project-specific roles")
+    rsub = s.add_subparsers(dest="action", required=True)
+    r = rsub.add_parser("new", parents=[common], help="scaffold an agent and practice skill; bind the slot")
+    r.add_argument("slot")
+    r.add_argument("--description")
+
+    s = sub.add_parser("hook", help="Claude Code hook handler (reads hook JSON on stdin)")
+    s.add_argument("event", choices=["pre-tool-use", "subagent-stop"])
 
     s = sub.add_parser("tracker", parents=[common], help="tracker adapter operations")
     s.add_argument("action", choices=["preflight", "sync"])
@@ -554,6 +636,8 @@ def build_parser():
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "hook":
+        return cmd_hook(args)
     as_json = getattr(args, "json", False)
     try:
         result = COMMANDS[args.command](args)

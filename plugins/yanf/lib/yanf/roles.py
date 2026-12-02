@@ -1,0 +1,79 @@
+"""Project-specific roles: `yanf role new <slot>` (design §3.2)."""
+
+import re
+
+from . import log
+from .errors import YanfFail
+from .util import check_name
+
+AGENT_TEMPLATE = """---
+name: {slot}
+description: {description}
+tools: Read, Grep, Glob, Bash
+skills: [practice-{slot}]
+---
+
+# {title}
+
+## Charter
+<!-- What this role owns, in one paragraph. -->
+
+## Produces
+<!-- Which artifacts or records it writes, and through which yanf commands. -->
+
+## Never
+<!-- What it must not do. Hooks enforce the hard limits; list the rest here. -->
+"""
+
+SKILL_TEMPLATE = """---
+name: practice-{slot}
+description: Working knowledge for the {slot} role in this project. Use when acting as {slot}.
+---
+
+# Practice: {title}
+
+## Checklist
+- [ ]
+
+## Project conventions
+<!-- What's specific to this codebase. -->
+"""
+
+
+def new(config, slot, description=None):
+    check_name(slot, "role slot")
+    root = config.root
+    agent = root / ".claude" / "agents" / f"{slot}.md"
+    skill = root / ".claude" / "skills" / f"practice-{slot}" / "SKILL.md"
+    cfg_path = root / "yanf.toml"
+    if slot in config.roles:
+        raise YanfFail(f"role slot '{slot}' already exists (bound to {config.roles[slot]})", code="exists")
+    for p in (agent, skill):
+        if p.exists():
+            raise YanfFail(f"{p.relative_to(root)} already exists", code="exists")
+    title = slot.replace("-", " ").title()
+    desc = description or f"{title} for this project. Use for work in the {slot} role."
+    agent.parent.mkdir(parents=True, exist_ok=True)
+    skill.parent.mkdir(parents=True, exist_ok=True)
+    agent.write_text(AGENT_TEMPLATE.format(slot=slot, title=title, description=desc), encoding="utf-8")
+    skill.write_text(SKILL_TEMPLATE.format(slot=slot, title=title), encoding="utf-8")
+
+    text = cfg_path.read_text(encoding="utf-8")
+    line = f'{slot} = "local:{slot}"'
+    m = re.search(r"^\[roles\][^\n]*\n", text, re.M)
+    if m:
+        # Insert at the end of the [roles] table (before the next table or EOF).
+        nxt = re.search(r"^\[", text[m.end():], re.M)
+        at = m.end() + (nxt.start() if nxt else len(text) - m.end())
+        before = text[:at].rstrip("\n") + "\n"
+        text = before + line + "\n" + ("\n" if nxt else "") + text[at:].lstrip("\n")
+    else:
+        text = text.rstrip("\n") + f"\n\n[roles]\n{line}\n"
+    cfg_path.write_text(text, encoding="utf-8")
+    log.record(config, "role-new", slot=slot)
+    return {
+        "slot": slot,
+        "agent": str(agent.relative_to(root)),
+        "skill": str(skill.relative_to(root)),
+        "binding": line,
+    }

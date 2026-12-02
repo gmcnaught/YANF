@@ -7,7 +7,7 @@ tracker = "markdown"
 forge = "github"
 
 [lifecycle]
-stages = ["intake", "define", "plan", "sync", "build", "verify", "ship", "learn"]
+stages = ["intake", "define", "plan", "sync", "build", "verify", "ship"]  # "learn" arrives in M5
 
 # Role slots. Stages name a slot; this table binds each slot to an agent.
 # Values: "plugin:agent", "local:<name>" (.claude/agents/<name>.md), or a built-in
@@ -42,18 +42,20 @@ script = "yanf tracker sync"
 
 [stage.build]
 per      = "task"
-skill    = "superpowers:subagent-driven-development"
-fallback = { skill = "yanf-sdlc:build" }
+skill    = "yanf-sdlc:build"
+# Swap in another build skill here (e.g. "superpowers:subagent-driven-development").
+# Whatever runs must work in `yanf start`'s worktree and pass `yanf check --task` before in-verify.
 role     = "implementer"
 consumes = ["task:open"]
 produces = ["branch"]
 
 [stage.verify]
 per      = "task"
+# Role steps return findings; the last one records the verdict (yanf-sdlc:verify).
 steps    = [
   { script = "yanf check" },
-  { role = "reviewer" },
   { role = "qa" },
+  { role = "reviewer" },
 ]
 produces = ["verify"]
 
@@ -61,9 +63,6 @@ produces = ["verify"]
 per   = "task"
 skill = "yanf-sdlc:open-pr"
 gate  = "human-merge"
-
-[stage.learn]
-skill = "yanf-sdlc:learn"
 
 # Feedback loop: every check a person would run, runnable by agents.
 # String values are checks in the default suite; [feedback.suites.<name>] adds suites.

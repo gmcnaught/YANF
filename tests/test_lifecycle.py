@@ -1,4 +1,5 @@
 import json
+import os
 
 import helpers
 from helpers import ProjectTest
@@ -102,13 +103,15 @@ class BuildToShipTest(ProjectTest):
         self.fails("advance", "T-002", "in-progress", error="blocked-by-deps")
         self.ok("advance", "T-001", "in-progress")
         self.assertEqual(self.ok("show", "epic/login")["status"], "in-progress")
+        # Done means checked: no hand-over to verify without a passing check.
+        self.fails("advance", "T-001", "in-verify", error="not-checked")
+        self.ok("check", "--task", "T-001")
         self.ok("advance", "T-001", "in-verify")
         self.assertEqual(self.stages(), [("verify", "T-001")])
-        self.fails("review", "record", "T-001", "--verdict", "PASS", error="not-checked")
         self.fails("advance", "T-001", "in-pr", error="not-verified")
-        self.ok("check", "--task", "T-001")
         self.ok("review", "record", "T-001", "--verdict", "pass")
         self.assertEqual(self.stages(), [("ship", "T-001")])
+        self.assertEqual(self.ok("next")[0]["base"], "main")
         self.ok("advance", "T-001", "in-pr")
         # The dependent task can now build, stacked on T-001's branch.
         acts = self.ok("next")
@@ -117,11 +120,18 @@ class BuildToShipTest(ProjectTest):
         self.assertEqual(self.ok("next")[0]["base"], "main")
 
     def test_failed_verify_goes_back_and_archives(self):
+        os.environ["YANF_NOW"] = "2026-01-01T00:00:00Z"
         self.ok("advance", "T-001", "in-progress")
+        self.ok("check", "--task", "T-001")
         self.ok("advance", "T-001", "in-verify")
+        os.environ["YANF_NOW"] = "2026-01-01T01:00:00Z"
         d = self.ok("review", "record", "T-001", "--verdict", "FAIL", "--finding", "missing test")
         self.assertTrue(any("in-progress" in s for s in d["side_effects"]))
         self.assertEqual(self.ok("show", "T-001")["status"], "in-progress")
+        # The old check predates the fixes, so it doesn't count.
+        self.fails("advance", "T-001", "in-verify", error="not-checked")
+        os.environ["YANF_NOW"] = "2026-01-01T02:00:00Z"
+        self.ok("check", "--task", "T-001")
         self.ok("advance", "T-001", "in-verify")
         upd = self.tmp / ".yanf/epics/login/updates/T-001"
         self.assertTrue((upd / "verify-1.md").is_file())
@@ -130,12 +140,20 @@ class BuildToShipTest(ProjectTest):
     def test_epic_rolls_up_to_done(self):
         for t in ("T-001", "T-002"):
             self.ok("advance", t, "discarded" if t == "T-002" else "in-progress")
-        self.ok("advance", "T-001", "in-verify")
         self.ok("check", "--task", "T-001")
+        self.ok("advance", "T-001", "in-verify")
         self.ok("review", "record", "T-001", "--verdict", "PASS")
         self.ok("advance", "T-001", "in-pr")
         d = self.ok("advance", "T-001", "done")
         self.assertIn("epic/login: in-progress → done", d["side_effects"])
+
+    def test_failing_check_blocks_verify_unless_a_person_allows(self):
+        self.set_feedback('lint = "false"')
+        self.ok("advance", "T-001", "in-progress")
+        self.fails("check", "--task", "T-001")
+        self.fails("advance", "T-001", "in-verify", error="not-checked")
+        self.ok("advance", "T-001", "in-verify", "--allow-unchecked")
+        self.assertTrue(self.ok("log", "--limit", "1")[-1].get("unchecked"))
 
     def test_bad_transition_and_blocked_reason(self):
         self.fails("advance", "T-001", "done", error="bad-transition")

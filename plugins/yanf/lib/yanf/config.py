@@ -1,6 +1,7 @@
 """Locate the project and load yanf.toml."""
 
 import os
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -21,11 +22,21 @@ def template_path():
 
 
 def find_root(start=None):
-    """Walk up from start (or cwd, or YANF_ROOT) to the directory holding yanf.toml."""
-    env = os.environ.get("YANF_ROOT")
-    here = Path(start or env or os.getcwd()).resolve()
+    """Find the project's control checkout: the directory holding yanf.toml.
+
+    An explicit start (--root) or YANF_ROOT is used as given. Otherwise yanf
+    walks up from the current directory, and if that lands in a linked git
+    worktree (such as a task worktree under .yanf/worktrees/), it redirects to
+    the main checkout, so every worktree shares one copy of the lifecycle state.
+    """
+    explicit = start or os.environ.get("YANF_ROOT")
+    here = Path(explicit or os.getcwd()).resolve()
     for d in [here, *here.parents]:
         if (d / CONFIG_NAME).is_file():
+            if not explicit:
+                main = main_worktree(d)
+                if main is not None and main != d and (main / CONFIG_NAME).is_file():
+                    return main
             return d
     raise YanfError(
         f"no {CONFIG_NAME} found in {here} or any parent directory; run `yanf init` first",
@@ -33,10 +44,38 @@ def find_root(start=None):
     )
 
 
+def _git(cwd, *args):
+    try:
+        p = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return p.stdout.strip() if p.returncode == 0 else None
+
+
+def main_worktree(d):
+    """If d is inside a linked git worktree, return the main worktree's path."""
+    out = _git(d, "rev-parse", "--path-format=absolute", "--git-common-dir", "--git-dir")
+    if not out:
+        return None
+    lines = out.splitlines()
+    if len(lines) != 2 or lines[0] == lines[1]:
+        return None
+    return Path(lines[0]).parent.resolve()
+
+
+def toplevel(d):
+    out = _git(d, "rev-parse", "--show-toplevel")
+    return Path(out).resolve() if out else None
+
+
 class Config:
     def __init__(self, root, raw):
         self.root = Path(root)
         self.raw = raw
+        # Where the command was invoked from: a task worktree, or the root itself.
+        # Checks run here; state is always read and written under root.
+        cwd_top = toplevel(os.getcwd())
+        self.work_dir = cwd_top if cwd_top and main_worktree(cwd_top) == self.root else self.root
 
     @classmethod
     def load(cls, root):
@@ -85,6 +124,27 @@ class Config:
     def risk_matrix(self):
         m = self.raw.get("risk", {}).get("matrix")
         return m if m else DEFAULT_MATRIX
+
+    @property
+    def worktrees_dir(self):
+        return self.state_dir / "worktrees"
+
+    def worktree_for(self, task_id):
+        return self.worktrees_dir / task_id
+
+    @property
+    def base_branch(self):
+        """Default branch to build on: [git].base, else origin/HEAD, else main/master."""
+        configured = self.raw.get("git", {}).get("base")
+        if configured:
+            return configured
+        head = _git(self.root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+        if head and "/" in head:
+            return head.split("/", 1)[1]
+        for name in ("main", "master"):
+            if _git(self.root, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}") is not None:
+                return name
+        return _git(self.root, "branch", "--show-current") or "main"
 
     @property
     def stale_days(self):

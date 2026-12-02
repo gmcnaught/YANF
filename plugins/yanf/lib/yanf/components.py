@@ -14,7 +14,7 @@ from .config import BUILTIN_AGENTS
 # Commands a stage may bind as a script. Kept in sync with cli.COMMANDS by a test.
 KNOWN_SCRIPTS = {
     "init", "new", "show", "validate", "status", "next", "advance", "gate", "deps", "components",
-    "check", "inbox", "readiness", "review", "tracker", "log",
+    "check", "inbox", "readiness", "review", "tracker", "log", "start", "packet", "role", "hook",
 }
 # Planned commands: bindings to them are reported, not rejected.
 PLANNED_SCRIPTS = {"watch": "M4", "report": "M4", "proposal": "M4", "risk": "M5", "forge": "M3", "pm": "M4"}

@@ -58,6 +58,7 @@ class InboxTest(ProjectTest):
         os.environ["YANF_NOW"] = "2026-01-01T00:00:00Z"
         self.ok("advance", "T-001", "in-progress")
         for _ in range(3):
+            self.ok("check", "--task", "T-001")
             self.ok("advance", "T-001", "in-verify")
             self.ok("review", "record", "T-001", "--verdict", "FAIL")
         os.environ["YANF_NOW"] = "2026-01-10T00:00:00Z"

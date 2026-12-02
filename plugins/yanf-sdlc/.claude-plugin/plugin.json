@@ -1,0 +1,15 @@
+{
+  "name": "yanf-sdlc",
+  "version": "0.2.0",
+  "description": "Default YANF roles and stage skills: Senior Product Manager, Software Architect, Principal Reviewer and Implementer, with the skills that run intake, PRDs, planning, build, verify and pull requests.",
+  "author": {
+    "name": "gmcnaught"
+  },
+  "license": "MIT",
+  "keywords": [
+    "sdlc",
+    "roles",
+    "product-management",
+    "code-review"
+  ]
+}

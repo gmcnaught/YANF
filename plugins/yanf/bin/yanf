@@ -8,8 +8,9 @@ import os
 import sys
 
 if sys.version_info < (3, 11):
-    sys.stderr.write("yanf requires Python 3.11 or later\n")
-    sys.exit(2)
+    sys.stderr.write("yanf requires Python 3.11 or later; YANF's hooks are off until it's installed\n")
+    # Exit 2 from a hook blocks the tool call; 1 reports the problem without locking the session.
+    sys.exit(1 if sys.argv[1:2] == ["hook"] else 2)
 
 _LIB = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib")
 sys.path.insert(0, _LIB)

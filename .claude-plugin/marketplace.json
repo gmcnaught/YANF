@@ -3,11 +3,19 @@
   "owner": {
     "name": "gmcnaught"
   },
+  "metadata": {
+    "description": "YANF: a composable product and software factory for Claude Code."
+  },
   "plugins": [
     {
       "name": "yanf",
       "source": "./plugins/yanf",
       "description": "Composable product and software factory: the yanf engine, conductor and gates."
+    },
+    {
+      "name": "yanf-sdlc",
+      "source": "./plugins/yanf-sdlc",
+      "description": "Default YANF roles and stage skills (needs the yanf plugin)."
     }
   ]
 }

@@ -7,7 +7,10 @@ reference.
 ## Layout
 
 - `plugins/yanf/` — the core plugin. `bin/yanf` is the entry point; the engine
-  is the `yanf` package in `plugins/yanf/lib/yanf/`.
+  is the `yanf` package in `plugins/yanf/lib/yanf/`. `hooks/hooks.json` wires
+  the guardrails; `skills/run` is the conductor (`/yanf:run`).
+- `plugins/yanf-sdlc/` — the default roles (`agents/`) and stage and practice
+  skills (`skills/`) that `yanf.toml` binds to.
 - `plugins/yanf/templates/yanf.toml` — the default lifecycle composition.
 - `tests/` — unittest suite; `tests/helpers.py` runs commands in-process
   against a temporary project.
@@ -20,7 +23,9 @@ reference.
 - **Every command returns a `Result`.** With `--json` it prints exactly
   `{"ok", "data", "errors", "next"}`. Exit codes: 0 ok, 1 expected failure
   (`YanfFail`), 2 usage or environment error (`YanfError`). Don't print from
-  command code; return data and a `render` function.
+  command code; return data and a `render` function. The one exception is
+  `yanf hook`, which speaks Claude Code's hook protocol: hook JSON on stdout,
+  exit 0, and it fails open (errors go to `.yanf/cache/hook-errors.log`).
 - **Scripts never call a model.** If something needs judgment, report the
   facts and let an agent decide.
 - **State comes from files.** Don't add caches that can drift; computed data
