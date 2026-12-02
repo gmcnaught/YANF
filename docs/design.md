@@ -1,207 +1,319 @@
-# YANF design (draft v0)
+# YANF design (draft v1)
 
 Status: draft for discussion. Nothing here is built yet.
 
 ## 1. Goal
 
-YANF is a product and software factory for Claude Code. It takes an idea or
-a pile of notes and carries it through to a merged pull request, with a
-person approving the two decisions that matter most:
+YANF is a product and software factory for Claude Code. It carries work from
+an idea to a merged pull request, with a person approving the two decisions
+that matter most: **what gets built** (the PRD) and **what reaches main** (the
+merge).
 
-1. **What gets built**: the PRD (product requirements document).
-2. **What reaches main**: the merge.
+YANF is **not** a fixed pipeline. It is a small engine plus a way to
+**compose** skills, roles (subagents) and scripts into a lifecycle. The
+lifecycle that ships with it is one composition. You can add stages and roles
+nobody has thought of yet, and replace any component when a better one turns
+up, without changing the engine.
 
-Everything between those two gates can run with agents doing the work.
+## 2. Design principles
 
-## 2. Decisions made so far
+1. **Scripts do the rote work; agents do the judgment.** Anything that gives
+   the same output for the same input (state, validation, status reports,
+   tracker sync, gate checks) is a Python script. It runs, and its output goes
+   to an agent. Scripts are executed rather than loaded, so their source never
+   uses context, and they behave the same every time.
+2. **Components talk only through artifacts.** Stages read and write typed
+   files in `.yanf/` (PRD, epic, task, verify report…) that pass a validator.
+   No component calls another directly. That's what makes them replaceable:
+   if the replacement produces a valid artifact, the rest of the lifecycle
+   doesn't care who made it.
+3. **The lifecycle is configuration.** `yanf.toml` maps each stage to the
+   component that runs it. Swapping a component, or adding a stage or role, is
+   a config change.
+4. **Rules that must always hold are hooks, not prose.** Gates are enforced by
+   `PreToolUse` hooks and permissions. Instructions in a skill are not
+   guaranteed to be followed.
+5. **Use Claude Code's own extension points.** Skills, subagents, hooks,
+   plugins, `bin/` and marketplaces. No custom agent runtime.
+6. **State comes from files.** Status is computed from artifact frontmatter
+   and git, so there's no separate database to drift out of sync. An
+   append-only `.yanf/log.jsonl` records who did what.
 
-| Decision | Choice | Why |
-|---|---|---|
-| Form | Claude Code plugin, building on existing tools | Reuse well-adopted workflows; write only what's missing |
-| Lifecycle core | Derived from [ccpm](https://github.com/automazeio/ccpm) via [ccpm-jira](https://github.com/gmcnaught/ccpm-jira) (both MIT) | PRD → epic → tasks → tracker → parallel agents already works there |
-| Tracker | Pluggable: **GitHub**, **Jira** or **markdown only** | ccpm hard-codes GitHub and ccpm-jira hard-codes Jira; YANF needs either, or neither |
-| Runtime | Interactive Claude Code, plus scheduled cloud sessions for PM work | People drive delivery; the PM loop runs without anyone at the terminal |
-| Human gates | Approve the PRD; approve the merge | Everything else may proceed without asking |
-| Engineering discipline | Use [Superpowers](https://github.com/obra/superpowers) skills when installed (TDD, subagent-driven development, review) | Most widely adopted option; no need to rewrite it |
+## 3. Building blocks
 
-## 3. Lifecycle
+Every component is one of five kinds. Choosing the right kind is most of the
+design work.
 
-```
- intake ──► define ──► [GATE: PRD approved] ──► plan ──► sync ──► build ──► verify ──► ship ──► [GATE: human merges] ──► learn
-   ▲                                                                                                              │
-   └──────────────────────────── PM loop (scheduled): triage, standup, grooming, stale-work alerts ───────────────┘
-```
-
-| Stage | What happens | Output | Source |
+| Kind | Claude Code mechanism | Use it when | Examples |
 |---|---|---|---|
-| **intake** | Turn notes, transcripts or bug reports into candidate backlog items, removing duplicates | Idea or bug items in the backlog | New (Factory has a similar step) |
-| **define** | Brainstorm with the user and write the PRD | `prds/<name>.md`, `status: draft` → `in-review` | ccpm `plan.md` |
-| **gate 1** | A person approves the PRD | `status: approved`, `approved_by`, `approved_at` | New |
-| **plan** | Turn the PRD into a technical epic, then into tasks with dependency, parallel and conflict metadata | `epics/<name>/epic.md`, `epics/<name>/T-NNN.md` | ccpm `plan.md`, `structure.md` |
-| **sync** | Push the epic and tasks to the tracker; the adapter does the work | Tracker references stored in frontmatter | ccpm / ccpm-jira `sync.md`, made generic |
-| **build** | Split each task into work streams; one worktree per task; agents work test-first | Commits on `yanf/<epic>/<task>` branches | ccpm `execute.md` plus Superpowers |
-| **verify** | Run tests, review with a separate agent, and collect evidence (test output, screenshots) | `updates/<task>/verify.md` with PASS/FAIL | New |
-| **ship** | Open a pull request that links the task and contains the evidence | A pull request. **Agents never merge.** | New (replaces ccpm's direct merge to main) |
-| **gate 2** | A person reviews and merges | The merge event closes the task | Branch protection |
-| **learn** | Turn review feedback and failures into rules the later stages read | `.yanf/learnings/*.md` | Later milestone (similar to Compound Engineering) |
+| **Script** | Python command run through Bash; JSON output | Same input → same output, no judgment needed | `yanf status`, `yanf validate`, `yanf next`, tracker sync, `yanf report standup` |
+| **Skill** | `SKILL.md` + `references/` + `scripts/` | A procedure that needs judgment, run in the current context or a forked one (`context: fork`) | write-prd, decompose-epic, open-pr |
+| **Role** | Subagent (`agents/*.md`): `tools`, `model`, `skills`, `isolation: worktree` | Work that needs its own context, limited tools, a different model, or parallel copies | product-manager, architect, implementer, reviewer, qa |
+| **Gate** | `PreToolUse` hook + `yanf gate` + permission rules | Something must never happen without a person | PRD approval, merge |
+| **Conductor** | One skill: `/yanf:run` | Routing only: ask `yanf next`, invoke the component it names, check the output | — |
 
-### Changes from ccpm / ccpm-jira
+The **conductor never does stage work itself.** It loops:
 
-1. **Stable local IDs.** ccpm renames `001.md` to the tracker number after
-   syncing, then rewrites `depends_on` with
-   `sed "s/\b001\b/124/g" *.md`. That rewrites any matching number anywhere in
-   any file, and the rename breaks for trackers whose keys aren't numeric.
-   YANF never renames: tasks keep `T-001` forever and store the tracker
-   reference separately (`tracker_ref: PROJ-124`, `#124`, or empty).
-2. **Pull requests, not direct merges.** ccpm's "merge epic" step runs
-   `git merge … && git push origin main`. That bypasses the merge gate, so YANF
-   opens pull requests instead.
-3. **Tracker calls go through an adapter.** Lifecycle skills never call `gh`
-   or `mcp__…atlassian…` directly.
-4. **State lives in `.yanf/`**, not `.claude/`, so it doesn't mix with
-   Claude Code's own config directory.
-
-## 4. Tracker adapters
-
-The local markdown files are always the working copy. The tracker, when one is
-configured, is the shared record that people see. The adapter maps a small set
-of operations onto each backend.
-
-| Operation | github (`gh` CLI) | jira (Atlassian MCP) | markdown |
-|---|---|---|---|
-| `preflight` | `gh auth status`; repo set | Project key and base URL in config; MCP connected | Directory exists |
-| `create_epic` | Issue + `epic` label | Issue of the Epic type | No-op (local file is the record) |
-| `create_task(parent)` | Sub-issue of the epic | Story with `parent` | No-op |
-| `comment(ref, body)` | `gh issue comment` | `addComment` (ADF) | Append to `updates/<task>/log.md` |
-| `transition(ref, state)` | Labels + open/closed | `getTransitions` → `doTransition` | Frontmatter `status:` |
-| `get(ref)` | `gh api` | `getIssue` | Read file |
-| `link_bug(ref, bug)` | Issue with "Follow-up to #N" | Bug issue + link | Local bug file with `bug_for:` |
-| `is_approved(prd)` | Label `prd-approved`, added by a person (checked via the issue's events) | Transition to "Approved" by someone other than the bot account | `approved_by` set in a commit made by a person |
-
-Statuses are canonical in YANF (`draft`, `in-review`, `approved`, `open`,
-`in-progress`, `in-verify`, `in-pr`, `done`, `blocked`). Each adapter maps them
-to the tracker's own labels or workflow states, configured in
-`.yanf/config.md`:
-
-```yaml
----
-tracker: jira            # github | jira | markdown
-jira:
-  project_key: PROJ
-  base_url: https://example.atlassian.net
-  issue_types: { epic: Epic, task: Story, bug: Bug }
-  states: { in-progress: "In Progress", in-pr: "In Review", done: "Done" }
-github:
-  repo: owner/name
-  labels: { epic: epic, task: task, approved: prd-approved }
----
+```
+yanf next --json            # script: which stage, which component, which inputs
+→ invoke that component     # skill / role / script
+→ yanf validate <artifact>  # script: does the output meet the contract?
+→ yanf advance <ref>        # script: record the transition; mirror it to the tracker
 ```
 
-Each adapter is one reference file (`references/trackers/<name>.md`) that the
-skills read. Deterministic reporting (status, next, blocked, standup) stays as
-bash scripts that read only the local files, so they work the same with every
-tracker.
+You can also skip the conductor and call any stage directly
+(`/yanf-sdlc:write-prd`), as in ccpm today.
 
-## 5. Gates: how they're enforced
+## 4. The `yanf` engine (Python)
 
-**Gate 1 (PRD approval).** The plan stage refuses to run unless the PRD is
-approved. The approval has to come from a person:
+A single command-line tool, shipped in the plugin's `bin/` so it's on
+`PATH` whenever the plugin is enabled. It's also runnable outside Claude Code,
+from cron, CI or a terminal.
 
-- **Interactive:** the skill shows the PRD and asks for explicit approval. It
-  records `approved_by` and `approved_at`, and the adapter mirrors the
-  approval to the tracker.
-- **Scheduled sessions:** never approve. They list PRDs waiting for approval
-  in the digest.
-- **Backstop:** a `PreToolUse` hook that blocks writes setting
-  `status: approved` while running under a scheduled or headless session
-  (open question: how to detect that reliably).
+**Conventions every command follows**
 
-**Gate 2 (merge).** Enforced by GitHub rather than by prompts: branch
-protection on `main` with required review. Agents are allowed to push branches
-and open pull requests, and are denied `git push origin main` and
-`gh pr merge` in the permission settings.
+- Python ≥ 3.11, **standard library only** (`tomllib`, `json`, `subprocess`,
+  `urllib`), so nothing needs installing.
+- `--json` prints one object for agents to read:
+  `{"ok": bool, "data": …, "errors": [...], "next": [...]}`. Without
+  `--json`, it prints short readable markdown.
+- Exit codes: 0 ok, 1 validation or gate failure (expected, readable), 2 usage
+  or environment error.
+- Read commands have no side effects. Write commands accept `--dry-run` and are
+  safe to repeat.
+- No model calls inside scripts. If something needs judgment, the script
+  reports the facts and an agent decides.
+- No secrets in arguments. Credentials come from the environment or `gh`.
 
-## 6. Runtime
+**Initial commands**
 
-| Mode | Used for | Permissions |
+| Command | Purpose |
+|---|---|
+| `yanf init` | Create `.yanf/` and `yanf.toml` from a template |
+| `yanf status` / `next` / `blocked` | Current state, computed from artifacts |
+| `yanf validate [path]` | Check artifacts against their contracts |
+| `yanf new <type> <name>` | Create an artifact with a skeleton and correct frontmatter (IDs, timestamps) |
+| `yanf advance <ref> <status>` | Change an artifact's status; enforces allowed transitions; logs it |
+| `yanf gate check <ref>` / `gate approve <ref>` | Gate state; **approve is human-only** (see §8) |
+| `yanf deps <epic>` | Dependency order and parallel groups for an epic's tasks |
+| `yanf tracker sync / pull / comment` | Tracker adapter operations (§7) |
+| `yanf report standup / digest` | Material for the PM loop |
+| `yanf components` | List registered components; check that each stage binding exists |
+
+Skills pre-approve the commands they use, e.g.
+`allowed-tools: Bash(yanf status *) Bash(yanf validate *)`, so routine calls
+don't prompt.
+
+## 5. Artifacts (the contracts)
+
+All artifacts are markdown with frontmatter under `.yanf/`, with
+schemas defined in the engine:
+
+| Artifact | Path | Key fields |
 |---|---|---|
-| Interactive Claude Code (local or cloud) | define, plan, build, verify, ship; slash commands such as `/yanf:define`, `/yanf:build T-004` | Normal prompts |
-| Scheduled cloud sessions | PM loop: triage new intake, daily standup digest, stale or blocked detection, grooming *proposals* | Explicit allowlist: read the repo, call the tracker, comment. No pushes to main, no merges, no approvals |
+| intake item | `.yanf/intake/I-NNN.md` | source, kind (idea/bug), triage status |
+| PRD | `.yanf/prds/<name>.md` | status, approved_by, approved_at, required sections |
+| epic | `.yanf/epics/<name>/epic.md` | prd, status, tracker_ref |
+| task | `.yanf/epics/<name>/T-NNN.md` | status, depends_on, conflicts_with, parallel, tracker_ref, branch |
+| verify report | `.yanf/epics/<name>/updates/T-NNN/verify.md` | result PASS/FAIL, evidence links |
+| learning | `.yanf/learnings/<slug>.md` | applies_to (stage or path glob), rule |
 
-YANF does **not** use `--dangerously-skip-permissions` (Factory's scheduled
-agents do).
+IDs are local and **never renamed** (`T-001` stays `T-001`). The tracker key
+goes in `tracker_ref`. This replaces ccpm's rename-and-`sed` step.
 
-## 7. Proposed plugin layout
+New artifact types can be added by projects or plugins: a schema file in
+`.yanf/schemas/` registers it with `yanf validate`.
+
+## 6. Composition: `yanf.toml`
+
+The lifecycle is a list of stages. Each stage names the component that runs
+it, what it consumes and produces, and an optional gate. Component references
+use Claude Code's namespacing: `plugin:skill`, `plugin:agent`, or a script
+command.
+
+```toml
+[lifecycle]
+stages = ["intake", "define", "plan", "sync", "build", "verify", "ship", "learn"]
+
+[stage.define]
+skill    = "yanf-sdlc:write-prd"
+role     = "yanf-sdlc:product-manager"
+consumes = ["intake?"]
+produces = ["prd"]
+gate     = "human-approval"            # nothing downstream starts until approved
+
+[stage.plan]
+skill    = "yanf-sdlc:plan-epic"
+role     = "yanf-sdlc:architect"
+consumes = ["prd:approved"]
+produces = ["epic", "task"]
+
+[stage.sync]
+script   = "yanf tracker sync"          # deterministic: no agent
+
+[stage.build]
+per      = "task"                       # fan out; respects depends_on / conflicts_with
+skill    = "superpowers:subagent-driven-development"
+fallback = { skill = "yanf-sdlc:build" }  # used if superpowers isn't installed
+role     = "yanf-sdlc:implementer"      # isolation: worktree
+consumes = ["task:open"]
+produces = ["branch"]
+
+[stage.verify]
+per      = "task"
+steps    = [
+  { script = "yanf verify run-tests" },
+  { role   = "yanf-sdlc:reviewer" },
+  { role   = "yanf-sdlc:qa" },
+]
+produces = ["verify-report"]
+
+[stage.ship]
+per      = "task"
+skill    = "yanf-sdlc:open-pr"
+gate     = "human-merge"
+
+# Extension point: add a stage or step without editing the defaults.
+[[extend]]
+after = "verify"
+role  = "local:security-reviewer"       # a project agent in .claude/agents/
+when  = "paths:src/auth/**"
+```
+
+**How the kinds of change map onto this:**
+
+| You want to… | You do… |
+|---|---|
+| Replace a component (e.g. a better PRD writer) | Point `stage.define.skill` at it. It must produce a valid `prd`. |
+| Add a role nobody planned for (security, data, docs, UX) | Write an agent file; add it as a step or an `[[extend]]` |
+| Add a whole stage (threat-model, release notes, deploy) | Add it to `stages` with consumes/produces; add a schema if it produces a new artifact type |
+| Try two components on the same input | `yanf.toml` profiles (`[profile.experimental]`) + fixture repos (§10) |
+| Turn a stage off for small changes | A lighter `[profile.quick]`, e.g. no plan stage |
+
+`yanf components` checks every binding exists and reports what each stage
+would run, before anything does.
+
+## 7. Tracker adapters
+
+The tracker adapter is a Python module with a fixed interface:
+
+```python
+class Tracker(Protocol):
+    def preflight(self) -> Report: ...
+    def create_epic(self, epic) -> Ref: ...
+    def create_task(self, task, parent: Ref) -> Ref: ...
+    def comment(self, ref: Ref, body_md: str) -> None: ...
+    def transition(self, ref: Ref, status: str) -> None: ...   # canonical YANF status
+    def get(self, ref: Ref) -> Issue: ...
+    def is_approved(self, ref: Ref) -> Approval: ...           # who approved, when
+```
+
+| Adapter | How it talks to the tracker |
+|---|---|
+| `markdown` | No-op: the local files are the record |
+| `github` | `gh` CLI via `subprocess` |
+| `jira` | Jira REST with an API token from the environment. Works unattended in scheduled sessions, where MCP connectors may not be available |
+| `jira-mcp` (optional) | For interactive use with the Atlassian connector. The script prints the operations as JSON, the agent performs them through MCP, then `yanf tracker record` saves the resulting keys. This is ccpm-jira's current approach |
+
+Adapters are chosen in `yanf.toml` (`tracker = "jira"`) and can come from a
+project or another plugin (`tracker = "./.yanf/adapters/linear.py"`), so
+adding Linear later doesn't touch the engine. Status mappings live in config,
+as in v0.
+
+## 8. Gates
+
+| Gate | Check | Enforcement |
+|---|---|---|
+| **PRD approval** | `yanf gate check prd/<name>`: approval recorded with a person's identity (tracker label or transition by a non-bot user; for markdown, `yanf gate approve` run by a person) | A `PreToolUse` hook denies agents `yanf gate approve *` and any edit that sets `approved_by`. Stages that consume `prd:approved` refuse to start otherwise. |
+| **Merge** | Pull request approved by a person | Branch protection on `main`. Permission deny rules plus a hook for `gh pr merge`, `git push * main`, `git push --force*`. |
+
+The person approves in their own terminal (`yanf gate approve prd/x`) or in
+the tracker. Agents may *request* approval (comment, notify) and may *check*
+it, but never grant it.
+
+## 9. Runtime
+
+| Mode | How it runs |
+|---|---|
+| **Interactive** | `/yanf:run` (conductor) or individual stage skills, in Claude Code locally or in the cloud |
+| **Scheduled PM loop** | Cloud scheduled sessions. The Python script does the rote part (`yanf report digest --json`); the agent only summarizes and suggests priorities. Runs with an allowlist such as `Bash(yanf report *)`, `Bash(yanf tracker pull *)`, `Bash(yanf tracker comment *)`. No pushes, merges or approvals. Never `--dangerously-skip-permissions`. |
+| **Outside Claude** | Every `yanf` command works in CI or cron with no model, e.g. `yanf validate` as a required check on pull requests |
+
+## 10. Swapping components safely
+
+Replaceable only means something if you can tell the replacement is better.
+
+- **Contract tests:** `yanf validate` is the minimum bar. A replacement whose
+  output doesn't validate is rejected before anything downstream runs.
+- **Fixture repos:** small sample projects with known intake, used to run two
+  bindings of a stage side by side (`yanf.toml` profiles) and compare the
+  outputs: rubric scoring by a reviewer agent plus objective checks such as
+  tests passing, diff size and task count.
+- **Learnings:** review feedback becomes a `learning` artifact with
+  `applies_to`. Stages are given the learnings that apply to them, so lessons
+  stay with the project even when you swap the component.
+
+## 11. Packaging
+
+One repo, one marketplace, separate plugins so the defaults can be replaced
+as a whole:
 
 ```
-.claude-plugin/
-  plugin.json
-  marketplace.json
-skills/
-  yanf-intake/SKILL.md
-  yanf-define/SKILL.md          # PRD + gate 1
-  yanf-plan/SKILL.md            # epic + task decomposition
-  yanf-build/SKILL.md           # streams, worktrees, agents
-  yanf-verify/SKILL.md
-  yanf-ship/SKILL.md            # PR creation
-  yanf-pm/SKILL.md              # status, standup, next, blocked, grooming
-  _shared/
-    conventions.md              # frontmatter schemas, IDs, statuses
-    trackers/{github,jira,markdown}.md
-    scripts/*.sh                # tracker-agnostic reporting
-hooks/
-  hooks.json                    # gate backstops
+.claude-plugin/marketplace.json
+plugins/
+  yanf/                      # core — the only required plugin
+    .claude-plugin/plugin.json
+    bin/yanf                 # engine entry point (Python)
+    lib/yanf/…               # engine package: artifacts, lifecycle, trackers/, gates
+    skills/run/SKILL.md      # conductor (/yanf:run)
+    skills/init/SKILL.md
+    hooks/hooks.json         # gate enforcement
+  yanf-sdlc/                 # default stage skills + roles (replaceable pack)
+    .claude-plugin/plugin.json   # dependencies: ["yanf"]
+    skills/{intake,write-prd,plan-epic,build,open-pr,learn}/
+    agents/{product-manager,architect,implementer,reviewer,qa}.md
+templates/yanf.toml          # default lifecycle composition
+fixtures/                    # sample repos for comparing components
 docs/
-  design.md
 ```
 
-Target repository state:
+Other packs (e.g. a `yanf-ccpm` that uses ccpm's own skills, or a team's
+in-house pack) plug in the same way. Plugin `dependencies` declares hard
+requirements. Optional components such as Superpowers are bound in
+`yanf.toml` with a `fallback`.
 
-```
-.yanf/
-  config.md
-  intake/            # raw items awaiting triage
-  prds/<name>.md
-  epics/<name>/{epic.md, T-001.md, …, updates/T-001/…}
-  learnings/
-```
+**Reuse from ccpm / ccpm-jira (MIT):** the PRD and epic templates, the
+decomposition and parallel-stream guidance (rewritten as `yanf-sdlc` skills),
+and the bash reporting scripts (ported to Python in the engine).
 
-## 8. Milestones
+## 12. Milestones
 
 | # | Scope | Done when |
 |---|---|---|
-| M0 | This design | The open questions below are answered |
-| M1 | Plugin skeleton; port ccpm core with stable IDs; **markdown** adapter; reporting scripts | define → plan → build → ship works on a sample repo with no tracker |
-| M2 | **GitHub** and **Jira** adapters (Jira ported from ccpm-jira) | The same flow syncs to both; an adapter test checklist passes |
-| M3 | Gates: approval checks, PR-based ship, permission and hook backstops | An agent can't plan an unapproved PRD or merge a pull request |
-| M4 | Scheduled PM loop (cloud sessions): triage, standup, stale alerts | A daily digest arrives without anyone at the terminal |
-| M5 | verify / proof and learn stages | Pull requests include evidence; review feedback becomes rules the later stages apply |
+| M0 | This design | Open questions answered |
+| M1 | Engine core: artifacts, schemas, `status/next/validate/new/advance`, lifecycle loader, `components`; markdown adapter; unit tests | `yanf` runs a full lifecycle by hand with no Claude |
+| M2 | Conductor + `yanf-sdlc` default skills and roles (ported from ccpm); gate hooks | `/yanf:run` takes a fixture from idea to pull request with both gates |
+| M3 | `github` and `jira` adapters (+ `jira-mcp`) | The same fixture syncs to each tracker |
+| M4 | Scheduled PM loop | A daily digest arrives without anyone at the terminal |
+| M5 | Fixture comparisons, learnings, `[[extend]]` | Two PRD writers can be compared on fixtures; a new role can be added with config alone |
 
-## 9. Open questions
+## 13. Open questions
 
-1. **Skills: one or several?** ccpm uses one large skill with phase
-   references, which triggers reliably on natural language. Several skills
-   give cleaner slash commands. The proposal uses several, sharing `_shared/`.
-2. **Superpowers: required or optional?** Claude Code plugins can't depend on
-   other plugins, as far as I know. Should build *require* it, or ship a
-   minimal built-in test-first flow as a fallback?
-3. **Pull request granularity:** one per task (smaller reviews) or one per epic
-   (ccpm's model)? The proposal is per task, stacked on an epic branch when
-   tasks depend on each other.
-4. **Where the PM loop posts:** a tracker comment, Slack, email, or a file in
-   the repo?
-5. **Upstream relationship:** keep ccpm-jira as a separate fork and copy from
-   it, or have YANF replace it?
-6. **Jira access in scheduled cloud sessions:** the Atlassian MCP connector
-   has to be available in scheduled sessions, or Jira needs an API token
-   stored as an environment credential.
+1. **Pull request granularity:** one per task (proposed) or one per epic?
+2. **Where the PM loop posts:** tracker, Slack, email, or a file in the repo?
+3. **Relationship to ccpm-jira:** YANF absorbs it (proposed: its Jira logic
+   becomes the `jira` and `jira-mcp` adapters), or the fork stays separate?
+4. **Python version:** 3.11+ gives `tomllib` in the standard library. Is that
+   fine for every machine you'll run this on?
+5. **Profiles:** are per-change profiles (`quick`, `full`) useful from day
+   one, or later?
 
-## 10. Prior art
+## 14. Prior art
 
-- ccpm / ccpm-jira: lifecycle core (MIT)
+- ccpm / ccpm-jira: lifecycle core and templates (MIT)
 - MasonGeloso/factory: intake, QA proof, scheduled PM agents
-- obra/superpowers: build discipline
+- obra/superpowers: build discipline (bound as an optional component)
 - github/spec-kit, Fission-AI/OpenSpec: spec formats
-- EveryInc/compound-engineering-plugin: the learn stage
-- strands-agents/agent-sop: writing stage instructions as SOPs with explicit
+- EveryInc/compound-engineering-plugin: learnings
+- strands-agents/agent-sop: writing stage instructions with explicit
   MUST/SHOULD constraints

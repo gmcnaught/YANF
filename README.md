@@ -1,13 +1,18 @@
 # YANF
 
-A product and software factory for Claude Code: idea → PRD → epic → tasks →
-pull request. A person approves the PRD and merges the pull request; agents do
-the rest.
+A composable product and software factory for Claude Code.
 
-- Works with **GitHub Issues**, **Jira**, or **markdown files only**
-- Builds on [ccpm](https://github.com/automazeio/ccpm) /
-  [ccpm-jira](https://github.com/gmcnaught/ccpm-jira) for the lifecycle core
-- Runs interactively in Claude Code, plus scheduled cloud sessions for
-  product-management upkeep
+YANF is a small Python engine plus a way to compose **skills**, **roles**
+(subagents) and **scripts** into a software development lifecycle: idea →
+PRD → epic → tasks → pull request. A person approves the PRD and merges the
+pull request; components do the rest.
+
+- **Scripts do the rote work, agents do the judgment.** The `yanf` CLI handles
+  state, validation, tracker sync and reports, and returns JSON for agents to
+  act on.
+- **Every stage can be swapped.** `yanf.toml` maps stages to components; add
+  roles and stages, or replace components, with a config change.
+- **Trackers:** GitHub Issues, Jira, or markdown files only, via adapters.
+- **Gates are enforced by hooks and branch protection**, not instructions.
 
 Status: design phase. See [docs/design.md](docs/design.md).
