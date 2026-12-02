@@ -74,7 +74,7 @@ Transitions are checked against the contract:
 | `yanf review record <task> --verdict PASS\|FAIL [--summary ..] [--finding ..] [--guide ..]` | Record a verify review; PASS needs passing check evidence; FAIL sends the task back to `in-progress`; `--guide` lines tell the human reviewer where to look |
 | `yanf risk assess <task> [--diff]` | The rating and the impact-rule floors from the task's scope; `--diff` adds what its branch actually changed, and files outside scope. Exit 1 if below a floor |
 | `yanf risk set <task> impact=L likelihood=L --why ".." [--lower]` | Change a rating. Raising is open; lowering needs `--lower` (**human only**) and never goes below a floor |
-| `yanf commit [--if-auto] [--dry-run]` | Commit `.yanf/` and `yanf.toml` only, with a message from the audit log. `--if-auto` commits only when `[lifecycle] commit_state = "auto"` |
+| `yanf commit [--if-auto] [--dry-run] [--trailer "K: V"]` | Commit `.yanf/` and `yanf.toml` only, with a message from the audit log. `--if-auto` commits only when `[lifecycle] commit_state = "auto"` |
 | `yanf packet <ref>` | What a person needs to decide: the PRD approval packet, a high-risk plan packet, or a verified task's pull request body |
 | `yanf role new <slot> [--description D]` | Scaffold `.claude/agents/<slot>.md` and `.claude/skills/practice-<slot>/`, and bind the slot in `[roles]` |
 | `yanf hook pre-tool-use\|subagent-stop` | Claude Code hook handler (used by the plugin's `hooks.json`). Reads hook JSON on stdin and prints hook JSON, not the output contract |

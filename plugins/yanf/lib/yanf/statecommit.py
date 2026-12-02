@@ -91,7 +91,7 @@ def message(config, files):
     return subject, body
 
 
-def commit(config, if_auto=False, dry_run=False):
+def commit(config, if_auto=False, dry_run=False, trailers=None):
     files = pending(config)
     m = mode(config)
     result = {"mode": m, "files": [f[3:] for f in files], "committed": False}
@@ -108,7 +108,8 @@ def commit(config, if_auto=False, dry_run=False):
         return result
     root = config.root
     _git(root, "add", "-A", "--", *PATHS)
-    _git(root, "commit", "-q", "-m", subject, "-m", body, "--", *PATHS)
+    extra = [a for t in (trailers or []) for a in ("--trailer", t)]
+    _git(root, "commit", "-q", "-m", subject, "-m", body, *extra, "--", *PATHS)
     result["committed"] = True
     result["commit"] = _git(root, "rev-parse", "--short", "HEAD").stdout.strip()
     result["branch"] = _git(root, "branch", "--show-current").stdout.strip()

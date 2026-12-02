@@ -486,7 +486,7 @@ def cmd_role(args):
 
 def cmd_commit(args):
     cfg = Config.load(find_root(getattr(args, "root", None)))
-    res = statecommit.commit(cfg, if_auto=args.if_auto, dry_run=args.dry_run)
+    res = statecommit.commit(cfg, if_auto=args.if_auto, dry_run=args.dry_run, trailers=args.trailer)
 
     def render(r):
         if res["committed"]:
@@ -722,6 +722,7 @@ def build_parser():
     s.add_argument("--if-auto", action="store_true",
                    help="commit only when [lifecycle] commit_state = \"auto\"; otherwise report what's pending")
     s.add_argument("--dry-run", action="store_true", help="show the files and message without committing")
+    s.add_argument("--trailer", action="append", help="git trailer to add, e.g. \"Co-Authored-By: …\" (repeatable)")
 
     s = sub.add_parser("hook", help="Claude Code hook handler (reads hook JSON on stdin)")
     s.add_argument("event", choices=["pre-tool-use", "subagent-stop"])
