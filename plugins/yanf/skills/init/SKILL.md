@@ -38,6 +38,8 @@ test = "pytest -q"
 
 Put slow suites (end-to-end, integration) under `[feedback.suites.qa]`.
 Don't invent commands. If you can't find a check, leave it out and say so.
+Edits to `yanf.toml` ask the user first (a hook). That's expected: it
+defines the checks every agent is held to.
 
 Then run `yanf check --json`. If a check fails on a clean checkout, tell the
 user. That's the repo's state, not something to fix now. If the run is over

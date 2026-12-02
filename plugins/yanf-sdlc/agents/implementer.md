@@ -23,9 +23,13 @@ You're given a task id and its worktree path (from `yanf start`).
 
 1. `yanf show T-NNN --json`: read the description, acceptance criteria,
    technical notes and `scope`. Read the epic's Contracts section too.
-2. Work in the worktree only. Use absolute paths under it, and run commands
-   as `cd <worktree> && …`. `yanf` commands find the shared lifecycle state
-   from there.
+2. Work in the worktree only, with absolute paths under it. Prefer commands
+   that need no permission prompt:
+   - Read, Glob and Grep for files, not `cat` or `ls`
+   - `git -C <worktree> …` for git, not `cd <worktree> && git …`
+   - `yanf check --task T-NNN` for checks. It runs in the worktree from
+     anywhere, and `yanf` finds the shared lifecycle state on its own.
+   - one command per Bash call, not chains
 3. Work test-first. Write a failing test for an acceptance criterion, make it
    pass, run `yanf check --task T-NNN`, and repeat.
 4. Commit as you go, on the task branch, with messages like `T-NNN: <change>`.

@@ -22,6 +22,7 @@ def words(text):
     """Split text into words on whitespace."""
     return text.split()
 PY
+touch tests/__init__.py
 cat > tests/test_words.py <<'PY'
 import unittest
 
@@ -67,5 +68,5 @@ git add -A
 git -c user.name=Fixture -c user.email=fixture@example.invalid commit -q -m "textkit fixture"
 git init -q --bare "$dir.origin.git"
 git remote add origin "$dir.origin.git"
-git push -q -u origin main
+git -c push.negotiate=false push -q -u origin main 2>/dev/null
 echo "$dir"

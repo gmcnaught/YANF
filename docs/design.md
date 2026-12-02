@@ -203,9 +203,18 @@ A project that needs exploratory testing, such as clicking through a UI
 looking for what the tests don't cover, can bind `qa` to a dedicated agent
 with browser tools. Nothing else changes.
 
-**To check during M2:** whether a subagent can preload Claude Code's built-in
-`/code-review` skill through `skills:`. If not, `practice-review` carries its
-own review procedure.
+**Settled in M2.** `practice-review` carries its own review procedure, so it
+doesn't depend on preloading Claude Code's built-in `/code-review`. End-to-end
+runs (`tests/e2e/`) confirmed the rest:
+- Plugin agents are dispatched as `subagent_type: "yanf-sdlc:<agent>"`.
+- Hooks receive the same name as `agent_type`, so role-based rules match
+  subagents.
+- The conductor runs independent builds in parallel worktrees.
+- QA and review share one dispatch when the same agent fills both slots.
+
+`yanf check` always uses the control checkout's `[feedback]`, so a task branch
+can't change the checks it's judged by. Agents' edits to `yanf.toml` ask a
+person.
 
 ### 3.2 Project-specific roles
 

@@ -25,7 +25,9 @@ load them first (`yanf-sdlc:practice-review`, `yanf-sdlc:practice-qa`).
   (`.yanf/epics/<epic>/updates/T-NNN/check.json`).
 - Read the change in the task's worktree (`.yanf/worktrees/T-NNN`):
   `git -C <worktree> diff <base>...HEAD` and `git -C <worktree> log <base>..HEAD`.
-  Read the surrounding code too, not just the diff.
+  Read the surrounding code too, not just the diff. Use Read, Glob and Grep
+  for files, and one command per Bash call, so you don't stop on permission
+  prompts.
 - Run checks if you need more evidence (`yanf check --task T-NNN`, or a named
   suite). Don't edit anything to make them pass.
 - Record the verdict once, as the last review step:

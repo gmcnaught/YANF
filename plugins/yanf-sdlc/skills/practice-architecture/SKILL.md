@@ -31,6 +31,17 @@ user-invocable: false
   include the tests.
 - Aim for wide waves (`yanf deps`): parallel work is the speed-up.
 
+## Checks and what a task can prove
+
+`yanf check` always runs the control checkout's `[feedback]` against the
+task's code. A branch can't redefine the gate it's judged by. So:
+- A task can't be verified by a check it adds. Write the criterion as "the
+  command passes when run directly" and treat the `yanf.toml` change as a
+  separate decision for a person. Agents' edits to `yanf.toml` ask first.
+- If the feedback loop itself is broken (tests don't run), say so first. A
+  person fixes `[feedback]`, or the first task makes the existing command pass
+  without changing it.
+
 ## Risk: impact × likelihood
 
 Rate both, and say why in `--risk-why`. The tier comes from `[risk.matrix]`.

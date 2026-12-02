@@ -8,7 +8,8 @@ returns the JSON Claude Code expects, or None to allow.
                         base branch or force-push.
                  Edits: agents can't set approval fields or edit the audit log;
                         task worktrees can't edit their stale .yanf/ copy;
-                        edits outside a task's scope ask first; planning roles
+                        edits outside a task's scope and to yanf.toml ask
+                        first; planning roles
                         only write lifecycle artifacts; implementers only
                         change code inside task worktrees.
   subagent-stop  The implementer can't stop while a task it was working on is
@@ -186,6 +187,13 @@ def _edit(config, path, text, agent_type):
     root = config.root.resolve()
     state = (root / ".yanf").resolve()
     wt_root = config.worktrees_dir.resolve()
+
+    # yanf.toml defines the lifecycle and its checks, in the control checkout
+    # or in a task branch that would change them on merge.
+    if path.name == "yanf.toml" and (path.parent == root or path.parent.parent == wt_root):
+        return ask("yanf.toml defines the lifecycle, its gates and its checks. Approve only if you "
+                   "want this change; a task can't verify a check it adds (checks come from the "
+                   "control checkout).")
 
     # Inside a task worktree.
     if _under(path, wt_root):

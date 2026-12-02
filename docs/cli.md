@@ -109,7 +109,8 @@ yanf inbox
 (gitignored), so several tasks can be built at once. The control checkout,
 where `yanf.toml` lives, holds the lifecycle state. Run `yanf` from inside a
 worktree and it reads and writes the control checkout's state; `yanf check`
-runs against the worktree's code. When a task is done or discarded, its
+runs against the worktree's code, using the control checkout's `[feedback]`,
+so a branch can't change the checks it's judged by. When a task is done or discarded, its
 worktree is removed if it has no uncommitted changes. The branch is kept.
 
 ## Hooks (with the plugin enabled)
@@ -124,6 +125,7 @@ terminal. In a project with a `yanf.toml`, they:
 | Deny writes that add approval fields or `status: approved`; deny edits to `.yanf/log.jsonl` | all agents and the main conversation |
 | Deny edits to a task worktree's own `.yanf/` copy | all agents and the main conversation |
 | Ask before an edit outside the task's `scope` | edits in a task worktree |
+| Ask before editing `yanf.toml` (control checkout or a task worktree) | all agents and the main conversation |
 | Deny code edits by planning roles (product manager, architect, reviewer, qa) | those roles |
 | Deny implementer edits outside task worktrees (`.yanf/` progress logs are fine) | the implementer |
 | Block the implementer from stopping while its task is still `in-progress` | the implementer |

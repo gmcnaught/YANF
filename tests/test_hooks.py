@@ -107,6 +107,14 @@ class HookTest(ProjectTest):
                          "deny")
         self.assertEqual(self.pre("Write", PM, file_path=str(wt / "src/models/user.py"), content="x"), "deny")
 
+    def test_lifecycle_config_changes_ask(self):
+        self.assertEqual(self.pre("Edit", None, file_path=str(self.tmp / "yanf.toml"),
+                                  old_string="a", new_string="b"), "ask")
+        wt = self.tmp / ".yanf/worktrees/T-001"
+        self.assertEqual(self.pre("Edit", IMPL, file_path=str(wt / "yanf.toml"), old_string="a", new_string="b"),
+                         "ask")
+        self.assertEqual(self.pre("Write", IMPL, file_path=str(wt / "src/models/yanf.toml"), content="x"), "allow")
+
     def test_glob_match(self):
         g = hooks.glob_match
         self.assertTrue(g("src/**", "src/a/b.py"))

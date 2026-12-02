@@ -17,12 +17,17 @@ user-invocable: false
 6. Repeat until every criterion has a passing test.
 
 Run `yanf check` early and often; it is the project's whole feedback loop, not
-just the tests. Never weaken a check to get a pass (skip markers, loosened
+just the tests. Run single checks through it (`yanf check --only lint`) rather
+than calling the tools directly: `yanf` is pre-approved, so it doesn't stop
+for a permission prompt. Checks come from the control checkout's `yanf.toml`,
+so changing `yanf.toml` in your worktree doesn't change what you're checked
+against. Never weaken a check to get a pass (skip markers, loosened
 assertions, lint ignores) unless the task says to.
 
 ## Commits
 
-- On the task branch in the worktree; one logical change each.
+- On the task branch in the worktree, one logical change each:
+  `git -C <worktree> add <paths>`, then `git -C <worktree> commit -m "…"`.
 - Message: `T-NNN: <what changed, imperative>`.
 - Don't commit generated files, secrets or local config.
 
