@@ -59,7 +59,8 @@ CLOCK = SystemClock()
 
 REDACTED = "[redacted]"
 TOKEN_PREFIXES = ("github_pat_", "ghp_", "gho_", "ghs_", "ghu_", "ghr_",
-                  "glpat-", "glrt-", "gldt-", "glptt-", "gloas-", "glft-")
+                  "glpat-", "glrt-", "glrtr-", "gldt-", "glptt-", "gloas-", "glft-",
+                  "glcbt-", "glimt-", "glagent-", "glsoat-", "glffct-")
 # A token is at least 8 characters past its prefix (so a branch named
 # `fix-glpat-check` survives) and doesn't start mid-word. Newer GitLab tokens carry dotted parts
 # (glpat-<id>.<n>.<secret>); a trailing full stop is not part of the token.
@@ -71,7 +72,7 @@ _URL_USERINFO = re.compile(r"\b([A-Za-z][A-Za-z0-9+.-]*://)[^\s/?#]+@")
 # user:secret@host with no scheme (also greedy up to the last @). Needs the
 # colon, so `git@host:o/r` and plain email addresses never match; `_bare`
 # then decides whether the secret looks like a credential.
-_BARE_USERINFO = re.compile(r"(?<![\w.%+:/@-])([\w.%+-]+):([^\s/:]+)@(?=[A-Za-z0-9][A-Za-z0-9.-]*(?:[/:\s]|$))")
+_BARE_USERINFO = re.compile(r"(?<![\w.%+:/@-])([\w.%+-]+):([^\s/:]+)@(?=[A-Za-z0-9])")
 _TOKEN_USERS = {"x-access-token", "oauth2", "x-oauth-basic", "gitlab-ci-token", "x-token-auth", "token"}
 _QUERY_TOKEN = re.compile(r"([?&](?:access_token|private_token|oauth_token|token|password)=)[^&\s#]+", re.I)
 # Header values stay on their line: [ \t], never \s.
@@ -82,9 +83,11 @@ _AUTH_HEADER = re.compile(
 
 
 def _bare(m):
-    """`Note:bob@example.com` is prose; `oauth2:S@host` and `u:p@ss@host` are credentials."""
+    """`Note:bob@example.com` is prose; `oauth2:S@host`, `u:p@ss@host` and
+    `deploy:correcthorsebattery@host` are credentials: a known token user, an
+    `@` in the secret, or a secret of password length (8+)."""
     user, secret = m.group(1), m.group(2)
-    if user.lower() in _TOKEN_USERS or "@" in secret or (len(secret) >= 8 and re.search(r"\d", secret)):
+    if user.lower() in _TOKEN_USERS or "@" in secret or len(secret) >= 8:
         return REDACTED + "@"
     return m.group(0)
 
@@ -169,6 +172,14 @@ def run(argv, cwd=None, clock=None):
     YanfFail `rate-limited`, `auth` or `unreachable` (exit 1) for those
     failures. Any other non-zero exit is returned for the caller to judge.
     """
+    p = _run_raw(argv, cwd, clock)
+    return Completed(p.returncode, redact(p.stdout or ""), redact(p.stderr or ""))
+
+
+def _run_raw(argv, cwd, clock):
+    """`run` without redacting the output. Internal: callers compare the raw
+    text and must never put it in a result or an error (raised errors are
+    still redacted)."""
     argv = [str(a) for a in argv]
     if not argv:
         raise YanfError("hostcli.run needs a command", code="usage")
@@ -189,7 +200,7 @@ def run(argv, cwd=None, clock=None):
         raise YanfFail(f"{name} is not authenticated: {_reason(p)}", code="auth")
     if kind == "unreachable":
         raise YanfFail(f"{name} can't reach the host: {_reason(p)}", code="unreachable")
-    return Completed(p.returncode, redact(p.stdout or ""), redact(p.stderr or ""))
+    return p
 
 
 # -- the push guard -------------------------------------------------------------
@@ -237,21 +248,26 @@ _PUSH_FLAGS = ("--no-follow-tags", "--no-recurse-submodules")
 
 
 def _remote_urls(cwd, clock, *flags):
-    r = run(["git", "remote", "get-url", *flags, "--all", "origin"], cwd=cwd, clock=clock)
-    return r.stdout.split() if r.code == 0 else None
+    """origin's URLs, raw (unredacted): for comparing only, never for output."""
+    p = _run_raw(["git", "remote", "get-url", *flags, "--all", "origin"], cwd, clock)
+    return p.stdout.splitlines() if p.returncode == 0 else []
 
 
 def _push_url_refusal(cwd, clock):
-    """Pin the push URL: it must be the URL origin fetches from (no pushurl or pushInsteadOf)."""
+    """Pin the push URL: origin has exactly one fetch URL and one push URL, and
+    they are the same raw string (no second url, pushurl or pushInsteadOf)."""
     fetch = _remote_urls(cwd, clock)
     if not fetch:
         return "there is no `origin` remote to push to"
     push_urls = _remote_urls(cwd, clock, "--push")
-    if push_urls != fetch:
-        shown = lambda urls: ", ".join(strip_url_credentials(u) for u in urls or []) or "none"  # noqa: E731
-        return (f"origin's push URL ({redact(shown(push_urls))}) is not its fetch URL ({redact(shown(fetch))}); "
-                "a person must check where pushes go (remote.origin.pushurl or url.*.pushInsteadOf)")
-    return None
+    if len(fetch) == 1 and push_urls == fetch:
+        return None
+    shown = lambda urls: redact(", ".join(strip_url_credentials(u) for u in urls) or "none")  # noqa: E731
+    if len(fetch) != 1 or len(push_urls) != 1:
+        return (f"origin must have exactly one fetch URL and one push URL; it has {len(fetch)} "
+                f"({shown(fetch)}) and {len(push_urls)} ({shown(push_urls)}); a person must check where pushes go")
+    return (f"origin's push URL ({shown(push_urls)}) is not its fetch URL ({shown(fetch)}); "
+            "a person must check where pushes go (remote.origin.pushurl or url.*.pushInsteadOf)")
 
 
 def push(config, task, cwd, clock=None):
