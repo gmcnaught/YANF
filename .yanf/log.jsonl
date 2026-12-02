@@ -22,3 +22,9 @@
 {"ts": "2026-12-02T22:00:55Z", "actor": "Claude", "event": "new", "ref": "T-009", "type": "task"}
 {"ts": "2026-12-02T22:00:55Z", "actor": "Claude", "event": "new", "ref": "T-010", "type": "task"}
 {"ts": "2026-12-02T22:01:04Z", "actor": "Claude", "event": "risk-set", "ref": "T-001", "before": {"impact": "medium", "likelihood": "medium", "risk": "medium"}, "after": {"impact": "high", "likelihood": "medium", "risk": "high"}, "why": "hostcli is the single chokepoint for yanf's own pushes (force-push refusal; hooks don't see subprocess pushes) and for token redaction, so a bug could rewrite a branch or leak a credential. Likelihood is arguably low: pure logic, fully unit-tested against doubles, no network"}
+{"ts": "2026-12-02T22:20:53Z", "actor": "Claude", "event": "gate-approve", "ref": "T-001", "by": "gmcnaught", "via": "chat", "quote": "approve T-001 T-002 T-004 T-006 T-007 T-008"}
+{"ts": "2026-12-02T22:20:57Z", "actor": "Claude", "event": "gate-approve", "ref": "T-002", "by": "gmcnaught", "via": "chat", "quote": "approve T-001 T-002 T-004 T-006 T-007 T-008"}
+{"ts": "2026-12-02T22:21:02Z", "actor": "Claude", "event": "gate-approve", "ref": "T-004", "by": "gmcnaught", "via": "chat", "quote": "approve T-001 T-002 T-004 T-006 T-007 T-008"}
+{"ts": "2026-12-02T22:21:05Z", "actor": "Claude", "event": "gate-approve", "ref": "T-006", "by": "gmcnaught", "via": "chat", "quote": "approve T-001 T-002 T-004 T-006 T-007 T-008"}
+{"ts": "2026-12-02T22:21:07Z", "actor": "Claude", "event": "gate-approve", "ref": "T-007", "by": "gmcnaught", "via": "chat", "quote": "approve T-001 T-002 T-004 T-006 T-007 T-008"}
+{"ts": "2026-12-02T22:21:12Z", "actor": "Claude", "event": "gate-approve", "ref": "T-008", "by": "gmcnaught", "via": "chat", "quote": "approve T-001 T-002 T-004 T-006 T-007 T-008"}
