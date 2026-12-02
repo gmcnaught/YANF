@@ -104,7 +104,7 @@ from cron, CI or a terminal.
 | `yanf report standup / digest` | Material for the PM loop |
 | `yanf components` | List registered components; check that each stage binding exists |
 | `yanf check [--task T-NNN]` | Run the `[feedback]` commands (lint, tests, app launch, browser checks); return short failure summaries and timings |
-| `yanf inbox` | Everything waiting on a person: approvals, pull requests to review, blocked tasks, failed verifies. The one place to look |
+| `yanf inbox` | Everything waiting on a person: approvals, pull requests to review, blocked tasks, failed verifies. The one place to look. Command line only for now; `--json` is the stable interface a future web view will read |
 | `yanf readiness` | Score the repo for agent work (docs, tests, feedback-loop time, error-message quality, module boundaries) and list fixes |
 | `yanf tune` | List rules and learnings with age and how often they fire; flag candidates to remove after a model change |
 | `yanf discard <ref>` | Drop a task or prototype branch and mark its records discarded |
@@ -360,8 +360,9 @@ and the bash reporting scripts (ported to Python in the engine).
    fine for every machine you'll run this on?
 5. **Profiles:** are per-change profiles (`quick`, `full`) useful from day
    one, or later?
-6. **Where `yanf inbox` lives:** the command line only, or also a page or
-   tracker view you can check from your phone?
+6. ~~Where `yanf inbox` lives~~ **Decided:** command line only for now. A
+   web view can come later, built on `yanf inbox --json` so it needs no
+   engine changes.
 7. **Risk levels:** who sets them, and what makes a task high-risk (auth,
    data migrations, payments, public APIs)? Should certain paths always count
    as high-risk?
