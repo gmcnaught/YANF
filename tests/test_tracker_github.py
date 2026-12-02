@@ -104,7 +104,7 @@ class GitHubTest(ProjectTest):
 
     def setUp(self):
         super().setUp()
-        self.hosts = doubles.install(self)
+        self.hosts = doubles.install(self, git=False)  # no test asserts on git calls
         self.gh = FakeGitHub(self.hosts)
         self.clock = RecordingClock()
         p = mock.patch.object(hostcli, "CLOCK", self.clock)
@@ -245,9 +245,12 @@ class CreateTest(GitHubTest):
         self.hosts.script("gh", ["api"], code=1, stderr="HTTP 404: Not Found")
         d, calls = self.synced()
         self.assertEqual([e.get("linked") for e in d["created"]], [None, "task-list", "task-list", "task-list"])
+        # written right after each failed link, so a run that stops later keeps the list
         edits = [c for c in calls if c[:3] == ["issue", "edit", "1"]]
-        self.assertEqual(len(edits), 1)
-        body = _opt(edits[0], "--body")
+        self.assertEqual(len(edits), 3)
+        self.assertIn("- [ ] #2 T-001: A", _opt(edits[0], "--body"))
+        self.assertNotIn("#3", _opt(edits[0], "--body"))
+        body = _opt(edits[-1], "--body")
         self.assertIn("- [ ] #2 T-001: A", body)
         self.assertIn("- [ ] #3 T-002: B", body)
         self.assertIn("- [ ] #4 T-003: C", body)
@@ -338,7 +341,9 @@ class RerunTest(GitHubTest):
         self.ok("tracker", "record", "T-001", "77")
         d, calls = self.synced()
         self.assertEqual([_opt(c, "--title") for c in self.created(calls)], ["epic/login: Login"])
-        self.assertTrue(any("#77" in w for w in d["warnings"]), d["warnings"])
+        warning = next(w for w in d["warnings"] if "#77" in w)
+        self.assertIn("`yanf-ref`", warning)
+        self.assertIn("`yanf-ref:T-001`", warning)
 
     def test_too_many_issues_writes_nothing(self):
         self.epic_with_tasks()
@@ -512,6 +517,28 @@ class LinkTest(GitHubTest):
         self.assertIn("https://github.com/o/r/blob/main/.yanf/epics/login/T-001.md",
                       _opt(self.created(calls)[1], "--body"))
 
+    def test_hostname_has_no_port(self):
+        self.git("remote", "set-url", "origin", "https://ghe.example.com:8443/team/r.git")
+        self.epic_with_tasks("A")
+        self.hosts.script("gh", ["repo", "view"], stdout='{"visibility":"PRIVATE"}')
+        self.ok("tracker", "preflight")
+        self.assertIn(["auth", "status", "--hostname", "ghe.example.com"], self.hosts.calls("gh"))
+        _, calls = self.synced()
+        api = [c for c in calls if c[:1] == ["api"]]
+        self.assertEqual(len(api), 2)
+        for c in api:
+            self.assertEqual(_opt(c, "--hostname"), "ghe.example.com")
+        self.assertIn("https://ghe.example.com:8443/team/r/blob/main/.yanf/epics/login/T-001.md",
+                      _opt(self.created(calls)[1], "--body"))
+
+    def test_github_on_port_443_is_github(self):
+        self.git("remote", "set-url", "origin", "https://github.com:443/o/r.git")
+        self.epic_with_tasks("A")
+        _, calls = self.synced()
+        api = [c for c in calls if c[:1] == ["api"]]
+        self.assertEqual(len(api), 2)
+        self.assertTrue(all("--hostname" not in c for c in api))
+
     def test_bad_remote_is_not_echoed(self):
         self.git("remote", "set-url", "origin", "https://x-access-token:ghs_TESTSENTINEL@example.com/just-one")
         self.epic_with_tasks("A")
@@ -536,6 +563,15 @@ class ParseRemoteTest(unittest.TestCase):
         for url in ("", "/srv/git/r.git", "https://github.com/o", "file:///tmp/r.git", "https://github.com/../r"):
             self.assertIsNone(github.parse_remote(url), url)
 
+    def test_ports(self):
+        ghe = github.parse_remote("https://u:ghs_TESTSENTINEL@ghe.example.com:8443/team/r.git")
+        self.assertEqual(ghe.host, "ghe.example.com")
+        self.assertEqual(ghe.repo, "ghe.example.com/team/r")
+        self.assertEqual(ghe.web, "https://ghe.example.com:8443/team/r")
+        for url in ("https://github.com:443/o/r.git", "ssh://git@github.com:22/o/r.git"):
+            r = github.parse_remote(url)
+            self.assertEqual((r.host, r.web), ("github.com", "https://github.com/o/r"), url)
+
     def test_web_link_has_no_credentials(self):
         r = github.parse_remote(TOKEN_REMOTE)
         self.assertEqual(r.web, "https://github.com/o/r")
@@ -547,6 +583,52 @@ class ParseRemoteTest(unittest.TestCase):
 
 
 class FailureTest(GitHubTest):
+    def test_task_list_survives_an_interrupted_run(self):
+        self.epic_with_tasks()
+        self.hosts.script("gh", ["api"], code=1, stderr="HTTP 404: Not Found")  # no sub-issues (older GHE)
+        self.gh.script_creates([ok_create(1), ok_create(2), {"code": 1, "stderr": "HTTP 502: Bad Gateway"}])
+        code, res, _ = self.sync()
+        self.assertEqual(code, 1)
+        self.assertIn("- [ ] #2 T-001: A", self.issue_for("epic/login")["body"])  # written before the stop
+        self.gh.script_creates([ok_create(3), ok_create(4)])
+        _, calls = self.synced()
+        body = self.issue_for("epic/login")["body"]
+        for line in ("- [ ] #2 T-001: A", "- [ ] #3 T-002: B", "- [ ] #4 T-003: C"):
+            self.assertIn(line, body)
+        _, calls = self.synced()
+        self.assertEqual(self.writes(calls), [])
+
+    def test_failed_task_list_write_names_the_task(self):
+        self.epic_with_tasks("A")
+        self.hosts.script("gh", ["api"], code=1, stderr="HTTP 404: Not Found")
+        self.hosts.script("gh", ["issue", "edit"], code=1, stderr="dial tcp: connection refused")
+        code, res, _ = self.sync()
+        self.assertEqual(code, 1)
+        self.assertEqual(res["errors"][0]["code"], "unreachable")
+        self.assertIn("T-001", res["errors"][0]["message"])
+        self.assertIn("#2", res["errors"][0]["message"])
+
+    def test_long_label_is_refused_before_any_write(self):
+        self.approved_prd("login")
+        self.ok("new", "epic", "login")
+        self.set_tracker('[tracker]\ntype = "github"\n\n[tracker.status_map]\nopen = "' + "x" * 50 + '"\n')
+        before = {p: p.read_bytes() for p in (self.tmp / ".yanf").rglob("*") if p.is_file()}
+        code, res, calls = self.sync()
+        self.assertEqual(code, 1)
+        self.assertEqual(res["errors"][0]["code"], "label-too-long")
+        self.assertIn("50", res["errors"][0]["message"])
+        self.assertEqual(self.writes(calls), [])
+        self.assertNotIn(["label", "list"], [c[:2] for c in calls])
+        after = {p: p.read_bytes() for p in (self.tmp / ".yanf").rglob("*") if p.is_file()}
+        self.assertEqual(after, before)
+
+    def test_fifty_character_label_is_fine(self):
+        self.approved_prd("login")
+        self.ok("new", "epic", "login")
+        self.set_tracker('[tracker]\ntype = "github"\n\n[tracker.status_map]\nopen = "' + "x" * 45 + '"\n')
+        _, calls = self.synced()
+        self.assertIn("yanf:" + "x" * 45, _opts(self.created(calls)[0], "--label"))
+
     def test_rate_limited_waits_then_fails(self):
         self.epic_with_tasks("A")
         self.hosts.script("gh", ["issue", "list"], code=1, stderr="API rate limit exceeded for user")

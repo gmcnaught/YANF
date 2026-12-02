@@ -45,11 +45,13 @@ TASKS_MARKER = "<!-- yanf:tasks -->"
 BODY_MAX_CHARS = 60_000
 BODY_MAX_BYTES = 120_000
 CUT_NOTE = "\n\n_(Cut to fit GitHub's limit: see the artifact for the rest.)_\n"
+LABEL_MAX = 50  # GitHub's limit on a label name
 LABEL_COLORS = {common.STATUS_LABEL_PREFIX: "1D76DB", common.RISK_LABEL_PREFIX: "D93F0B", common.REF_LABEL: "EDEDED"}
 
 _SEG = r"[A-Za-z0-9_.-]+"
 _REMOTES = (
-    re.compile(rf"^https?://(?P<host>[A-Za-z0-9.-]+(?::\d+)?)/(?P<owner>{_SEG})/(?P<name>{_SEG}?)(?:\.git)?/?$"),
+    re.compile(rf"^https?://(?P<host>[A-Za-z0-9.-]+)(?::(?P<port>\d+))?/(?P<owner>{_SEG})/(?P<name>{_SEG}?)"
+               rf"(?:\.git)?/?$"),
     re.compile(rf"^(?:ssh|git\+ssh)://(?P<host>[A-Za-z0-9.-]+)(?::\d+)?/(?P<owner>{_SEG})/(?P<name>{_SEG}?)"
                rf"(?:\.git)?/?$"),
     re.compile(rf"^(?P<host>[A-Za-z0-9.-]+):/?(?P<owner>{_SEG})/(?P<name>{_SEG}?)(?:\.git)?/?$"),
@@ -59,9 +61,10 @@ _TASK_LINE = re.compile(r"^- \[[ xX]\] #(\d+)\b")
 
 
 class Remote(NamedTuple):
-    host: str
+    host: str  # without a port: what `gh --hostname` and `--repo` take
     owner: str
     name: str
+    port: str | None = None  # an https remote's non-default port, for links only
 
     @property
     def repo(self):
@@ -74,7 +77,8 @@ class Remote(NamedTuple):
 
     @property
     def web(self):
-        return f"https://{self.host}/{self.owner}/{self.name}"
+        host = f"{self.host}:{self.port}" if self.port else self.host
+        return f"https://{host}/{self.owner}/{self.name}"
 
 
 def parse_remote(url):
@@ -89,7 +93,10 @@ def parse_remote(url):
             host = m["host"].lower()
             if host == "ssh.github.com":  # ssh over port 443
                 host = "github.com"
-            return Remote(host, m["owner"], m["name"])
+            port = m.groupdict().get("port")  # https only; an ssh port says nothing about the web host
+            if host == "github.com" or port in ("80", "443"):
+                port = None
+            return Remote(host, m["owner"], m["name"], port)
     return None
 
 
@@ -181,11 +188,13 @@ class GitHubTracker:
         res = common.empty_sync(self.name)
         remote = self.remote()
         base = repo.config.base_branch
+        arts = self._artifacts()
+        self._check_labels(arts)
         listed = self._read(remote)
 
-        arts = self._artifacts()
         issues, skipped = self._resolve(arts, listed, res)  # ref -> current issue; refs left alone
         epic_of = {a.ref: f"epic/{a.meta.get('epic')}" for a in arts if a.type == "task"}
+        by_ref = {a.ref: a for a in arts}
 
         def link(art):
             path = str(art.path.relative_to(repo.root))
@@ -225,6 +234,9 @@ class GitHubTracker:
                 else:
                     fallback.setdefault(epic_of[art.ref], []).append(art.ref)
                     entry["linked"] = "task-list"
+                    res["created"].append(entry)
+                    self._list_in_epic(remote, by_ref[epic_of[art.ref]], parent, desired, art.ref, number, res)
+                    continue
             res["created"].append(entry)
 
         for art in arts:
@@ -234,6 +246,16 @@ class GitHubTracker:
             if change:
                 self._apply(remote, art, issues[art.ref], change, res)
         return res
+
+    def _list_in_epic(self, remote, epic, current, desired, task_ref, number, res):
+        """Write the epic's task list now, so a run that stops later doesn't lose it."""
+        want = desired(epic)
+        try:
+            self._apply(remote, epic, current, {"body": want["body"]}, res)
+        except YanfFail as e:
+            raise YanfFail(f"{task_ref} (#{number}) isn't linked to {epic.ref}'s issue #{current['number']} or listed "
+                           f"in it; add it to that issue by hand: {e.message}", code=e.code, ref=task_ref) from None
+        current["body"] = want["body"]
 
     # -- reading -----------------------------------------------------------------
 
@@ -293,9 +315,9 @@ class GitHubTracker:
                     skipped.add(art.ref)
                 if issue is None:
                     res["warnings"].append(
-                        f"{art.ref}: issue #{key} isn't among the issues labelled {common.REF_LABEL}; skipped "
-                        f"(add the {common.ref_label(art.ref)} label back, or `yanf tracker record {art.ref} "
-                        "<number> --replace`)")
+                        f"{art.ref}: issue #{key} isn't among the issues labelled `{common.REF_LABEL}`; skipped "
+                        f"(give #{key} both the `{common.REF_LABEL}` and `{common.ref_label(art.ref)}` labels, "
+                        f"or `yanf tracker record {art.ref} <number> --replace`)")
                 elif refs - {art.ref}:
                     res["warnings"].append(f"{art.ref}: issue #{key} is labelled for {', '.join(sorted(refs))}; "
                                            "skipped")
@@ -375,12 +397,24 @@ class GitHubTracker:
             change["closed"] = want["closed"]
         return change
 
+    def _family(self):
+        """The labels every YANF repository gets: `yanf-ref`, each status and each risk tier."""
+        return {common.REF_LABEL, *(common.status_label(self.settings, s) for s in common.STATUSES),
+                *(common.risk_label(t) for t in RISK_LEVELS)}
+
+    def _check_labels(self, arts):
+        """Refuse, before any call or write, labels GitHub would reject as too long."""
+        names = self._family().union(*(self._labels(a) for a in arts))
+        long = sorted(n for n in names if len(n) > LABEL_MAX)
+        if long:
+            raise YanfFail(f"GitHub label names are at most {LABEL_MAX} characters; too long: {', '.join(long)} "
+                           "(shorten the epic name or the [tracker.status_map] value)", code="label-too-long")
+
     # -- writing -------------------------------------------------------------------
 
     def _ensure_labels(self, remote, needed):
         """Create the missing YANF labels: the whole status and risk family, and `needed`."""
-        family = {common.REF_LABEL, *(common.status_label(self.settings, s) for s in common.STATUSES),
-                  *(common.risk_label(t) for t in RISK_LEVELS)}
+        family = self._family()
         r = self._gh_ok("list labels", "label", "list", "--repo", remote.repo, "--json", "name",
                         "--limit", str(LABEL_LIMIT))
         try:
