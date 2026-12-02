@@ -1,0 +1,365 @@
+"""hostcli: running gh, glab and git with backoff, redaction and a push guard."""
+
+import os
+import subprocess
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+import doubles
+from helpers import ProjectTest
+
+from yanf import hooks, hostcli
+from yanf.config import Config
+from yanf.errors import YanfError, YanfFail
+
+
+class RecordingClock:
+    def __init__(self):
+        self.sleeps = []
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+
+
+class FailingClock:
+    def sleep(self, seconds):
+        raise AssertionError(f"slept {seconds}s when no retry was expected")
+
+
+class RunTest(unittest.TestCase):
+    def setUp(self):
+        self.hosts = doubles.install(self)
+        self.clock = RecordingClock()
+
+    def run_gh(self, *args):
+        return hostcli.run(["gh", *args], clock=self.clock)
+
+    def test_returns_code_stdout_stderr(self):
+        self.hosts.script("gh", ["issue", "view"], stdout="out\n", stderr="err\n", code=3)
+        r = self.run_gh("issue", "view", "7")
+        self.assertEqual((r.code, r.stdout, r.stderr), (3, "out\n", "err\n"))
+        code, out, err = r
+        self.assertEqual(code, 3)
+        self.assertEqual(self.hosts.calls("gh"), [["issue", "view", "7"]])
+        self.assertEqual(self.clock.sleeps, [])
+
+    def test_runs_in_cwd(self):
+        r = hostcli.run(["git", "rev-parse", "--show-prefix"], cwd=Path(__file__).parent, clock=self.clock)
+        self.assertEqual(r.code, 0)
+        self.assertEqual(r.stdout.strip(), "tests/")
+
+    def test_missing_cli_is_an_environment_error(self):
+        with self.assertRaises(YanfError) as cm:
+            hostcli.run(["yanf-no-such-cli", "issue", "list"], clock=self.clock)
+        self.assertNotIsInstance(cm.exception, YanfFail)
+        self.assertEqual(cm.exception.code, "no-cli")
+        self.assertEqual(cm.exception.exit_code, 2)
+        self.assertIn("yanf-no-such-cli", cm.exception.message)
+
+    def test_empty_argv_is_a_usage_error(self):
+        with self.assertRaises(YanfError) as cm:
+            hostcli.run([], clock=self.clock)
+        self.assertEqual(cm.exception.exit_code, 2)
+
+    # -- rate limits ----------------------------------------------------------
+
+    def test_rate_limit_backs_off_then_fails(self):
+        self.hosts.script("gh", ["api"], stderr="gh: API rate limit exceeded for user\n", code=1)
+        with self.assertRaises(YanfFail) as cm:
+            self.run_gh("api", "repos/o/r")
+        self.assertEqual(cm.exception.code, "rate-limited")
+        self.assertEqual(cm.exception.exit_code, 1)
+        self.assertEqual(self.clock.sleeps, [2, 4, 8])
+        self.assertEqual(len(self.hosts.calls("gh")), 4)
+
+    def test_each_rate_limit_wording(self):
+        for text in hostcli.RATE_LIMIT_PATTERNS:
+            with self.subTest(text=text):
+                clock = RecordingClock()
+                self.hosts.script("glab", ["api"], stderr=f"error: {text.upper()}\n", code=1)
+                with self.assertRaises(YanfFail) as cm:
+                    hostcli.run(["glab", "api", "x"], clock=clock)
+                self.assertEqual(cm.exception.code, "rate-limited")
+                self.assertEqual(clock.sleeps, [2, 4, 8])
+
+    def test_success_on_a_retry_returns(self):
+        limited = {"stderr": "HTTP 429: secondary rate limit", "code": 1}
+        self.hosts.script("gh", ["api"], [limited, limited, {"stdout": "{\"ok\": true}"}])
+        r = self.run_gh("api", "repos/o/r")
+        self.assertEqual((r.code, r.stdout), (0, "{\"ok\": true}"))
+        self.assertEqual(self.clock.sleeps, [2, 4])
+
+    def test_rate_limit_text_on_success_is_not_retried(self):
+        self.hosts.script("gh", ["issue", "view"], stdout="body mentions HTTP 429 Too Many Requests\n")
+        r = hostcli.run(["gh", "issue", "view", "1"], clock=FailingClock())
+        self.assertEqual(r.code, 0)
+
+    def test_default_clock_is_replaceable_at_module_level(self):
+        self.hosts.script("gh", ["api"], stderr="HTTP 429", code=1)
+        saved = hostcli.CLOCK
+        hostcli.CLOCK = self.clock
+        try:
+            with self.assertRaises(YanfFail):
+                hostcli.run(["gh", "api", "x"])
+        finally:
+            hostcli.CLOCK = saved
+        self.assertEqual(self.clock.sleeps, [2, 4, 8])
+
+    # -- auth and reachability ----------------------------------------------
+
+    def test_auth_status_failure(self):
+        self.hosts.script("gh", ["auth", "status"], stderr="You are not logged into any GitHub hosts.\n", code=1)
+        with self.assertRaises(YanfFail) as cm:
+            hostcli.run(["gh", "auth", "status"], clock=FailingClock())
+        self.assertEqual(cm.exception.code, "auth")
+        self.assertIn("not logged into any GitHub hosts", cm.exception.message)
+
+    def test_http_401(self):
+        self.hosts.script("gh", ["api"], stderr="gh: Bad credentials (HTTP 401)\n", code=1)
+        with self.assertRaises(YanfFail) as cm:
+            hostcli.run(["gh", "api", "user"], clock=FailingClock())
+        self.assertEqual(cm.exception.code, "auth")
+        self.assertIn("Bad credentials", cm.exception.message)
+
+    def test_not_logged_in(self):
+        self.hosts.script("glab", ["mr"], stderr="glab: not logged in to gitlab.com\n", code=1)
+        with self.assertRaises(YanfFail) as cm:
+            hostcli.run(["glab", "mr", "list"], clock=FailingClock())
+        self.assertEqual(cm.exception.code, "auth")
+
+    def test_auth_status_success_returns(self):
+        r = hostcli.run(["gh", "auth", "status"], clock=FailingClock())
+        self.assertEqual(r.code, 0)
+
+    def test_unreachable(self):
+        for text in ("fatal: unable to access 'https://h/': Could not resolve host: h",
+                     "Connection refused",
+                     "error connecting to api.github.com: dial tcp: lookup api.github.com: no such host"):
+            with self.subTest(text=text):
+                self.hosts.script("gh", ["pr"], stderr=text + "\n", code=1)
+                with self.assertRaises(YanfFail) as cm:
+                    hostcli.run(["gh", "pr", "list"], clock=FailingClock())
+                self.assertEqual(cm.exception.code, "unreachable")
+                self.assertIn(text.split(":")[-1].strip(), cm.exception.message)
+
+    def test_other_failures_are_returned(self):
+        self.hosts.script("gh", ["pr", "view"], stderr="no pull requests found\n", code=1)
+        r = hostcli.run(["gh", "pr", "view"], clock=FailingClock())
+        self.assertEqual((r.code, r.stderr), (1, "no pull requests found\n"))
+
+    def test_unscripted_call(self):
+        r = hostcli.run(["glab", "issue", "list"], clock=FailingClock())
+        self.assertEqual(r.code, 1)
+        self.assertEqual(r.stderr, "unscripted: glab issue list\n")
+
+
+class RedactionTest(unittest.TestCase):
+    def setUp(self):
+        self.hosts = doubles.install(self)
+
+    def test_each_token_prefix(self):
+        for prefix in ("ghp_", "gho_", "ghs_", "ghu_", "ghr_", "github_pat_", "glpat-"):
+            with self.subTest(prefix=prefix):
+                token = prefix + "AbC123_xyz-SENTINEL"
+                self.assertEqual(hostcli.redact(f"token: {token} end"), "token: [redacted] end")
+
+    def test_url_userinfo(self):
+        url = "https://x-access-token:ghs_TESTSENTINEL@github.com/o/r.git"
+        self.assertEqual(hostcli.redact(f"remote {url}"), "remote https://[redacted]@github.com/o/r.git")
+        self.assertEqual(hostcli.redact("https://user:p@ss@host/x"), "https://[redacted]@host/x")
+        self.assertEqual(hostcli.redact("https://oauth2:s3cret@gitlab.example.com/g/p"),
+                         "https://[redacted]@gitlab.example.com/g/p")
+        self.assertEqual(hostcli.redact("https://github.com/o/r and a@b.c"), "https://github.com/o/r and a@b.c")
+
+    def test_returned_output_is_redacted(self):
+        r = hostcli.run(["gh", "auth", "status"], clock=FailingClock())
+        self.assertIn("[redacted]", r.stdout)
+        self.assertNotIn(doubles.SENTINEL, r.stdout + r.stderr)
+
+    def test_raised_messages_are_redacted(self):
+        url = "https://x-access-token:secret-word@github.com/o/r.git"
+        self.hosts.script("gh", ["auth", "status"], stderr=f"token {doubles.SENTINEL} for {url} is invalid\n", code=1)
+        with self.assertRaises(YanfFail) as cm:
+            hostcli.run(["gh", "auth", "status"], clock=FailingClock())
+        self.assertNotIn(doubles.SENTINEL, cm.exception.message)
+        self.assertNotIn("secret-word", cm.exception.message)
+        self.assertNotIn("x-access-token", cm.exception.message)
+
+    def test_rate_limit_and_unreachable_messages_are_redacted(self):
+        self.hosts.script("gh", ["api"], stderr=f"HTTP 429 for {doubles.SENTINEL}\n", code=1)
+        with self.assertRaises(YanfFail) as cm:
+            hostcli.run(["gh", "api", "x"], clock=RecordingClock())
+        self.assertNotIn(doubles.SENTINEL, cm.exception.message)
+        self.hosts.script("gh", ["pr"], stderr="dial tcp https://u:glpat-SENTINEL@h/\n", code=1)
+        with self.assertRaises(YanfFail) as cm:
+            hostcli.run(["gh", "pr", "list"], clock=FailingClock())
+        self.assertNotIn("glpat-SENTINEL", cm.exception.message)
+
+    def test_missing_cli_message_is_redacted(self):
+        with self.assertRaises(YanfError) as cm:
+            hostcli.run([f"no-such-{doubles.SENTINEL}"], clock=FailingClock())
+        self.assertNotIn(doubles.SENTINEL, cm.exception.message)
+
+
+class StripUrlCredentialsTest(unittest.TestCase):
+    def test_https(self):
+        self.assertEqual(hostcli.strip_url_credentials("https://x-access-token:ghs_TESTSENTINEL@github.com/o/r.git"),
+                         "https://github.com/o/r.git")
+        self.assertEqual(hostcli.strip_url_credentials("https://user@gitlab.com:8443/g/p.git"),
+                         "https://gitlab.com:8443/g/p.git")
+        self.assertEqual(hostcli.strip_url_credentials("https://github.com/o/r.git"), "https://github.com/o/r.git")
+
+    def test_ssh(self):
+        self.assertEqual(hostcli.strip_url_credentials("ssh://git:tok@github.com:22/o/r.git"),
+                         "ssh://github.com:22/o/r.git")
+        self.assertEqual(hostcli.strip_url_credentials("git@github.com:o/r.git"), "github.com:o/r.git")
+        self.assertEqual(hostcli.strip_url_credentials("github.com:o/r.git"), "github.com:o/r.git")
+
+
+class PushTest(ProjectTest):
+    BRANCH = "yanf/login/A"
+
+    def setUp(self):
+        super().setUp()
+        with open(self.tmp / "yanf.toml", "a", encoding="utf-8") as f:
+            f.write('\n[git]\nbase = "develop"\n')
+        self.config = Config.load(self.tmp)
+        self.bare = self.tmp / "remote.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(self.bare)], check=True)
+        self.git("init", "-q", "-b", "develop")
+        self.git("-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "base")
+        self.git("remote", "add", "origin", str(self.bare))
+        self.git("checkout", "-q", "-b", self.BRANCH)
+        self.hosts = doubles.install(self)
+
+    def task(self, branch):
+        meta = {"id": "A"}
+        if branch is not ...:
+            meta["branch"] = branch
+        return SimpleNamespace(ref="A", meta=meta)
+
+    def pushes(self):
+        return [a for a in self.hosts.calls("git") if "push" in a]
+
+    def refuse(self, branch):
+        with self.assertRaises(YanfFail) as cm:
+            hostcli.push(self.config, self.task(branch), self.tmp)
+        self.assertEqual(cm.exception.code, "unsafe-push")
+        self.assertEqual(self.hosts.calls("git"), [], f"git ran for {branch!r}")
+        return cm.exception
+
+    def test_pushes_the_task_branch_and_nothing_else(self):
+        r = hostcli.push(self.config, self.task(self.BRANCH), self.tmp)
+        self.assertEqual(r.code, 0, r.stderr)
+        self.assertEqual(self.hosts.calls("git"), [["push", "-u", "origin", self.BRANCH]])
+        refs = subprocess.run(["git", "for-each-ref", "--format=%(refname)"], cwd=self.bare,
+                              capture_output=True, text=True, check=True).stdout.split()
+        self.assertEqual(refs, [f"refs/heads/{self.BRANCH}"])
+
+    def test_push_refuses_a_task_with_no_branch(self):
+        self.refuse(...)
+        self.refuse(None)
+        self.refuse("")
+        self.refuse("   ")
+
+    def test_push_refuses_head(self):
+        self.refuse("HEAD")
+        self.refuse("refs/heads/HEAD")
+        self.refuse("@")
+
+    def test_push_refuses_main(self):
+        self.refuse("main")
+        self.refuse("refs/heads/main")
+        self.refuse("heads/main")
+
+    def test_push_refuses_master(self):
+        self.refuse("master")
+        self.refuse("refs/heads/master")
+
+    def test_push_refuses_the_configured_base(self):
+        self.refuse("develop")
+        self.refuse("refs/heads/develop")
+
+    def test_push_refuses_force(self):
+        self.refuse("-f")
+        self.refuse("--force")
+        self.refuse("--force-with-lease")
+        self.refuse("--force-if-includes")
+
+    def test_push_refuses_mirror(self):
+        self.refuse("--mirror")
+
+    def test_push_refuses_all(self):
+        self.refuse("--all")
+
+    def test_push_refuses_delete(self):
+        self.refuse("--delete")
+        self.refuse("-d")
+
+    def test_push_refuses_a_plus_refspec(self):
+        self.refuse("+" + self.BRANCH)
+
+    def test_push_refuses_a_colon_refspec(self):
+        self.refuse(f"{self.BRANCH}:main")
+        self.refuse(f":{self.BRANCH}")
+
+    def test_push_refuses_other_unsafe_names(self):
+        for name in ("a b", "x\nmain", "a..b", "a@{1}", "a~1", "a^", "a*", "a?", "a[1]", "a\\b", "/x", 42):
+            with self.subTest(name=name):
+                self.refuse(name)
+
+    def test_protected_set_agrees_with_the_hook(self):
+        self.assertEqual(hostcli.protected_branches(self.config), {"main", "master", "develop"})
+        for name in sorted(hostcli.protected_branches(self.config)):
+            with self.subTest(name=name):
+                self.assertIsNotNone(hooks._git_push_violation(self.config, f"git push -u origin {name}"))
+                self.refuse(name)
+        self.assertIsNone(hooks._git_push_violation(self.config, f"git push -u origin {self.BRANCH}"))
+
+    def test_hostcli_does_not_import_hooks(self):
+        src = Path(hostcli.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("hooks", [w.strip(",") for line in src.splitlines()
+                                   if line.startswith(("import", "from")) for w in line.split()])
+
+    def test_sentinel_never_reaches_state(self):
+        hostcli.run(["gh", "auth", "status"], clock=FailingClock())
+        hostcli.push(self.config, self.task(self.BRANCH), self.tmp)
+        for p in [*(self.tmp / ".yanf").rglob("*"), self.tmp / "yanf.toml"]:
+            if p.is_file():
+                self.assertNotIn(doubles.SENTINEL, p.read_text(encoding="utf-8", errors="replace"), str(p))
+
+
+class DoublesTest(unittest.TestCase):
+    def test_path_is_restored_on_cleanup(self):
+        before = os.environ["PATH"]
+        d = doubles.Doubles()
+        self.assertTrue(os.environ["PATH"].startswith(str(d.bin)))
+        d.cleanup()
+        self.assertEqual(os.environ["PATH"], before)
+        self.assertNotIn(doubles.ENV, os.environ)
+        self.assertFalse(d.dir.exists())
+
+    def test_longest_prefix_wins_and_lists_run_out(self):
+        d = doubles.install(self)
+        d.script("gh", ["pr"], stdout="pr\n")
+        d.script("gh", ["pr", "view"], [{"stdout": "one\n"}, {"stdout": "two\n"}])
+        run = lambda *a: subprocess.run(["gh", *a], capture_output=True, text=True)  # noqa: E731
+        self.assertEqual(run("pr", "list").stdout, "pr\n")
+        self.assertEqual(run("pr", "view", "1").stdout, "one\n")
+        self.assertEqual(run("pr", "view", "1").stdout, "two\n")
+        last = run("pr", "view", "1")
+        self.assertEqual((last.returncode, last.stderr), (1, "unscripted: gh pr view 1\n"))
+        self.assertEqual(d.calls("gh"), [["pr", "list"], ["pr", "view", "1"], ["pr", "view", "1"], ["pr", "view", "1"]])
+        self.assertEqual(d.calls("glab"), [])
+
+    def test_auth_status_prints_the_sentinel_by_default(self):
+        doubles.install(self)
+        for cli in ("gh", "glab"):
+            p = subprocess.run([cli, "auth", "status"], capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0)
+            self.assertIn(doubles.SENTINEL, p.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
