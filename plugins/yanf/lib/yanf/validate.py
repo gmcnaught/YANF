@@ -7,6 +7,7 @@ open questions.
 """
 
 import re
+from urllib.parse import urlsplit
 
 from . import risk as risk_mod
 from .schemas import PLACEHOLDER_MARKERS, SCHEMAS
@@ -36,6 +37,15 @@ def validate_artifact(art, repo):
         v = m.get(f)
         if v is not None and not isinstance(v, list):
             out.append(issue(ref, "bad-value", f"'{f}' must be a list"))
+    for f, kind in schema.get("fields", {}).items():
+        v = m.get(f)
+        if v is None or v == "" or v == []:
+            continue  # optional: unset or empty passes
+        check = _FIELD_TYPES.get(kind)
+        if check is None:
+            out.append(issue(ref, "unknown-type", f"'{f}' has type {kind!r}, which validate has no check for"))
+        elif not check(v):
+            out.append(issue(ref, "bad-value", f"'{f}' is {v!r}; expected {_FIELD_DESC[kind]}"))
     for f in ("created", "updated", "approved_at"):
         if m.get(f) and parse_iso(m[f]) is None:
             out.append(issue(ref, "bad-date", f"'{f}' must be ISO 8601 UTC like 2026-01-31T12:00:00Z"))
@@ -61,6 +71,22 @@ def validate_artifact(art, repo):
     if art.type == "task":
         out += _risk(art, repo)
     return out
+
+
+def _is_url(v):
+    """An http(s) URL with a real host, and no whitespace or control characters."""
+    if not isinstance(v, str) or any(c.isspace() or not c.isprintable() for c in v):
+        return False
+    try:
+        parts = urlsplit(v)
+        return parts.scheme in ("http", "https") and bool(parts.hostname)
+    except ValueError:
+        return False
+
+
+# Checks and descriptions for the types a schema's "fields" map may use.
+_FIELD_TYPES = {"url": _is_url}
+_FIELD_DESC = {"url": "an http:// or https:// URL"}
 
 
 def _references(art, repo):

@@ -2,6 +2,14 @@
 
 These are what make components replaceable. Any component may produce an
 artifact; `yanf validate` decides whether it meets the contract.
+
+A schema's optional "fields" map types fields that may be left out. Unset or
+empty always passes; a set value must match its type. Types:
+
+    url     an http:// or https:// URL string with a host
+
+The task schema declares one: `pr`, the task's pull request URL, which
+`yanf forge open` writes.
 """
 
 RISK_LEVELS = ["low", "medium", "high"]
@@ -82,6 +90,8 @@ SCHEMAS = {
             "risk": RISK_LEVELS,
         },
         "lists": ["depends_on", "conflicts_with", "scope"],
+        # Optional typed fields (see the module docstring).
+        "fields": {"pr": "url"},
         "transitions": {
             "open": ["in-progress", "blocked", "discarded"],
             "in-progress": ["in-verify", "blocked", "open", "discarded"],
