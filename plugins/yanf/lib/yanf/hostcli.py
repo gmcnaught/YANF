@@ -58,21 +58,39 @@ CLOCK = SystemClock()
 # -- redaction --------------------------------------------------------------
 
 REDACTED = "[redacted]"
-# Newer GitLab tokens carry dotted parts (glpat-<id>.<n>.<secret>); a trailing
-# full stop is not part of the token.
-_TOKEN = re.compile(r"(?:github_pat_|ghp_|gho_|ghs_|ghu_|ghr_|glpat-)[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
+TOKEN_PREFIXES = ("github_pat_", "ghp_", "gho_", "ghs_", "ghu_", "ghr_",
+                  "glpat-", "glrt-", "gldt-", "glptt-", "gloas-", "glft-")
+# A token is at least 8 characters past its prefix (so a branch named
+# `fix-glpat-check` survives) and doesn't start mid-word. Newer GitLab tokens carry dotted parts
+# (glpat-<id>.<n>.<secret>); a trailing full stop is not part of the token.
+_TOKEN = re.compile(r"(?<![A-Za-z0-9])(?:" + "|".join(map(re.escape, TOKEN_PREFIXES)) + r")"
+                    r"(?:[A-Za-z0-9_-]|\.(?=[A-Za-z0-9_-])){8,}")
 # scheme://userinfo@ — greedy up to the last @ before the host, so a password
 # containing @ is covered too.
 _URL_USERINFO = re.compile(r"\b([A-Za-z][A-Za-z0-9+.-]*://)[^\s/?#]+@")
-# user:secret@host with no scheme. Needs the colon, so `git@host:o/r` and
-# email addresses are left alone.
-_BARE_USERINFO = re.compile(r"(?<![\w.%+:/-])[\w.%+-]+:[^\s/@:]+@(?=[A-Za-z0-9-]+\.)")
+# user:secret@host with no scheme (also greedy up to the last @). Needs the
+# colon, so `git@host:o/r` and plain email addresses never match; `_bare`
+# then decides whether the secret looks like a credential.
+_BARE_USERINFO = re.compile(r"(?<![\w.%+:/@-])([\w.%+-]+):([^\s/:]+)@(?=[A-Za-z0-9][A-Za-z0-9.-]*(?:[/:\s]|$))")
+_TOKEN_USERS = {"x-access-token", "oauth2", "x-oauth-basic", "gitlab-ci-token", "x-token-auth", "token"}
 _QUERY_TOKEN = re.compile(r"([?&](?:access_token|private_token|oauth_token|token|password)=)[^&\s#]+", re.I)
+# Header values stay on their line: [ \t], never \s.
 _AUTH_HEADER = re.compile(
-    r"\b((?:authorization|private-token|job-token|x-gitlab-token)\s*:\s*)((?:bearer|token|basic)\s+)?[^\s\"',;]+",
+    r"\b((?:authorization|private-token|job-token|x-gitlab-token)[ \t]*:[ \t]*)"
+    r"(?:(digest[ \t]+)[^\r\n]*|((?:bearer|token|basic)[ \t]+)?[^\s\"',;]+)",
     re.I)
-# scp-like ssh remote: user@host:path
-_SCP_USERINFO = re.compile(r"^[^\s/@:]+(?::[^\s/@]*)?@(?=[^\s/@:]+:)")
+
+
+def _bare(m):
+    """`Note:bob@example.com` is prose; `oauth2:S@host` and `u:p@ss@host` are credentials."""
+    user, secret = m.group(1), m.group(2)
+    if user.lower() in _TOKEN_USERS or "@" in secret or (len(secret) >= 8 and re.search(r"\d", secret)):
+        return REDACTED + "@"
+    return m.group(0)
+
+
+def _header(m):
+    return m.group(1) + (m.group(2) or m.group(3) or "") + REDACTED
 
 
 def redact(text):
@@ -81,10 +99,14 @@ def redact(text):
     if not text:
         return text
     text = _URL_USERINFO.sub(lambda m: m.group(1) + REDACTED + "@", text)
-    text = _BARE_USERINFO.sub(REDACTED + "@", text)
+    text = _BARE_USERINFO.sub(_bare, text)
     text = _QUERY_TOKEN.sub(lambda m: m.group(1) + REDACTED, text)
-    text = _AUTH_HEADER.sub(lambda m: m.group(1) + (m.group(2) or "") + REDACTED, text)
+    text = _AUTH_HEADER.sub(_header, text)
     return _TOKEN.sub(REDACTED, text)
+
+
+# scp-like ssh remote: user@host:path
+_SCP_USERINFO = re.compile(r"^[^\s/@:]+(?::[^\s/@]*)?@(?=[^\s/@:]+:)")
 
 
 def strip_url_credentials(url):
@@ -205,21 +227,51 @@ def push_refusal(config, branch):
     return None
 
 
+# Run before `push`, on the command line, so they override .git/config and
+# GIT_CONFIG_* variables: an empty push.pushOption clears every configured
+# push option (GitLab reads some as "merge when the pipeline succeeds" or
+# "skip CI").
+_PUSH_CONFIG = ("-c", "push.pushOption=")
+# Never follow tags (push.followTags) or push submodules along with the branch.
+_PUSH_FLAGS = ("--no-follow-tags", "--no-recurse-submodules")
+
+
+def _remote_urls(cwd, clock, *flags):
+    r = run(["git", "remote", "get-url", *flags, "--all", "origin"], cwd=cwd, clock=clock)
+    return r.stdout.split() if r.code == 0 else None
+
+
+def _push_url_refusal(cwd, clock):
+    """Pin the push URL: it must be the URL origin fetches from (no pushurl or pushInsteadOf)."""
+    fetch = _remote_urls(cwd, clock)
+    if not fetch:
+        return "there is no `origin` remote to push to"
+    push_urls = _remote_urls(cwd, clock, "--push")
+    if push_urls != fetch:
+        shown = lambda urls: ", ".join(strip_url_credentials(u) for u in urls or []) or "none"  # noqa: E731
+        return (f"origin's push URL ({redact(shown(push_urls))}) is not its fetch URL ({redact(shown(fetch))}); "
+                "a person must check where pushes go (remote.origin.pushurl or url.*.pushInsteadOf)")
+    return None
+
+
 def push(config, task, cwd, clock=None):
-    """Push the task's own branch: `git push -u origin refs/heads/<b>:refs/heads/<b>`,
+    """Push the task's own branch:
+    `git -c push.pushOption= push --no-follow-tags --no-recurse-submodules -u origin refs/heads/<b>:refs/heads/<b>`,
     where <b> is `task.meta["branch"]`.
 
     The refspec names both ends, so no `remote.origin.push` refmap (from
     .git/config or GIT_CONFIG_* variables) can send it anywhere else, and it has
-    no `+`, so nothing is forced. Refuses (YanfFail `unsafe-push`) without
-    running git when the branch is missing, protected, or would reach git as a
-    flag or a force/delete refspec.
+    no `+`, so nothing is forced. Tags, submodules and configured push options
+    are turned off. Refuses (YanfFail `unsafe-push`) without running git when
+    the branch is missing, protected, or would reach git as a flag or a
+    force/delete refspec; and without pushing when origin's push URL differs
+    from its fetch URL.
     """
     meta = getattr(task, "meta", None) or {}
     branch = meta.get("branch")
-    why = push_refusal(config, branch)
+    ref = getattr(task, "ref", None) or meta.get("id")
+    why = push_refusal(config, branch) or _push_url_refusal(cwd, clock)
     if why:
-        ref = getattr(task, "ref", None) or meta.get("id")
         raise YanfFail(f"refusing to push: {why}", code="unsafe-push", ref=ref)
     full = "refs/heads/" + branch.removeprefix("refs/heads/")
-    return run(["git", "push", "-u", "origin", f"{full}:{full}"], cwd=cwd, clock=clock)
+    return run(["git", *_PUSH_CONFIG, "push", *_PUSH_FLAGS, "-u", "origin", f"{full}:{full}"], cwd=cwd, clock=clock)

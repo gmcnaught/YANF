@@ -159,7 +159,8 @@ class RedactionTest(unittest.TestCase):
         self.hosts = doubles.install(self)
 
     def test_each_token_prefix(self):
-        for prefix in ("ghp_", "gho_", "ghs_", "ghu_", "ghr_", "github_pat_", "glpat-"):
+        for prefix in ("ghp_", "gho_", "ghs_", "ghu_", "ghr_", "github_pat_", "glpat-",
+                       "glrt-", "gldt-", "glptt-", "gloas-", "glft-"):
             with self.subTest(prefix=prefix):
                 token = prefix + "AbC123_xyz-SENTINEL"
                 self.assertEqual(hostcli.redact(f"token: {token} end"), "token: [redacted] end")
@@ -177,6 +178,9 @@ class RedactionTest(unittest.TestCase):
         self.assertEqual(hostcli.redact("remote: oauth2:S3NT1NEL@gitlab.com"), "remote: [redacted]@gitlab.com")
         self.assertEqual(hostcli.redact("git@github.com:o/r.git"), "git@github.com:o/r.git")
         self.assertEqual(hostcli.redact("mail a@b.c at 10:30"), "mail a@b.c at 10:30")
+        self.assertEqual(hostcli.redact("x-access-token:S@github.com"), "[redacted]@github.com")
+        self.assertEqual(hostcli.redact("user:p@ss@host/o/r"), "[redacted]@host/o/r")
+        self.assertEqual(hostcli.redact("Note:bob@example.com"), "Note:bob@example.com")
 
     def test_token_query_parameters(self):
         self.assertEqual(hostcli.redact("GET https://api.github.com/user?access_token=S3NT1NEL&x=1"),
@@ -190,10 +194,20 @@ class RedactionTest(unittest.TestCase):
         self.assertEqual(hostcli.redact("authorization: Bearer S3NT1NEL\n"), "authorization: Bearer [redacted]\n")
         self.assertEqual(hostcli.redact("Authorization: S3NT1NEL"), "Authorization: [redacted]")
         self.assertEqual(hostcli.redact("PRIVATE-TOKEN: S3NT1NEL"), "PRIVATE-TOKEN: [redacted]")
+        self.assertEqual(hostcli.redact('Authorization: Digest username="bob", nonce="n1", response="S3NT1NEL"\nnext'),
+                         "Authorization: Digest [redacted]\nnext")
+        self.assertEqual(hostcli.redact("Authorization: Bearer\nkeep this line"),
+                         "Authorization: [redacted]\nkeep this line")
 
     def test_glpat_with_dotted_parts(self):
         self.assertEqual(hostcli.redact("glpat-abc123.01.xyz789 used."), "[redacted] used.")
-        self.assertEqual(hostcli.redact("token ghp_abc."), "token [redacted].")
+        self.assertEqual(hostcli.redact("token ghp_abc123XYZ."), "token [redacted].")
+
+    def test_token_prefixes_inside_words_are_left_alone(self):
+        for text in ("branch fix-glpat-check", "myglpat-checkout-flow", "see ghp_ docs", "glpat-short"):
+            with self.subTest(text=text):
+                self.assertEqual(hostcli.redact(text), text)
+        self.assertEqual(hostcli.redact(doubles.SENTINEL), "[redacted]")
 
     def test_returned_output_is_redacted(self):
         r = hostcli.run(["gh", "auth", "status"], clock=FailingClock())
@@ -263,7 +277,7 @@ class PushTest(ProjectTest):
         return SimpleNamespace(ref="A", meta=meta)
 
     def pushes(self):
-        return [a for a in self.hosts.calls("git") if "push" in a]
+        return [a for a in self.hosts.calls("git") if "push" in a and "remote" not in a]
 
     def refuse(self, branch):
         with self.assertRaises(YanfFail) as cm:
@@ -285,13 +299,28 @@ class PushTest(ProjectTest):
         r = hostcli.push(self.config, self.task(self.BRANCH), self.tmp)
         self.assertEqual(r.code, 0, r.stderr)
         spec = f"refs/heads/{self.BRANCH}:refs/heads/{self.BRANCH}"
-        self.assertEqual(self.hosts.calls("git"), [["push", "-u", "origin", spec]])
+        self.assertEqual(self.pushes(), [["-c", "push.pushOption=", "push", "--no-follow-tags",
+                                          "--no-recurse-submodules", "-u", "origin", spec]])
         self.assertEqual(self.remote_refs(), {f"refs/heads/{self.BRANCH}": self.local_sha(self.BRANCH)})
 
     def test_refs_heads_prefix_pushes_the_same_branch(self):
         r = hostcli.push(self.config, self.task(f"refs/heads/{self.BRANCH}"), self.tmp)
         self.assertEqual(r.code, 0, r.stderr)
         self.assertEqual(list(self.remote_refs()), [f"refs/heads/{self.BRANCH}"])
+
+    def env_config(self, *pairs):
+        """Set git config through GIT_CONFIG_COUNT/KEY/VALUE for this test."""
+        env = {"GIT_CONFIG_COUNT": str(len(pairs))}
+        for i, (k, v) in enumerate(pairs):
+            env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = k, v
+        saved = {k: os.environ.get(k) for k in env}
+        self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+                                 for k, v in saved.items()])
+        os.environ.update(env)
+
+    def file_config(self, *pairs):
+        for k, v in pairs:
+            self.git("config", "--add", k, v)
 
     def seed_main(self):
         """Give the remote a main branch, then move the task branch past it."""
@@ -317,11 +346,7 @@ class PushTest(ProjectTest):
 
     def test_a_push_refmap_in_the_environment_cannot_redirect_the_push(self):
         main_sha = self.seed_main()
-        env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "remote.origin.push", "GIT_CONFIG_VALUE_0": self.REDIRECT}
-        saved = {k: os.environ.get(k) for k in env}
-        self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
-                                 for k, v in saved.items()])
-        os.environ.update(env)
+        self.env_config(("remote.origin.push", self.REDIRECT))
         r = hostcli.push(self.config, self.task(self.BRANCH), self.tmp)
         self.assertEqual(r.code, 0, r.stderr)
         self.assert_only_the_branch_moved(main_sha)
@@ -329,10 +354,90 @@ class PushTest(ProjectTest):
     def test_a_mirror_remote_cannot_turn_the_push_into_a_mirror(self):
         main_sha = self.seed_main()
         self.git("config", "remote.origin.mirror", "true")
-        hostcli.push(self.config, self.task(self.BRANCH), self.tmp)
+        r = hostcli.push(self.config, self.task(self.BRANCH), self.tmp)
+        self.assertNotEqual(r.code, 0, "a mirror remote with an explicit refspec should fail")
         refs = self.remote_refs()
         self.assertEqual(refs.get("refs/heads/main"), main_sha)
         self.assertLessEqual(set(refs), {"refs/heads/main", f"refs/heads/{self.BRANCH}"})
+
+    # -- config that would widen the push ------------------------------------
+
+    def tag_the_branch(self):
+        self.git("-c", "user.email=t@example.com", "-c", "user.name=T", "tag", "-a", "v9", "-m", "release")
+
+    def check_follow_tags(self, configure):
+        main_sha = self.seed_main()
+        self.tag_the_branch()
+        configure(("push.followTags", "true"))
+        r = hostcli.push(self.config, self.task(self.BRANCH), self.tmp)
+        self.assertEqual(r.code, 0, r.stderr)
+        self.assert_only_the_branch_moved(main_sha)
+
+    def test_follow_tags_in_git_config_pushes_no_tags(self):
+        self.check_follow_tags(self.file_config)
+
+    def test_follow_tags_in_the_environment_pushes_no_tags(self):
+        self.check_follow_tags(self.env_config)
+
+    def record_push_options(self):
+        """A pre-receive hook on the remote that records the push options it gets."""
+        subprocess.run(["git", "config", "receive.advertisePushOptions", "true"], cwd=self.bare, check=True)
+        log = self.tmp / "push-options.log"
+        hook = self.bare / "hooks" / "pre-receive"
+        hook.write_text('#!/bin/sh\nn=${GIT_PUSH_OPTION_COUNT:-0}\necho "count=$n" >> "%s"\n'
+                        'i=0\nwhile [ "$i" -lt "$n" ]; do eval "echo \\$GIT_PUSH_OPTION_$i" >> "%s"; i=$((i+1)); done\n'
+                        'cat >/dev/null\n' % (log, log))
+        hook.chmod(0o755)
+        return log
+
+    def test_the_push_option_recorder_works(self):
+        log = self.record_push_options()
+        subprocess.run(["git", "push", "-q", "-o", "ci.skip", "origin", "develop:refs/heads/probe"], cwd=self.tmp,
+                       check=True, capture_output=True)
+        self.assertEqual(log.read_text().split(), ["count=1", "ci.skip"])
+
+    def check_push_options(self, configure):
+        main_sha = self.seed_main()
+        log = self.record_push_options()
+        configure(("push.pushOption", "merge_request.merge_when_pipeline_succeeds"), ("push.pushOption", "ci.skip"))
+        r = hostcli.push(self.config, self.task(self.BRANCH), self.tmp)
+        self.assertEqual(r.code, 0, r.stderr)
+        self.assertEqual(log.read_text().split(), ["count=0"])
+        self.assert_only_the_branch_moved(main_sha)
+
+    def test_push_options_in_git_config_never_reach_the_remote(self):
+        self.check_push_options(self.file_config)
+
+    def test_push_options_in_the_environment_never_reach_the_remote(self):
+        self.check_push_options(self.env_config)
+
+    def refuse_url(self):
+        with self.assertRaises(YanfFail) as cm:
+            hostcli.push(self.config, self.task(self.BRANCH), self.tmp)
+        self.assertEqual(cm.exception.code, "unsafe-push")
+        self.assertEqual(self.pushes(), [])
+        self.assertEqual(self.remote_refs(), {})
+        return cm.exception
+
+    def test_push_refuses_a_separate_push_url(self):
+        other = self.tmp / "other.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(other)], check=True)
+        self.git("remote", "set-url", "--push", "origin", str(other))
+        self.assertIn("push URL", self.refuse_url().message)
+
+    def test_push_refuses_push_instead_of(self):
+        self.git("config", f"url.{self.tmp}/elsewhere/.pushInsteadOf", str(self.tmp) + "/")
+        self.refuse_url()
+
+    def test_push_url_refusal_is_redacted(self):
+        self.git("remote", "set-url", "--push", "origin", "https://x-access-token:ghs_TESTSENTINEL1@example.invalid/o/r")
+        message = self.refuse_url().message
+        self.assertNotIn("ghs_TESTSENTINEL1", message)
+        self.assertNotIn("x-access-token", message)
+
+    def test_push_refuses_without_an_origin(self):
+        self.git("remote", "remove", "origin")
+        self.refuse_url()
 
     def test_push_refuses_a_task_with_no_branch(self):
         self.refuse(...)
