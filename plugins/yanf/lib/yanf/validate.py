@@ -7,6 +7,7 @@ open questions.
 """
 
 import re
+from urllib.parse import urlsplit
 
 from . import risk as risk_mod
 from .schemas import PLACEHOLDER_MARKERS, SCHEMAS
@@ -36,6 +37,10 @@ def validate_artifact(art, repo):
         v = m.get(f)
         if v is not None and not isinstance(v, list):
             out.append(issue(ref, "bad-value", f"'{f}' must be a list"))
+    for f, kind in schema.get("fields", {}).items():
+        v = m.get(f)
+        if v not in (None, "") and not _FIELD_TYPES[kind](v):
+            out.append(issue(ref, "bad-value", f"'{f}' is {v!r}; expected {_FIELD_DESC[kind]}"))
     for f in ("created", "updated", "approved_at"):
         if m.get(f) and parse_iso(m[f]) is None:
             out.append(issue(ref, "bad-date", f"'{f}' must be ISO 8601 UTC like 2026-01-31T12:00:00Z"))
@@ -61,6 +66,21 @@ def validate_artifact(art, repo):
     if art.type == "task":
         out += _risk(art, repo)
     return out
+
+
+def _is_url(v):
+    if not isinstance(v, str) or any(c.isspace() for c in v):
+        return False
+    try:
+        parts = urlsplit(v)
+    except ValueError:
+        return False
+    return parts.scheme in ("http", "https") and bool(parts.netloc)
+
+
+# Checks and descriptions for the types a schema's "fields" map may use.
+_FIELD_TYPES = {"url": _is_url}
+_FIELD_DESC = {"url": "an http:// or https:// URL"}
 
 
 def _references(art, repo):
