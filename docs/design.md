@@ -181,7 +181,7 @@ produces = ["verify-report"]
 
 [stage.ship]
 per      = "task"
-skill    = "yanf-sdlc:open-pr"          # PR opens with a review guide: design, cross-system effects, security boundaries
+skill    = "yanf-sdlc:open-pr"          # one PR per task, with a review guide: design, cross-system effects, security boundaries
 gate     = "human-merge"
 
 [stage.watch]                           # ownership continues after merge
@@ -352,7 +352,11 @@ and the bash reporting scripts (ported to Python in the engine).
 
 ## 13. Open questions
 
-1. **Pull request granularity:** one per task (proposed) or one per epic?
+1. ~~Pull request granularity~~ **Decided:** one pull request per task,
+   because smaller pull requests are easier to review. A task that depends on
+   another task's unmerged work branches from that task's branch (a stacked
+   pull request); otherwise every task branches from `main`. Merging the last
+   task's pull request is what completes the epic.
 2. **Where the PM loop posts:** tracker, Slack, email, or a file in the repo?
 3. **Relationship to ccpm-jira:** YANF absorbs it (proposed: its Jira logic
    becomes the `jira` and `jira-mcp` adapters), or the fork stays separate?
