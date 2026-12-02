@@ -52,3 +52,4 @@
 {"ts": "2026-12-02T22:42:04Z", "actor": "Claude", "event": "new", "ref": "I-006", "type": "intake"}
 {"ts": "2026-12-02T22:42:09Z", "actor": "Claude", "event": "advance", "ref": "T-003", "frm": "open", "to": "in-progress", "why": null}
 {"ts": "2026-12-02T22:47:06Z", "actor": "Claude", "event": "advance", "ref": "T-003", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-02T22:49:59Z", "actor": "Claude", "event": "review", "ref": "T-003", "result": "PASS"}
