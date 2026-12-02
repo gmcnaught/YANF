@@ -28,9 +28,14 @@ nothing flows back from the tracker in M3.
   `(code, stdout, stderr)`; detects rate limiting and retries after 2, 4 and
   8 seconds on an injectable clock, then raises `YanfFail(code="rate-limited")`;
   maps auth failures to `YanfFail(code="auth")`; redacts token-shaped strings
-  (`ghp_…`, `github_pat_…`, `glpat-…`) from every message it returns or
-  raises. `push(cwd, remote, branch)` is the only push path: it refuses
-  `--force*`, `+` refspecs, `--all`/`--mirror` and the base branch.
+  (`ghp_`, `gho_`, `ghs_`, `ghu_`, `ghr_`, `github_pat_`, `glpat-`) and URL
+  credentials (`https://user:token@host`) from every message, and offers
+  `strip_url_credentials(url)`. `push(config, task, cwd)` is the only push
+  path: it pushes only the task's own `branch`, never `--force*`, a `+` or
+  `:` refspec, `--all`/`--mirror`, `HEAD`, or a protected branch (`main`,
+  `master` and `config.base_branch`, with or without `refs/heads/`), the
+  same set `hooks._git_push_violation` protects. The harness engineer
+  reviews it (T-001 notes), since no impact rule routes this file.
 - `tests/doubles.py` (new, T-001): recording doubles. A test puts scripted
   `gh`/`glab` executables (Python, stdlib) on `PATH`; each call is appended
   to a JSONL log and answered from a per-test response table (argv prefix
@@ -65,17 +70,20 @@ the PRD's names); dropping the string form (breaks every existing
 high-impact file); docs show the table form (T-010).
 
 **Task fields (ADR).** *Context:* `pr` and the restack conflict note are new
-lifecycle state. *Decision:* T-002 adds them to the task contract in
-`schemas.py` as optional typed fields, checked by `validate.py`: `pr` is an
-http(s) URL string; `restack_conflict` is a mapping `{parent, base, files,
-at}`. It is the only task that edits a guardrail file, and nothing depends on
-it: T-007 and T-008 write the fields in that shape either way, `forge open`
+lifecycle state; `frontmatter.py` stores only scalars and lists.
+*Decision:* T-002 adds `pr` (an http(s) URL string) to the task contract in
+`schemas.py`, checked by `validate.py`. The restack conflict note is a file,
+`.yanf/epics/<epic>/updates/<T-NNN>/restack.json` (`{parent, base, files,
+at}`), like the existing `check.json` evidence: T-008 writes it on a
+conflict, deletes it on success, and adds the `restack-conflict` inbox item
+that reads it (`inbox.py` is not a guardrail file). T-002 is the only task
+that edits a guardrail file, and nothing depends on it. `forge open`
 refuses through the existing `in-pr` preconditions
-(`lifecycle._preconditions`, unchanged) before any push, and T-008 adds the
-`restack-conflict` inbox item (`inbox.py` is not a guardrail file).
-*Alternatives:* a public `check_ship` in `lifecycle.py` (one more guardrail
-file for the owner to approve, for a three-line wrapper). *Consequences:*
-the owner's guardrail review is one small, isolated diff.
+(`lifecycle._preconditions`, unchanged) before any host call or push.
+*Alternatives:* flattened frontmatter fields (`restack_parent`, `restack_base`,
+`restack_files`, `restack_at`: four more schema fields for a transient
+note); a public `check_ship` in `lifecycle.py` (one more guardrail file).
+*Consequences:* the owner's guardrail review is one small, isolated diff.
 
 **One parent per stack.** `yanf start` stacks a task on one prerequisite
 branch, so the plan gives code-dependent tasks a single parent: T-003 stacks
@@ -85,13 +93,24 @@ other. T-009 (prose) and T-010 (last) have two parents; their notes say how
 to start them.
 
 **Stacking and restack.** `forge open` bases the PR on `lifecycle.stack_base`
-(already used by `yanf next`). With native stacking it submits through
-`gh stack submit` / `glab stack`; otherwise it opens a chained PR. Restack
-merges (`git merge`, never rebase) the new base into each child branch in
-dependency order, pushes normally, then retargets. Native restack tools
-(`gh stack sync/rebase`, `glab stack sync`) rewrite branches, so when the
-stack is native, restack returns `needs-person` with the command and runs
-nothing.
+(already used by `yanf next`) and always pushes through `hostcli.push`
+first. Each driver names its exact native commands and whether each
+rewrites branches (T-006): GitHub `gh stack submit` (declared non-rewriting;
+YANF checks the remote SHA is unchanged afterwards), `gh stack sync`
+(rewrites); GitLab has no submit, and `glab stack sync` force-pushes
+(rewrites). YANF runs a native command only if it doesn't rewrite;
+otherwise it returns `needs-person` with the command. Native stacking
+counts only for GitHub's own `gh stack`, not a third-party extension.
+Restack reads the merged PR's actual base, merges (`git merge`, never
+rebase) `origin/<base>` into each child branch in dependency order, pushes
+through `hostcli.push`, then retargets.
+
+**Permission change (declared).** Once T-007 and T-008 merge, any agent
+allowed `Bash(yanf *)`, including the conductor, can push task branches
+through `yanf forge` without a prompt: its own branch on `open`, and
+dependents' branches (merge commits only) on `restack`. Today `open-pr`
+pushes with `git push` directly, so `open` changes little; `restack` is new
+reach. The harness engineer reviews T-001, T-007, T-008 and T-009 for this.
 
 **What stays out.** No change to `hooks.py`, `hooks/hooks.json`, `gates.py`,
 `risk.py`, any agent charter, `yanf.toml` or the template. The conductor
@@ -123,5 +142,7 @@ Implementers may not change these; a change needs its own task.
   `.yanf/`, in `yanf.toml` or in `.yanf/log.jsonl`.
 - The Jira operation JSON is pinned by contract tests (T-005); the agent step
   relies on its shape.
+- Test fixtures name their stacked tasks A ← B ← C, not T-001…T-003, so
+  they can't be confused with this epic's tasks.
 - End to end: the `tests/e2e` fixture with `tracker = "github"` reaches pull
   requests through `yanf forge open` (T-010).
