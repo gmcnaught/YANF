@@ -1,6 +1,7 @@
 """Locate the project and load yanf.toml."""
 
 import os
+import re
 import subprocess
 import tomllib
 from pathlib import Path
@@ -15,6 +16,10 @@ DEFAULT_MATRIX = {
     "medium": ["low", "medium", "high"],
     "low": ["low", "low", "medium"],
 }
+
+# Credentials never come from yanf.toml (gh/glab auth or the MCP connector hold
+# them). Keys named like one are dropped from the tracker settings unread.
+CREDENTIAL_KEY = re.compile(r"token|passw(or)?d|secret|api[-_]?key|credential|private[-_]?key", re.I)
 
 
 def template_path():
@@ -68,6 +73,20 @@ def toplevel(d):
     return Path(out).resolve() if out else None
 
 
+def _drop_credentials(table, prefix):
+    clean, ignored = {}, []
+    for k, v in table.items():
+        name = f"{prefix}.{k}"
+        if CREDENTIAL_KEY.search(str(k)):
+            ignored.append(name)
+        elif isinstance(v, dict):
+            clean[k], sub = _drop_credentials(v, name)
+            ignored += sub
+        else:
+            clean[k] = v
+    return clean, ignored
+
+
 class Config:
     def __init__(self, root, raw):
         self.root = Path(root)
@@ -93,7 +112,30 @@ class Config:
 
     @property
     def tracker(self):
-        return self.raw.get("tracker", "markdown")
+        """The tracker's name: `tracker = "github"`, or `type` in a [tracker] table."""
+        t = self.raw.get("tracker", "markdown")
+        if isinstance(t, dict):
+            t = t.get("type", "markdown")
+        if not isinstance(t, str):
+            raise YanfError(
+                f"{CONFIG_NAME}: tracker must be a name like \"github\" or a [tracker] table with type = \"github\"",
+                code="bad-config",
+            )
+        return t
+
+    @property
+    def tracker_settings(self):
+        """The [tracker] table without credential-like keys; {} for the string form."""
+        return _drop_credentials(self._tracker_table(), "tracker")[0]
+
+    @property
+    def tracker_ignored_keys(self):
+        """Dotted names (never values) of credential-like keys under [tracker]."""
+        return sorted(_drop_credentials(self._tracker_table(), "tracker")[1])
+
+    def _tracker_table(self):
+        t = self.raw.get("tracker")
+        return t if isinstance(t, dict) else {}
 
     @property
     def forge(self):
