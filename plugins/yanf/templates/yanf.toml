@@ -1,0 +1,85 @@
+# YANF lifecycle configuration.
+# Docs: https://github.com/gmcnaught/yanf/blob/main/docs/design.md
+
+# Where issues live: "markdown" (the .yanf/ files are the record), "github" or "jira".
+tracker = "markdown"
+# Where pull requests live: "github" or "gitlab".
+forge = "github"
+
+[lifecycle]
+stages = ["intake", "define", "plan", "sync", "build", "verify", "ship", "learn"]
+
+# Role slots. Stages name a slot; this table binds each slot to an agent.
+# Values: "plugin:agent", "local:<name>" (.claude/agents/<name>.md), or a built-in
+# agent such as "Explore", "Plan" or "general-purpose".
+[roles]
+product-manager = "yanf-sdlc:senior-product-manager"
+architect       = "yanf-sdlc:software-architect"
+reviewer        = "yanf-sdlc:principal-reviewer"
+implementer     = "yanf-sdlc:implementer"
+qa              = "yanf-sdlc:principal-reviewer"
+
+[stage.intake]
+skill    = "yanf-sdlc:intake"
+role     = "product-manager"
+produces = ["intake"]
+
+[stage.define]
+skill    = "yanf-sdlc:write-prd"
+role     = "product-manager"
+consumes = ["intake?"]
+produces = ["prd"]
+gate     = "human-approval"
+
+[stage.plan]
+skill    = "yanf-sdlc:plan-epic"
+role     = "architect"
+consumes = ["prd:approved"]
+produces = ["epic", "task"]
+
+[stage.sync]
+script = "yanf tracker sync"
+
+[stage.build]
+per      = "task"
+skill    = "superpowers:subagent-driven-development"
+fallback = { skill = "yanf-sdlc:build" }
+role     = "implementer"
+consumes = ["task:open"]
+produces = ["branch"]
+
+[stage.verify]
+per      = "task"
+steps    = [
+  { script = "yanf check" },
+  { role = "reviewer" },
+  { role = "qa" },
+]
+produces = ["verify"]
+
+[stage.ship]
+per   = "task"
+skill = "yanf-sdlc:open-pr"
+gate  = "human-merge"
+
+[stage.learn]
+skill = "yanf-sdlc:learn"
+
+# Feedback loop: every check a person would run, runnable by agents.
+# String values are checks in the default suite; [feedback.suites.<name>] adds suites.
+[feedback]
+budget_seconds = 120
+# lint = "ruff check ."
+# test = "pytest -q"
+
+# [feedback.suites.qa]
+# e2e = "npx playwright test"
+
+[pm]
+stale_days = 3
+
+# Risk = impact x likelihood (design §8.1).
+[risk.matrix]
+high   = ["medium", "high", "high"]
+medium = ["low", "medium", "high"]
+low    = ["low", "low", "medium"]

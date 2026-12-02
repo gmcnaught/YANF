@@ -1,0 +1,185 @@
+"""Artifact contracts: fields, statuses, allowed transitions and templates.
+
+These are what make components replaceable. Any component may produce an
+artifact; `yanf validate` decides whether it meets the contract.
+"""
+
+RISK_LEVELS = ["low", "medium", "high"]
+
+# Status values that can only be entered through `yanf gate approve`.
+GATED = {"prd": {"approved"}}
+
+SCHEMAS = {
+    "intake": {
+        "prefix": "I",
+        "required": ["id", "title", "kind", "status", "created", "updated"],
+        "enums": {
+            "kind": ["idea", "bug"],
+            "status": ["new", "triaged", "promoted", "rejected", "duplicate"],
+        },
+        "transitions": {
+            "new": ["triaged", "rejected", "duplicate"],
+            "triaged": ["promoted", "rejected", "duplicate", "new"],
+            "promoted": [],
+            "rejected": ["new"],
+            "duplicate": ["new"],
+        },
+        "sections": ["Description"],
+        "review_sections": [],
+    },
+    "prd": {
+        "required": ["name", "title", "status", "created", "updated"],
+        "enums": {"status": ["draft", "in-review", "approved", "done", "archived"]},
+        "transitions": {
+            "draft": ["in-review", "archived"],
+            "in-review": ["draft", "approved", "archived"],
+            "approved": ["draft", "done", "archived"],
+            "done": ["archived"],
+            "archived": ["draft"],
+        },
+        "sections": [
+            "Summary",
+            "Problem",
+            "Users",
+            "Requirements",
+            "Acceptance Criteria",
+            "Failure Behavior",
+            "Verification Plan",
+            "Out of Scope",
+            "Open Questions",
+        ],
+        # Sections that must have real content before the PRD goes to review.
+        "review_sections": [
+            "Summary",
+            "Problem",
+            "Users",
+            "Requirements",
+            "Acceptance Criteria",
+            "Failure Behavior",
+            "Verification Plan",
+            "Out of Scope",
+        ],
+    },
+    "epic": {
+        "required": ["name", "title", "prd", "status", "created", "updated"],
+        "enums": {"status": ["open", "in-progress", "done", "archived"]},
+        "transitions": {
+            "open": ["in-progress", "archived"],
+            "in-progress": ["done", "open", "archived"],
+            "done": ["in-progress", "archived"],
+            "archived": ["open"],
+        },
+        "sections": ["Overview", "Approach", "Contracts"],
+        "review_sections": [],
+    },
+    "task": {
+        "prefix": "T",
+        "required": ["id", "title", "epic", "status", "created", "updated"],
+        "enums": {
+            "status": ["open", "in-progress", "blocked", "in-verify", "in-pr", "done", "discarded"],
+            "impact": RISK_LEVELS,
+            "likelihood": RISK_LEVELS,
+            "risk": RISK_LEVELS,
+        },
+        "lists": ["depends_on", "conflicts_with", "scope"],
+        "transitions": {
+            "open": ["in-progress", "blocked", "discarded"],
+            "in-progress": ["in-verify", "blocked", "open", "discarded"],
+            "blocked": ["open", "in-progress", "discarded"],
+            "in-verify": ["in-progress", "in-pr", "blocked", "discarded"],
+            "in-pr": ["in-progress", "done", "discarded"],
+            "done": [],
+            "discarded": ["open"],
+        },
+        "sections": ["Description", "Acceptance Criteria", "Technical Notes"],
+        "review_sections": ["Description", "Acceptance Criteria"],
+    },
+    "verify": {
+        "required": ["task", "result", "created"],
+        "enums": {"result": ["PASS", "FAIL"]},
+        "transitions": {},
+        "sections": ["Summary", "Findings"],
+        "review_sections": [],
+    },
+}
+
+# Task statuses that satisfy a dependency. "in-pr" counts so dependent work can
+# be built on the prerequisite's branch and shipped as a stacked pull request.
+DEP_SATISFIED = {"in-pr", "done"}
+TASK_CLOSED = {"done", "discarded"}
+
+TEMPLATES = {
+    "intake": """
+# {title}
+
+## Description
+
+{description}
+""",
+    "prd": """
+# PRD: {title}
+
+## Summary
+<!-- One paragraph: what we're building and why now. -->
+
+## Problem
+<!-- What's wrong today, for whom, and the evidence. -->
+
+## Users
+<!-- Who is affected; what they can reach and do. -->
+
+## Requirements
+<!-- What the system must do. Be specific about data, permissions and limits. -->
+
+## Acceptance Criteria
+<!-- Testable statements. One checkbox each. -->
+- [ ]
+
+## Failure Behavior
+<!-- What happens when things go wrong: expired sessions, bad input, outages. -->
+
+## Verification Plan
+<!-- How we will prove it works, including how a stranger is kept out. -->
+
+## Out of Scope
+<!-- What this explicitly does not include. -->
+
+## Open Questions
+<!-- Must be empty, or say "None", before review. -->
+""",
+    "epic": """
+# Epic: {title}
+
+## Overview
+<!-- What this epic delivers, from PRD {prd}. -->
+
+## Approach
+<!-- Architecture decisions, module boundaries, what existing code is reused. -->
+
+## Contracts
+<!-- Edge tests (end-to-end, load) this epic must keep passing. -->
+""",
+    "task": """
+# {id}: {title}
+
+## Description
+<!-- What to build, in this task only. -->
+
+## Acceptance Criteria
+- [ ]
+
+## Technical Notes
+<!-- Files, interfaces, pitfalls. -->
+""",
+    "verify": """
+# Verify {task}: {result}
+
+## Summary
+{summary}
+
+## Findings
+{findings}
+""",
+}
+
+PLACEHOLDER_MARKERS = ["TBD", "TODO", "FIXME", "XXX", "lorem ipsum"]

@@ -1,0 +1,7 @@
+{
+  "name": "yanf",
+  "version": "0.1.0",
+  "description": "Composable product and software factory for Claude Code. Ships the yanf engine (bin/yanf), which does the rote lifecycle work and returns JSON to agents.",
+  "license": "MIT",
+  "keywords": ["sdlc", "product-management", "workflow", "factory"]
+}

@@ -1,0 +1,283 @@
+"""Status transitions and next-step scheduling.
+
+`advance` is the only way an artifact's status changes (apart from gates). It
+refuses transitions the schema doesn't allow, refuses to enter gated statuses,
+and validates the artifact as it would look in the new status.
+
+`next_actions` reads state plus yanf.toml and says which stage should run on
+what, and which component (skill / role / script) is bound to that stage. It
+never does the work itself.
+"""
+
+import shutil
+
+from . import log
+from . import risk as risk_mod
+from .deps import blockers, conflicting_active
+from .errors import YanfFail
+from .schemas import GATED, SCHEMAS, TASK_CLOSED
+from .util import now_iso
+from .validate import validate_artifact
+
+# --------------------------------------------------------------------------
+# Transitions
+# --------------------------------------------------------------------------
+
+
+def advance(repo, ref, to, why=None):
+    art = repo.get(ref)
+    schema = SCHEMAS[art.type]
+    frm = art.status
+    if not schema["transitions"]:
+        raise YanfFail(f"{art.type} artifacts have no status to advance", code="no-status", ref=art.ref)
+    if to not in schema["enums"]["status"]:
+        raise YanfFail(
+            f"unknown status {to!r}; expected one of {', '.join(schema['enums']['status'])}",
+            code="bad-status",
+            ref=art.ref,
+        )
+    if to in GATED.get(art.type, set()):
+        raise YanfFail(
+            f"'{to}' can only be set by a person with `yanf gate approve {art.ref}`",
+            code="gated",
+            ref=art.ref,
+        )
+    if to == frm:
+        return art, []
+    allowed = schema["transitions"].get(frm, [])
+    if to not in allowed:
+        raise YanfFail(
+            f"can't move {art.ref} from '{frm}' to '{to}'; allowed: {', '.join(allowed) or 'none'}",
+            code="bad-transition",
+            ref=art.ref,
+        )
+
+    _preconditions(repo, art, frm, to, why)
+
+    side = []
+    art.meta["status"] = to
+    art.meta["updated"] = now_iso()
+    if art.type == "task":
+        side += _task_side_effects(repo, art, frm, to, why)
+    if art.type == "prd" and frm == "approved" and to == "draft":
+        # Reopening a PRD invalidates its approval.
+        art.meta["approved_by"] = None
+        art.meta["approved_at"] = None
+        side.append(f"{art.ref}: approval cleared")
+
+    problems = [i for i in validate_artifact(art, repo) if i["severity"] == "error"]
+    if problems:
+        raise YanfFail(
+            f"{art.ref} doesn't meet the contract for '{to}': "
+            + "; ".join(p["message"] for p in problems),
+            code="invalid",
+            ref=art.ref,
+        )
+    if art.type == "task" and to == "in-verify":
+        side += _archive_verify(repo, art)
+    art.save()
+    repo.invalidate()
+    log.record(repo.config, "advance", ref=art.ref, frm=frm, to=to, why=why)
+    side += _epic_rollup(repo, art)
+    return repo.get(art.ref), side
+
+
+def _preconditions(repo, art, frm, to, why):
+    if art.type != "task":
+        return
+    if to == "blocked" and not why:
+        raise YanfFail("say why the task is blocked: --why \"...\"", code="needs-reason", ref=art.ref)
+    if to == "in-progress" and frm == "open":
+        pending = blockers(art, repo)
+        if pending:
+            raise YanfFail(f"waiting on {', '.join(pending)}", code="blocked-by-deps", ref=art.ref)
+        tier = risk_mod.task_tier(repo.config, art)
+        if tier == "high" and not art.meta.get("plan_approved_by"):
+            raise YanfFail(
+                "high-risk task: a person must approve the plan first (`yanf gate approve "
+                + art.ref
+                + "`)",
+                code="gated",
+                ref=art.ref,
+            )
+    if to == "in-pr":
+        report = repo.verify_for(art.ref)
+        if report is None or report.meta.get("result") != "PASS":
+            raise YanfFail(
+                "needs a passing verify report first (`yanf review record " + art.ref + " --verdict PASS`)",
+                code="not-verified",
+                ref=art.ref,
+            )
+
+
+def _task_side_effects(repo, art, frm, to, why):
+    out = []
+    if to == "blocked":
+        art.meta["blocked_reason"] = why
+    elif frm == "blocked":
+        art.meta["blocked_reason"] = None
+    return out
+
+
+def _archive_verify(repo, art):
+    """A fresh build gets a fresh verify: archive any earlier report."""
+    report = repo.verify_for(art.ref)
+    if report is None:
+        return []
+    n = 1
+    while (report.path.parent / f"verify-{n}.md").exists():
+        n += 1
+    shutil.move(str(report.path), str(report.path.parent / f"verify-{n}.md"))
+    return [f"{art.ref}: previous verify report archived as verify-{n}.md"]
+
+
+def _epic_rollup(repo, art):
+    """Keep epic status in step with its tasks (deterministic, logged)."""
+    if art.type != "task":
+        return []
+    epic = repo.find(f"epic/{art.meta.get('epic')}")
+    if epic is None or epic.status == "archived":
+        return []
+    tasks = repo.tasks_for(epic.meta["name"])
+    live = [t for t in tasks if t.status != "discarded"]
+    if live and all(t.status == "done" for t in live):
+        target = "done"
+    elif any(t.status not in ("open",) for t in live):
+        target = "in-progress"
+    else:
+        target = "open"
+    if target == epic.status:
+        return []
+    frm = epic.status
+    epic.meta["status"] = target
+    epic.meta["updated"] = now_iso()
+    epic.save()
+    repo.invalidate()
+    log.record(repo.config, "advance", ref=epic.ref, frm=frm, to=target, why=f"rollup from {art.ref}")
+    return [f"{epic.ref}: {frm} → {target}"]
+
+
+def progress(repo, epic_name):
+    tasks = [t for t in repo.tasks_for(epic_name) if t.status != "discarded"]
+    done = sum(1 for t in tasks if t.status == "done")
+    return {"done": done, "total": len(tasks), "percent": (done * 100 // len(tasks)) if tasks else 0}
+
+
+# --------------------------------------------------------------------------
+# Next actions
+# --------------------------------------------------------------------------
+
+
+def binding(config, stage):
+    """The component bound to a stage, with role slots resolved to agents."""
+    s = config.stage(stage)
+    b = {}
+    for kind in ("script", "skill"):
+        if s.get(kind):
+            b[kind] = s[kind]
+    if s.get("role"):
+        b["role"] = s["role"]
+        b["agent"] = config.resolve_role(s["role"])
+    if s.get("fallback"):
+        b["fallback"] = s["fallback"]
+    if s.get("steps"):
+        steps = []
+        for st in s["steps"]:
+            st = dict(st)
+            if st.get("role"):
+                st["agent"] = config.resolve_role(st["role"])
+            steps.append(st)
+        b["steps"] = steps
+    if s.get("gate"):
+        b["gate"] = s["gate"]
+    return b
+
+
+def _action(config, stage, ref, why, **extra):
+    a = {"stage": stage, "ref": ref, "why": why, "component": binding(config, stage)}
+    a.update(extra)
+    return a
+
+
+def next_actions(repo):
+    """Everything a component could do now, in lifecycle order."""
+    cfg = repo.config
+    stages = cfg.stages
+    acts = []
+
+    def on(stage):
+        return stage in stages
+
+    if on("intake"):
+        for i in repo.all("intake"):
+            if i.status == "new":
+                acts.append(_action(cfg, "intake", i.ref, "untriaged intake item"))
+
+    if on("define"):
+        for p in repo.all("prd"):
+            if p.status == "draft":
+                acts.append(_action(cfg, "define", p.ref, "PRD is a draft"))
+
+    if on("plan"):
+        for p in repo.all("prd"):
+            if p.status != "approved":
+                continue
+            epic = repo.epic_for_prd(p.meta["name"])
+            if epic is None:
+                acts.append(_action(cfg, "plan", p.ref, "approved PRD has no epic"))
+            elif epic.status != "archived" and not repo.tasks_for(epic.meta["name"]):
+                acts.append(_action(cfg, "plan", epic.ref, "epic has no tasks yet"))
+
+    if on("sync") and cfg.tracker != "markdown":
+        for a in repo.all("epic") + repo.all("task"):
+            if a.status not in ("archived", "discarded") and not a.meta.get("tracker_ref"):
+                acts.append(_action(cfg, "sync", a.ref, f"not yet in {cfg.tracker}"))
+
+    offered = []  # open tasks already offered for build in this pass
+    for t in repo.all("task"):
+        st = t.status
+        if st == "open" and on("build"):
+            pending = blockers(t, repo)
+            busy = conflicting_active(t, repo)
+            tier = risk_mod.task_tier(cfg, t)
+            if pending or busy:
+                continue
+            if tier == "high" and not t.meta.get("plan_approved_by"):
+                continue  # waiting on a person; shows in the inbox
+            if _clashes(t, offered):
+                continue  # offered next time, once the conflicting task is done
+            offered.append(t)
+            base = _stack_base(t, repo)
+            acts.append(_action(cfg, "build", t.ref, "ready to build", base=base))
+        elif st == "in-verify":
+            report = repo.verify_for(t.ref)
+            if report is not None and report.meta.get("result") == "PASS":
+                if on("ship"):
+                    acts.append(_action(cfg, "ship", t.ref, "verified; open the pull request"))
+            elif on("verify"):
+                acts.append(_action(cfg, "verify", t.ref, "built; needs verify"))
+
+    return acts
+
+
+def _clashes(task, others):
+    """True if task can't run alongside any of others (conflicts or serial)."""
+    if not others:
+        return False
+    if task.meta.get("parallel") is False or any(o.meta.get("parallel") is False for o in others):
+        return True
+    mine = set(task.meta.get("conflicts_with") or [])
+    return any(o.ref in mine or task.ref in set(o.meta.get("conflicts_with") or []) for o in others)
+
+
+def _stack_base(task, repo):
+    """Branch to build on: a prerequisite still in review (stacked PR), else main."""
+    for d in task.meta.get("depends_on") or []:
+        dep = repo.find(str(d))
+        if dep is not None and dep.status == "in-pr" and dep.meta.get("branch"):
+            return dep.meta["branch"]
+    return "main"
+
+
+def open_tasks(repo):
+    return [t for t in repo.all("task") if t.status not in TASK_CLOSED]

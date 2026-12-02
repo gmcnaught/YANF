@@ -1,0 +1,157 @@
+"""Check artifacts against their contracts.
+
+Structural rules apply to every artifact. Quality rules (habit 1: specify,
+then verify) apply once an artifact is past draft: a PRD in review must have
+real content in every required section, testable acceptance criteria and no
+open questions.
+"""
+
+import re
+
+from . import risk as risk_mod
+from .schemas import PLACEHOLDER_MARKERS, SCHEMAS
+from .util import NAME_RE, parse_iso
+
+_CHECKBOX = re.compile(r"^\s*[-*]\s*\[[ xX]\]\s+\S", re.M)
+_BULLET = re.compile(r"^\s*([-*]|\d+\.)\s+\S", re.M)
+
+
+def issue(ref, code, message, severity="error"):
+    return {"ref": ref, "code": code, "message": message, "severity": severity}
+
+
+def validate_artifact(art, repo):
+    schema = SCHEMAS[art.type]
+    m, ref = art.meta, art.ref
+    out = []
+
+    for f in schema["required"]:
+        if m.get(f) in (None, ""):
+            out.append(issue(ref, "missing-field", f"required field '{f}' is missing"))
+    for f, allowed in schema.get("enums", {}).items():
+        v = m.get(f)
+        if v not in (None, "") and v not in allowed:
+            out.append(issue(ref, "bad-value", f"'{f}' is {v!r}; expected one of {', '.join(allowed)}"))
+    for f in schema.get("lists", []):
+        v = m.get(f)
+        if v is not None and not isinstance(v, list):
+            out.append(issue(ref, "bad-value", f"'{f}' must be a list"))
+    for f in ("created", "updated", "approved_at"):
+        if m.get(f) and parse_iso(m[f]) is None:
+            out.append(issue(ref, "bad-date", f"'{f}' must be ISO 8601 UTC like 2026-01-31T12:00:00Z"))
+
+    # Identity must match the file.
+    if art.type in ("intake", "task") and m.get("id") and m["id"] != art.ref:
+        out.append(issue(ref, "id-mismatch", f"id {m['id']!r} doesn't match file name {art.ref}"))
+    if art.type in ("prd", "epic"):
+        name = art.ref.split("/", 1)[1]
+        if m.get("name") and m["name"] != name:
+            out.append(issue(ref, "id-mismatch", f"name {m['name']!r} doesn't match file name {name!r}"))
+        if not NAME_RE.match(name):
+            out.append(issue(ref, "bad-name", "name must be kebab-case"))
+
+    # Sections present.
+    secs = art.sections()
+    for s in schema["sections"]:
+        if s not in secs:
+            out.append(issue(ref, "missing-section", f"section '## {s}' is missing"))
+
+    out += _references(art, repo)
+    out += _quality(art, secs)
+    if art.type == "task":
+        out += _risk(art, repo)
+    return out
+
+
+def _references(art, repo):
+    m, ref, out = art.meta, art.ref, []
+    if art.type == "epic" and m.get("prd") and repo.find(f"prd/{m['prd']}") is None:
+        out.append(issue(ref, "dangling-ref", f"PRD {m['prd']!r} doesn't exist"))
+    if art.type == "task":
+        if m.get("epic") and repo.find(f"epic/{m['epic']}") is None:
+            out.append(issue(ref, "dangling-ref", f"epic {m['epic']!r} doesn't exist"))
+        if m.get("epic") and art.path.parent.name != m["epic"]:
+            out.append(issue(ref, "wrong-place", f"task lives under epic {art.path.parent.name!r} but says {m['epic']!r}"))
+        for f in ("depends_on", "conflicts_with"):
+            for dep in m.get(f) or []:
+                if dep == ref:
+                    out.append(issue(ref, "self-ref", f"'{f}' lists the task itself"))
+                elif repo.find(str(dep)) is None:
+                    out.append(issue(ref, "dangling-ref", f"'{f}' refers to {dep!r}, which doesn't exist"))
+    if art.type == "verify" and m.get("task") and repo.find(m["task"]) is None:
+        out.append(issue(ref, "dangling-ref", f"task {m['task']!r} doesn't exist"))
+    return out
+
+
+def _quality(art, secs):
+    schema, status, ref, out = SCHEMAS[art.type], art.status, art.ref, []
+    past_draft = {
+        "prd": status in ("in-review", "approved", "done"),
+        "task": status not in (None, "open", "discarded"),
+    }.get(art.type, False)
+    if not past_draft:
+        return out
+    for s in schema["review_sections"]:
+        text = secs.get(s, "")
+        if not text:
+            out.append(issue(ref, "empty-section", f"'## {s}' has no content"))
+            continue
+        for marker in PLACEHOLDER_MARKERS:
+            if re.search(rf"\b{re.escape(marker)}\b", text, re.I):
+                out.append(issue(ref, "placeholder", f"'## {s}' still contains {marker!r}"))
+                break
+    ac = secs.get("Acceptance Criteria", "")
+    if "Acceptance Criteria" in schema["review_sections"] and ac and not (_CHECKBOX.search(ac) or _BULLET.search(ac)):
+        out.append(issue(ref, "untestable", "acceptance criteria must be a list of testable statements (- [ ] ...)"))
+    if art.type == "prd":
+        oq = secs.get("Open Questions", "")
+        if oq and oq.strip().rstrip(".").lower() not in ("none", "n/a", "-"):
+            out.append(issue(ref, "open-questions", "resolve the open questions (or write 'None') before review"))
+        if status in ("approved", "done") and not art.meta.get("approved_by"):
+            out.append(issue(ref, "unapproved", "status is approved but approved_by is empty; use `yanf gate approve`"))
+    return out
+
+
+def _risk(art, repo):
+    m, ref, out = art.meta, art.ref, []
+    computed = risk_mod.tier(repo.config.risk_matrix, m.get("impact"), m.get("likelihood"))
+    if computed and m.get("risk") and m["risk"] != computed:
+        out.append(issue(ref, "risk-mismatch", f"risk is {m['risk']!r} but impact × likelihood gives {computed!r}"))
+    if bool(m.get("impact")) != bool(m.get("likelihood")):
+        out.append(issue(ref, "risk-partial", "rate both impact and likelihood, or neither", "warning"))
+    return out
+
+
+def find_cycles(tasks):
+    """Return a list of dependency cycles (each a list of task ids)."""
+    graph = {t.ref: [d for d in (t.meta.get("depends_on") or [])] for t in tasks}
+    cycles, state, stack = [], {}, []
+
+    def visit(n):
+        state[n] = 1
+        stack.append(n)
+        for d in graph.get(n, []):
+            if d not in graph:
+                continue
+            if state.get(d) == 1:
+                cycles.append(stack[stack.index(d):] + [d])
+            elif d not in state:
+                visit(d)
+        stack.pop()
+        state[n] = 2
+
+    for n in graph:
+        if n not in state:
+            visit(n)
+    return cycles
+
+
+def validate_repo(repo, refs=None):
+    arts = repo.all() if not refs else [repo.get(r) for r in refs]
+    issues = []
+    for a in arts:
+        issues += validate_artifact(a, repo)
+    if not refs:
+        for cyc in find_cycles(repo.all("task")):
+            issues.append(issue(cyc[0], "dependency-cycle", "dependency cycle: " + " → ".join(cyc)))
+    return arts, issues

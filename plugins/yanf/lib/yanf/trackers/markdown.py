@@ -1,0 +1,43 @@
+"""Markdown-only tracker: the .yanf/ files are the record, so most operations
+are no-ops and comments are appended to a per-artifact log."""
+
+from ..util import actor, now_iso
+
+
+class MarkdownTracker:
+    name = "markdown"
+
+    def __init__(self, repo):
+        self.repo = repo
+
+    def preflight(self):
+        ok = self.repo.state.is_dir()
+        return {"tracker": self.name, "ok": ok, "detail": "local files are the record" if ok else ".yanf/ missing"}
+
+    def create_epic(self, epic):
+        return None
+
+    def create_task(self, task, parent_ref):
+        return None
+
+    def comment(self, art, body_md):
+        if art.type == "task":
+            d = art.path.parent / "updates" / art.ref
+        else:
+            d = art.path.parent / "updates" / art.ref.replace("/", "-")
+        d.mkdir(parents=True, exist_ok=True)
+        with open(d / "log.md", "a", encoding="utf-8") as f:
+            f.write(f"\n### {now_iso()} — {actor()}\n\n{body_md.strip()}\n")
+
+    def transition(self, art, status):
+        return None  # status in frontmatter is the record
+
+    def get(self, art):
+        return {"ref": art.ref, "status": art.status, "meta": art.meta}
+
+    def is_approved(self, art):
+        return {
+            "approved": art.status in ("approved", "done") and bool(art.meta.get("approved_by")),
+            "by": art.meta.get("approved_by"),
+            "at": art.meta.get("approved_at"),
+        }

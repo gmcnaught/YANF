@@ -1,6 +1,6 @@
 # YANF design (draft v1)
 
-Status: draft for discussion. Nothing here is built yet.
+Status: M1 (engine core) is built; see `docs/cli.md`. The rest is design.
 
 ## 1. Goal
 
@@ -851,7 +851,7 @@ request.
 | # | Scope | Done when |
 |---|---|---|
 | M0 | This design | Open questions answered |
-| M1 | Engine core: artifacts, schemas, `status/next/validate/new/advance`, lifecycle loader, `components`, `check`, `inbox`, `readiness`; markdown adapter; unit tests | `yanf` runs a full lifecycle by hand with no Claude; `readiness` scores a sample repo |
+| M1 ✅ | Engine core: artifacts, schemas, `status/next/validate/new/advance`, lifecycle loader, `components`, `check`, `inbox`, `readiness`; markdown adapter; unit tests | `yanf` runs a full lifecycle by hand with no Claude; `readiness` scores a sample repo |
 | M2 | Conductor + `yanf-sdlc` default skills and roles (ported from ccpm); gate, scope and done-means-checked hooks; approval packets; PR review guide; `yanf role new`; first release tag | `/yanf:run` takes a fixture from idea to pull request with both gates, touching you only through `yanf inbox` |
 | M2.5 | **Dogfooding:** YANF's own `yanf.toml` and `.yanf/`, safety impact rules, `skill-author` and `harness-engineer` roles; remaining milestones entered as PRDs | M3 is planned and built through YANF, using the released M2 version |
 | M3 | `github` and `jira` (MCP) tracker adapters, `jira-rest` optional; `github` and `gitlab` code-host adapters with native stacking and the fallback | The same fixture syncs to each tracker; a three-task dependent epic ships as a stack on each host |

@@ -1,0 +1,45 @@
+# Working on YANF
+
+YANF is a composable product and software factory for Claude Code. Read
+`docs/design.md` before changing behavior; `docs/cli.md` is the command
+reference.
+
+## Layout
+
+- `plugins/yanf/` — the core plugin. `bin/yanf` is the entry point; the engine
+  is the `yanf` package in `plugins/yanf/lib/yanf/`.
+- `plugins/yanf/templates/yanf.toml` — the default lifecycle composition.
+- `tests/` — unittest suite; `tests/helpers.py` runs commands in-process
+  against a temporary project.
+- `.yanf/` and `yanf.toml` — YANF's own lifecycle state (dogfooding).
+
+## Rules
+
+- **Python 3.11+, standard library only.** No third-party imports in the
+  engine.
+- **Every command returns a `Result`.** With `--json` it prints exactly
+  `{"ok", "data", "errors", "next"}`. Exit codes: 0 ok, 1 expected failure
+  (`YanfFail`), 2 usage or environment error (`YanfError`). Don't print from
+  command code; return data and a `render` function.
+- **Scripts never call a model.** If something needs judgment, report the
+  facts and let an agent decide.
+- **State comes from files.** Don't add caches that can drift; computed data
+  under `.yanf/cache/` is for timings only and is gitignored.
+- **Contracts live in `schemas.py`.** New artifact types, statuses or
+  transitions go there, with tests.
+- When adding a command, register it in `cli.COMMANDS` and in
+  `components.KNOWN_SCRIPTS` (a test checks they match).
+
+## Commands
+
+```
+python3 -m unittest discover -s tests     # run the tests
+python3 plugins/yanf/bin/yanf check       # same, through YANF's own feedback loop
+python3 plugins/yanf/bin/yanf readiness   # how ready this repo is for agents
+```
+
+## Don't
+
+- Weaken gates, hooks or permission rules without a person's approval; those
+  changes are high risk by design (§11.1).
+- Edit `.yanf/` artifacts' `approved_by` or `status: approved` by hand.

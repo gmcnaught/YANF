@@ -1,0 +1,77 @@
+"""Human gates: PRD approval and plan approval for high-risk tasks.
+
+`yanf gate approve` is meant to be run by a person. The engine records who
+approved and when; the plugin's PreToolUse hook (M2) is what stops agents from
+running it.
+"""
+
+from . import log
+from . import risk as risk_mod
+from .errors import YanfFail
+from .util import actor, now_iso
+from .validate import validate_artifact
+
+
+def check(repo, ref):
+    art = repo.get(ref)
+    if art.type == "prd":
+        return {
+            "ref": art.ref,
+            "gate": "prd-approval",
+            "approved": art.status in ("approved", "done") and bool(art.meta.get("approved_by")),
+            "approved_by": art.meta.get("approved_by"),
+            "approved_at": art.meta.get("approved_at"),
+            "status": art.status,
+        }
+    if art.type == "task":
+        tier = risk_mod.task_tier(repo.config, art)
+        needed = tier == "high"
+        return {
+            "ref": art.ref,
+            "gate": "plan-approval",
+            "required": needed,
+            "approved": (not needed) or bool(art.meta.get("plan_approved_by")),
+            "approved_by": art.meta.get("plan_approved_by"),
+            "approved_at": art.meta.get("plan_approved_at"),
+            "risk": tier,
+        }
+    raise YanfFail(f"{art.type} artifacts have no gate", code="no-gate", ref=art.ref)
+
+
+def approve(repo, ref, as_=None):
+    art = repo.get(ref)
+    who = as_ or actor()
+    when = now_iso()
+    if art.type == "prd":
+        if art.status != "in-review":
+            raise YanfFail(
+                f"only a PRD in review can be approved (it is '{art.status}'); "
+                f"send it with `yanf advance {art.ref} in-review`",
+                code="not-in-review",
+                ref=art.ref,
+            )
+        art.meta["status"] = "approved"
+        art.meta["approved_by"] = who
+        art.meta["approved_at"] = when
+        art.meta["updated"] = when
+    elif art.type == "task":
+        tier = risk_mod.task_tier(repo.config, art)
+        if tier != "high":
+            raise YanfFail(f"{art.ref} is {tier or 'unrated'} risk; plan approval is only for high-risk tasks",
+                           code="not-required", ref=art.ref)
+        if art.status != "open":
+            raise YanfFail(f"plan approval happens before build; {art.ref} is '{art.status}'",
+                           code="too-late", ref=art.ref)
+        art.meta["plan_approved_by"] = who
+        art.meta["plan_approved_at"] = when
+        art.meta["updated"] = when
+    else:
+        raise YanfFail(f"{art.type} artifacts have no gate", code="no-gate", ref=art.ref)
+
+    problems = [i for i in validate_artifact(art, repo) if i["severity"] == "error"]
+    if problems:
+        raise YanfFail("can't approve: " + "; ".join(p["message"] for p in problems), code="invalid", ref=art.ref)
+    art.save()
+    repo.invalidate()
+    log.record(repo.config, "gate-approve", ref=art.ref, by=who)
+    return check(repo, art.ref)

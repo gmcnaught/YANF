@@ -1,0 +1,13 @@
+{
+  "name": "yanf",
+  "owner": {
+    "name": "gmcnaught"
+  },
+  "plugins": [
+    {
+      "name": "yanf",
+      "source": "./plugins/yanf",
+      "description": "Composable product and software factory: the yanf engine, conductor and gates."
+    }
+  ]
+}

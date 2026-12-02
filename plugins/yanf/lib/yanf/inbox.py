@@ -1,0 +1,81 @@
+"""Everything waiting on a person, in one place (habit 2).
+
+If something isn't in the inbox, it doesn't need you yet. CLI only for now;
+`yanf inbox --json` is the stable interface a future web view will read.
+"""
+
+from . import risk as risk_mod
+from .util import age_days
+
+# Lower sorts first.
+PRIORITY = {
+    "approve-prd": 0,
+    "approve-plan": 1,
+    "review-pr": 2,
+    "blocked": 3,
+    "verify-failing": 4,
+    "stale": 5,
+}
+
+
+def _item(kind, art, why, action, since=None, **extra):
+    since = since or art.meta.get("updated") or art.meta.get("created")
+    d = {
+        "kind": kind,
+        "ref": art.ref,
+        "title": art.meta.get("title"),
+        "why": why,
+        "action": action,
+        "since": since,
+        "age_days": age_days(since),
+    }
+    d.update(extra)
+    return d
+
+
+def items(repo):
+    cfg = repo.config
+    out = []
+    for p in repo.all("prd"):
+        if p.status == "in-review":
+            out.append(_item("approve-prd", p, "PRD waiting for approval",
+                             f"yanf gate approve {p.ref}   (or send back: yanf advance {p.ref} draft --why \"...\")"))
+    for t in repo.all("task"):
+        st = t.status
+        if st == "open" and risk_mod.task_tier(cfg, t) == "high" and not t.meta.get("plan_approved_by"):
+            out.append(_item("approve-plan", t, "high-risk task: plan needs your approval before build",
+                             f"yanf gate approve {t.ref}"))
+        elif st == "in-pr":
+            out.append(_item("review-pr", t, "pull request waiting for your review",
+                             "review and merge on the code host; then yanf advance " + t.ref + " done",
+                             branch=t.meta.get("branch")))
+        elif st == "blocked":
+            out.append(_item("blocked", t, t.meta.get("blocked_reason") or "blocked",
+                             f"resolve, then yanf advance {t.ref} in-progress"))
+        if st in ("in-progress", "in-verify"):
+            fails = _verify_failures(t)
+            report = repo.verify_for(t.ref)
+            if report is not None and report.meta.get("result") == "FAIL":
+                fails += 1
+            if fails >= 3:
+                out.append(_item("verify-failing", t, f"failed verify {fails} times; may need re-planning",
+                                 f"read {t.path.parent / 'updates' / t.ref}; consider splitting or re-scoping"))
+        if st == "in-progress":
+            age = age_days(t.meta.get("updated"))
+            if age is not None and age >= cfg.stale_days:
+                out.append(_item("stale", t, f"no update for {age} days",
+                                 f"check the progress log in {t.path.parent / 'updates' / t.ref}"))
+    out.sort(key=lambda i: (PRIORITY.get(i["kind"], 9), -(i["age_days"] or 0), i["ref"]))
+    return out
+
+
+def _verify_failures(task):
+    d = task.path.parent / "updates" / task.ref
+    n = 0
+    for p in d.glob("verify-*.md"):
+        try:
+            if "result: FAIL" in p.read_text(encoding="utf-8"):
+                n += 1
+        except OSError:
+            pass
+    return n
