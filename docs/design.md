@@ -190,9 +190,12 @@ per      = "task"
 skill    = "yanf-sdlc:open-pr"          # one PR per task, with a review guide: design, cross-system effects, security boundaries
 gate     = "human-merge"
 
-[stage.watch]                           # ownership continues after merge
+[stage.watch]                           # ownership continues after merge; see §9.2
 per      = "task"
-script   = "yanf watch"                 # checks deploy/CI signals; opens a fix task on failure
+script   = "yanf watch"                 # CI on main + deploy status; opens a fix task on failure
+role     = "yanf-sdlc:reviewer"         # only on failure: diagnose and draft the fix task
+environments = ["staging", "production"]  # deploy environments to follow, in order
+timeout  = "4h"                         # give up waiting and flag it in the inbox
 optional = true
 
 # Feedback loop: every check a person would run, runnable by agents.
@@ -272,6 +275,8 @@ because the two are often different (e.g. Jira issues, GitHub pull requests).
 | `stack_submit(tasks)` | `gh stack submit` (native stacked pull requests) | `glab stack sync` (stacked diffs) |
 | `stack_sync()` | `gh stack sync` / `gh stack rebase` | `glab stack sync` |
 | `pr_status(ref)` | `gh pr view --json` | `glab mr view` |
+| `ci_status(sha)` | Check runs and commit statuses for the commit (`gh api …/commits/<sha>/check-runs`, `…/status`) | Pipelines for the commit on `main` (`glab api projects/:id/pipelines?sha=<sha>`) |
+| `deploy_status(sha, env)` | Deployments and their statuses (`gh api …/deployments?sha=<sha>&environment=<env>`) | Deployments for the environment (`glab api projects/:id/deployments?environment=<env>`) |
 
 One pull request per task. Dependent tasks are submitted as a stack, so each
 pull request shows only its own task's changes, and the host retargets the
@@ -443,7 +448,7 @@ The digest script computes facts only:
 - what's waiting on people: failed verifies, pull requests waiting for review
   and for how long, PRDs waiting for approval, open proposals
 - epic progress and the trend since the last run
-- health of `main`: CI status, and deploy status once the watch stage exists
+- health of `main`: CI status and deploy status, from the watch stage (§9.2)
 
 **Step 2: Judge (agent)**
 
@@ -509,6 +514,47 @@ TRIAGED (3 new)
 `Bash(yanf tracker label *)`, `Bash(yanf proposal new *)`, `Read`, and for
 markdown-only projects `Bash(yanf pm commit *)`, which commits and pushes only
 to the `yanf/pm` branch.
+
+### 9.2 The watch stage
+
+Ownership doesn't end at merge. After a task's pull request merges, the
+watch stage follows its merge commit on two signals, both read from the code
+host's API by the code-host adapter:
+
+| Signal | Source | States |
+|---|---|---|
+| **CI on `main`** | Check runs and statuses (GitHub) or pipelines (GitLab) for the merge commit | pending, passed, failed |
+| **Deploy status** | Deployments for each environment in `environments`, in order | pending, deployed, failed |
+
+**How it runs**
+
+- `yanf watch` is a script; detecting a problem needs no model. It runs from
+  the PM loop's light run, and can also be run by hand
+  (`yanf watch T-014`).
+- A task is watched until it is deployed to the last listed environment, or
+  until `timeout`. Then the task is marked `done`. A timeout doesn't fail
+  the task; it lands in `yanf inbox` as "deploy not confirmed".
+- With no CI or no deployments configured, the watch stage records that
+  and completes immediately, so projects without them aren't blocked.
+
+**On failure**
+
+1. The script records the failure on the task (`watch: failed`, with the
+   failing check or environment and a link) and adds it to `yanf inbox`.
+2. The reviewer role reads the failure log and drafts a **fix task**, linked
+   to the original as a bug (`bug_for: T-014`), with a diagnosis. The fix
+   task gets the same scope and at least the original's risk rating, and
+   goes through the normal lifecycle (build → verify → pull request).
+3. If the failure looks unrelated to the change (for example, a flaky test
+   that also fails on earlier commits), it's labelled as such and raised as a
+   note, not a fix task.
+4. **Reverting is a decision for a person.** For tasks with high impact, the
+   watch stage raises a *proposal* to revert. It never reverts by itself.
+
+**When several tasks merge together**
+
+If a CI run or deployment covers several merged tasks, a failure is linked to
+all of them. The diagnosis says which change most likely caused it.
 
 ## 10. Swapping components safely
 
@@ -601,8 +647,9 @@ and the bash reporting scripts (ported to Python in the engine).
    role rates above it, verify re-checks against the actual diff, and only a
    person can lower a rating. Each project defines its own path rules in
    `yanf.toml`.
-8. **Watch stage:** what signals exist after merge (CI on main, deploy
-   status, error rates), and which can a script read?
+8. ~~Watch stage signals~~ **Decided:** CI on `main` and deploy status are
+   enough (§9.2). Both come from the code host's API. Error rates and other
+   production metrics are left out for now.
 
 ## 14. Prior art
 
