@@ -1,0 +1,479 @@
+"""GitHub Issues tracker (design §7): mirrors epics and tasks through `gh`.
+
+`.yanf/` stays the source of truth; nothing flows back. Every `gh` call goes
+through `hostcli.run`, which retries rate limits and maps auth and network
+failures to `auth` and `unreachable`.
+
+`sync` makes one read (`gh issue list --label yanf-ref …`), then only the
+writes needed:
+
+- create missing issues, each epic before its tasks, saving `tracker_ref`
+  right after each create, so an interrupted run keeps what it made;
+- link a task's new issue to its epic's issue as a sub-issue, in the run that
+  creates it; when that fails, list the task in the epic's body instead (the
+  task list is kept from then on, so the body comparison covers it);
+- keep the title, the `yanf:<status>`, `risk:<tier>` and `yanf-ref:<ref>`
+  labels, the body and open/closed state in line, writing only differences.
+
+Issues are found by their `yanf-ref:<ref>` label, so an issue created by a run
+that stopped before saving its `tracker_ref` is recorded, not created again.
+Bodies hold the title, ref, status, risk and a link to the artifact; artifact
+text only with `[tracker] sync_bodies = true`. The link is built from the
+`origin` remote's host, owner and repository, with credentials stripped; the
+remote URL itself never reaches an issue, a label, the log or an error.
+"""
+
+import json
+import re
+from typing import NamedTuple
+from urllib.parse import quote
+
+from .. import hostcli
+from .. import risk as risk_mod
+from ..errors import YanfFail
+from ..schemas import RISK_LEVELS
+from . import common
+
+LIMIT = 1000  # the one read's --limit; reaching it is `too-many-issues`
+LABEL_LIMIT = 1000
+LIST_FIELDS = "number,title,state,labels,body"
+CLOSED = {"done", "discarded", "archived"}  # statuses whose issue is closed
+NOT_CREATED = {"discarded", "archived"}  # no issue is made for these if none exists
+TASKS_MARKER = "<!-- yanf:tasks -->"
+# GitHub rejects bodies over 65,536 characters; Linux rejects one argument
+# over 128 KiB. Cut below both.
+BODY_MAX_CHARS = 60_000
+BODY_MAX_BYTES = 120_000
+CUT_NOTE = "\n\n_(Cut to fit GitHub's limit: see the artifact for the rest.)_\n"
+LABEL_COLORS = {common.STATUS_LABEL_PREFIX: "1D76DB", common.RISK_LABEL_PREFIX: "D93F0B", common.REF_LABEL: "EDEDED"}
+
+_SEG = r"[A-Za-z0-9_.-]+"
+_REMOTES = (
+    re.compile(rf"^https?://(?P<host>[A-Za-z0-9.-]+(?::\d+)?)/(?P<owner>{_SEG})/(?P<name>{_SEG}?)(?:\.git)?/?$"),
+    re.compile(rf"^(?:ssh|git\+ssh)://(?P<host>[A-Za-z0-9.-]+)(?::\d+)?/(?P<owner>{_SEG})/(?P<name>{_SEG}?)"
+               rf"(?:\.git)?/?$"),
+    re.compile(rf"^(?P<host>[A-Za-z0-9.-]+):/?(?P<owner>{_SEG})/(?P<name>{_SEG}?)(?:\.git)?/?$"),
+)
+_ISSUE_URL = re.compile(r"/issues/(\d+)\s*$")
+_TASK_LINE = re.compile(r"^- \[[ xX]\] #(\d+)\b")
+
+
+class Remote(NamedTuple):
+    host: str
+    owner: str
+    name: str
+
+    @property
+    def repo(self):
+        """For `gh --repo`: HOST/OWNER/REPO."""
+        return f"{self.host}/{self.owner}/{self.name}"
+
+    @property
+    def path(self):
+        return f"{self.owner}/{self.name}"
+
+    @property
+    def web(self):
+        return f"https://{self.host}/{self.owner}/{self.name}"
+
+
+def parse_remote(url):
+    """`Remote(host, owner, name)` from an https or ssh remote URL, or None.
+
+    Credentials are stripped first and never kept.
+    """
+    url = hostcli.strip_url_credentials(url or "")
+    for pattern in _REMOTES:
+        m = pattern.match(url)
+        if m and m["name"] and m["owner"] not in (".", "..") and m["name"] not in (".", ".."):
+            host = m["host"].lower()
+            if host == "ssh.github.com":  # ssh over port 443
+                host = "github.com"
+            return Remote(host, m["owner"], m["name"])
+    return None
+
+
+def _cap(text):
+    if len(text) <= BODY_MAX_CHARS and len(text.encode("utf-8")) <= BODY_MAX_BYTES:
+        return text
+    cut = text[: BODY_MAX_CHARS - len(CUT_NOTE)]
+    while len((cut + CUT_NOTE).encode("utf-8")) > BODY_MAX_BYTES:
+        cut = cut[: len(cut) * 9 // 10]
+    return cut.rstrip() + CUT_NOTE
+
+
+def _norm(text):
+    return (text or "").replace("\r\n", "\n").strip()
+
+
+def _managed(label):
+    """Labels YANF owns on an issue; any others are left alone."""
+    return (label.startswith(common.STATUS_LABEL_PREFIX) or label == common.REF_LABEL
+            or label.startswith(common.REF_LABEL + ":")
+            or label in {common.risk_label(t) for t in RISK_LEVELS})
+
+
+def _reason(r):
+    return (r.stderr.strip() or r.stdout.strip() or f"exit {r.code}")[:500]
+
+
+class GitHubTracker:
+    name = "github"
+
+    def __init__(self, repo):
+        self.repo = repo
+
+    @property
+    def settings(self):
+        return self.repo.config.tracker_settings
+
+    # -- host calls ------------------------------------------------------------
+
+    def _gh(self, *args):
+        return hostcli.run(["gh", *args], cwd=self.repo.root)
+
+    def _gh_ok(self, what, *args):
+        r = self._gh(*args)
+        if not r.ok:
+            raise YanfFail(f"gh couldn't {what}: {_reason(r)}", code="gh-failed")
+        return r
+
+    def remote(self):
+        r = hostcli.run(["git", "remote", "get-url", "origin"], cwd=self.repo.root)
+        lines = r.stdout.strip().splitlines() if r.ok else []
+        if not lines:
+            raise YanfFail("the github tracker needs an `origin` remote on GitHub, and there is none",
+                           code="no-remote")
+        remote = parse_remote(lines[0])
+        if remote is None:  # say nothing about the URL: it may hold a credential
+            raise YanfFail("can't read a GitHub owner and repository from the `origin` remote "
+                           "(expected https://host/owner/repo or git@host:owner/repo)", code="no-remote")
+        return remote
+
+    # -- preflight ---------------------------------------------------------------
+
+    def preflight(self):
+        remote = self.remote()
+        self._gh("auth", "status", "--hostname", remote.host)  # YanfFail `auth` when not logged in
+        r = self._gh("repo", "view", remote.repo, "--json", "visibility")
+        visibility = None
+        if r.ok:
+            try:
+                visibility = str(json.loads(r.stdout).get("visibility") or "").lower() or None
+            except (ValueError, AttributeError):
+                visibility = None
+        warnings = []
+        if visibility is None:
+            warnings.append(f"couldn't tell whether {remote.path} is public: treat its issues as visible to anyone")
+        elif visibility == "public":
+            shown = "titles, status, risk and links" + (
+                " and artifact text (sync_bodies = true)" if common.sync_bodies(self.settings) else "")
+            warnings.append(f"{remote.path} is public: its issues' {shown} are visible to anyone")
+        detail = f"gh is authenticated for {remote.host}; issues go to {remote.path}"
+        detail += "".join(f"\n  ! {w}" for w in warnings)
+        return {"tracker": self.name, "ok": True, "detail": detail, "repository": remote.path,
+                "visibility": visibility, "warnings": warnings}
+
+    # -- sync ----------------------------------------------------------------------
+
+    def sync(self, repo):
+        self.repo = repo
+        res = common.empty_sync(self.name)
+        remote = self.remote()
+        base = repo.config.base_branch
+        listed = self._read(remote)
+
+        arts = self._artifacts()
+        issues, skipped = self._resolve(arts, listed, res)  # ref -> current issue; refs left alone
+        epic_of = {a.ref: f"epic/{a.meta.get('epic')}" for a in arts if a.type == "task"}
+
+        def link(art):
+            path = str(art.path.relative_to(repo.root))
+            return f"{remote.web}/blob/{quote(base, safe='/')}/{quote(path, safe='/')}"
+
+        creates = [a for a in arts if a.ref not in issues and a.ref not in skipped and a.status not in NOT_CREATED]
+        listed_tasks = {a.ref: self._listed_tasks(issues[a.ref]["body"]) for a in arts
+                        if a.type == "epic" and a.ref in issues}
+        fallback = {}  # epic ref -> task refs whose sub-issue link failed this run
+
+        def desired(art):
+            body = _cap(common.issue_body(art, self.settings, link=link(art)))
+            if art.type == "epic":
+                body += self._task_list(art, arts, issues, listed_tasks.get(art.ref, []),
+                                        fallback.get(art.ref, []))
+            return {"title": self._title(art), "labels": self._labels(art),
+                    "closed": art.status in CLOSED, "body": body}
+
+        pending = {a.ref: self._diff(issues[a.ref], desired(a)) for a in arts if a.ref in issues}
+        if not creates and not any(pending.values()):
+            return res  # nothing different: the one read was the only call
+
+        needed = set().union(*(self._labels(a) for a in creates), *(d.get("add", set()) for d in pending.values()))
+        self._ensure_labels(remote, needed)
+
+        for art in creates:
+            want = desired(art)
+            number = self._create(remote, want)
+            common.record_ref(repo, art, str(number))
+            issues[art.ref] = {"number": number, "title": want["title"], "labels": set(want["labels"]),
+                               "closed": False, "body": want["body"]}
+            entry = {"ref": art.ref, "tracker_ref": str(number)}
+            parent = issues.get(epic_of.get(art.ref))
+            if parent is not None:
+                if self._link(remote, parent["number"], number):
+                    entry["linked"] = "sub-issue"
+                else:
+                    fallback.setdefault(epic_of[art.ref], []).append(art.ref)
+                    entry["linked"] = "task-list"
+            res["created"].append(entry)
+
+        for art in arts:
+            if art.ref not in issues:
+                continue
+            change = self._diff(issues[art.ref], desired(art))
+            if change:
+                self._apply(remote, art, issues[art.ref], change, res)
+        return res
+
+    # -- reading -----------------------------------------------------------------
+
+    def _read(self, remote):
+        r = self._gh_ok("list the YANF issues", "issue", "list", "--repo", remote.repo, "--label", common.REF_LABEL,
+                        "--state", "all", "--limit", str(LIMIT), "--json", LIST_FIELDS)
+        try:
+            items = json.loads(r.stdout or "[]")
+        except ValueError:
+            raise YanfFail("gh issue list didn't return JSON", code="gh-failed") from None
+        if not isinstance(items, list):
+            raise YanfFail("gh issue list didn't return a list", code="gh-failed")
+        if len(items) >= LIMIT:
+            raise YanfFail(f"{remote.path} has {LIMIT} or more issues labelled {common.REF_LABEL}, the most one "
+                           "read returns; syncing could miss some and create duplicates, so nothing was written",
+                           code="too-many-issues")
+        out = []
+        for it in items:
+            if not isinstance(it, dict) or not isinstance(it.get("number"), int):
+                continue
+            labels = {lb.get("name") for lb in it.get("labels") or [] if isinstance(lb, dict)} - {None}
+            out.append({"number": it["number"], "title": it.get("title") or "", "labels": labels,
+                        "closed": str(it.get("state", "")).upper() == "CLOSED", "body": it.get("body") or ""})
+        return sorted(out, key=lambda i: i["number"])
+
+    def _artifacts(self):
+        """Epics, each followed by its tasks; then tasks whose epic is missing."""
+        epics = self.repo.all("epic")
+        tasks = self.repo.all("task")
+        out = []
+        for e in epics:
+            out.append(e)
+            out += [t for t in tasks if t.meta.get("epic") == e.meta.get("name")]
+        names = {e.meta.get("name") for e in epics}
+        return out + [t for t in tasks if t.meta.get("epic") not in names]
+
+    def _resolve(self, arts, listed, res):
+        """Match each artifact to its issue: by `tracker_ref`, else by its `yanf-ref:<ref>` label.
+
+        An artifact whose recorded issue isn't in the read is skipped, never created again.
+        """
+        by_number = {i["number"]: i for i in listed}
+        by_ref = {}
+        for i in listed:
+            for lb in sorted(i["labels"]):
+                if lb.startswith(common.REF_LABEL + ":"):
+                    by_ref.setdefault(lb[len(common.REF_LABEL) + 1:], []).append(i)
+        out, skipped = {}, set()
+        for art in arts:
+            key = art.meta.get("tracker_ref")
+            key = None if key in (None, "") else str(key)
+            if key is not None:
+                issue = by_number.get(int(key)) if key.isdigit() else None
+                refs = {lb.split(":", 1)[1] for lb in issue["labels"] if lb.startswith(common.REF_LABEL + ":")} \
+                    if issue else set()
+                if issue is None or refs - {art.ref}:
+                    skipped.add(art.ref)
+                if issue is None:
+                    res["warnings"].append(
+                        f"{art.ref}: issue #{key} isn't among the issues labelled {common.REF_LABEL}; skipped "
+                        f"(add the {common.ref_label(art.ref)} label back, or `yanf tracker record {art.ref} "
+                        "<number> --replace`)")
+                elif refs - {art.ref}:
+                    res["warnings"].append(f"{art.ref}: issue #{key} is labelled for {', '.join(sorted(refs))}; "
+                                           "skipped")
+                else:
+                    out[art.ref] = issue
+                continue
+            found = by_ref.get(art.ref) or []
+            if found:
+                issue = found[0]
+                common.record_ref(self.repo, art, str(issue["number"]), found_by=common.REF_LABEL)
+                out[art.ref] = issue
+                res["updated"].append({"ref": art.ref, "tracker_ref": str(issue["number"]), "changes": ["recorded"]})
+                if len(found) > 1:
+                    others = ", ".join(f"#{i['number']}" for i in found[1:])
+                    res["warnings"].append(f"{art.ref}: {others} also carry {common.ref_label(art.ref)}; "
+                                           f"using #{issue['number']}")
+        return out, skipped
+
+    # -- desired state -------------------------------------------------------------
+
+    def _title(self, art):
+        title = " ".join(str(art.meta.get("title") or "").split())
+        return f"{art.ref}: {title}" if title else art.ref
+
+    def _labels(self, art):
+        labels = {common.REF_LABEL, common.ref_label(art.ref), common.status_label(self.settings, art.status)}
+        if art.type == "task":
+            tier = risk_mod.task_tier(self.repo.config, art)
+            if tier in RISK_LEVELS:
+                labels.add(common.risk_label(tier))
+        return labels
+
+    def _listed_tasks(self, body):
+        """Issue numbers (and raw lines) in an epic body's task list."""
+        _, marker, after = _norm(body).rpartition(TASKS_MARKER)
+        if not marker:
+            return []
+        out = []
+        for line in after.splitlines():
+            m = _TASK_LINE.match(line.strip())
+            if m:
+                out.append((int(m.group(1)), line.strip()))
+        return out
+
+    def _task_list(self, epic, arts, issues, listed, failed):
+        """The epic body's task list: tasks listed before, plus those whose link failed this run."""
+        by_number = {issues[a.ref]["number"]: a for a in arts if a.type == "task" and a.ref in issues}
+        lines = {}
+        for number, raw in listed:
+            lines[number] = raw
+        for ref in failed:
+            lines[issues[ref]["number"]] = None
+        if not lines:
+            return ""
+        out = []
+        for number in sorted(lines):
+            task = by_number.get(number)
+            if task is None:
+                out.append(lines[number])  # not ours any more: keep the line as it is
+            else:
+                box = "x" if task.status in CLOSED else " "
+                out.append(f"- [{box}] #{number} {self._title(task)}")
+        return f"\n{TASKS_MARKER}\n**Tasks**\n\n" + "\n".join(out) + "\n"
+
+    def _diff(self, current, want):
+        change = {}
+        if current["title"] != want["title"]:
+            change["title"] = want["title"]
+        if _norm(current["body"]) != _norm(want["body"]):
+            change["body"] = want["body"]
+        have = {lb for lb in current["labels"] if _managed(lb)}
+        if want["labels"] - have:
+            change["add"] = want["labels"] - have
+        if have - want["labels"]:
+            change["remove"] = have - want["labels"]
+        if current["closed"] != want["closed"]:
+            change["closed"] = want["closed"]
+        return change
+
+    # -- writing -------------------------------------------------------------------
+
+    def _ensure_labels(self, remote, needed):
+        """Create the missing YANF labels: the whole status and risk family, and `needed`."""
+        family = {common.REF_LABEL, *(common.status_label(self.settings, s) for s in common.STATUSES),
+                  *(common.risk_label(t) for t in RISK_LEVELS)}
+        r = self._gh_ok("list labels", "label", "list", "--repo", remote.repo, "--json", "name",
+                        "--limit", str(LABEL_LIMIT))
+        try:
+            have = {lb.get("name") for lb in json.loads(r.stdout or "[]") if isinstance(lb, dict)}
+        except (ValueError, TypeError, AttributeError):
+            raise YanfFail("gh label list didn't return JSON", code="gh-failed") from None
+        for name in sorted((family | set(needed)) - have):
+            prefix = next((p for p in LABEL_COLORS if name.startswith(p)), common.REF_LABEL)
+            r = self._gh("label", "create", name, "--repo", remote.repo, "--color", LABEL_COLORS[prefix],
+                         "--description", "Managed by YANF")
+            if not r.ok and "already exists" not in f"{r.stderr}{r.stdout}":
+                raise YanfFail(f"gh couldn't create label {name}: {_reason(r)}", code="gh-failed")
+
+    def _create(self, remote, want):
+        args = ["issue", "create", "--repo", remote.repo, "--title", want["title"], "--body", want["body"]]
+        for lb in sorted(want["labels"]):
+            args += ["--label", lb]
+        r = self._gh_ok(f"create the issue for {want['title']}", *args)
+        m = _ISSUE_URL.search(r.stdout.strip())
+        if not m:
+            raise YanfFail("gh issue create didn't print the new issue's URL; the next sync finds the issue by "
+                           "its label", code="gh-failed")
+        return int(m.group(1))
+
+    def _link(self, remote, parent, child):
+        """Make `child` a sub-issue of `parent`. False when GitHub won't (the epic body lists it instead)."""
+        host = [] if remote.host == "github.com" else ["--hostname", remote.host]
+        api = f"repos/{remote.owner}/{remote.name}/issues"
+        r = self._gh("api", f"{api}/{child}", *host, "--jq", ".id")
+        child_id = r.stdout.strip()
+        if not r.ok or not child_id.isdigit():
+            return False
+        r = self._gh("api", f"{api}/{parent}/sub_issues", *host, "--method", "POST", "-F", f"sub_issue_id={child_id}")
+        return r.ok
+
+    def _apply(self, remote, art, current, change, res):
+        number = str(current["number"])
+        changes = []
+        edit = []
+        if "title" in change:
+            edit += ["--title", change["title"]]
+            changes.append("title")
+        if "body" in change:
+            edit += ["--body", change["body"]]
+            changes.append("body")
+        for lb in sorted(change.get("add", ())):
+            edit += ["--add-label", lb]
+        for lb in sorted(change.get("remove", ())):
+            edit += ["--remove-label", lb]
+        if "add" in change or "remove" in change:
+            changes.append("labels")
+        if edit:
+            self._gh_ok(f"update issue #{number}", "issue", "edit", number, "--repo", remote.repo, *edit)
+        if change.get("closed") is True:
+            reason = "not planned" if art.status == "discarded" else "completed"
+            self._gh_ok(f"close issue #{number}", "issue", "close", number, "--repo", remote.repo, "--reason", reason)
+            res["closed"].append({"ref": art.ref, "tracker_ref": number})
+        elif change.get("closed") is False:
+            self._gh_ok(f"reopen issue #{number}", "issue", "reopen", number, "--repo", remote.repo)
+            changes.append("reopened")
+        if changes:
+            prior = next((u for u in res["updated"] if u["ref"] == art.ref), None)
+            if prior is None:
+                res["updated"].append({"ref": art.ref, "tracker_ref": number, "changes": changes})
+            else:
+                prior["changes"] += changes
+
+    # -- the rest of the adapter interface ------------------------------------------
+
+    def record(self, art, key, replace=False):
+        key = str(key).strip().lstrip("#")
+        if key and not key.isdigit():
+            raise YanfFail(f"a GitHub tracker key is an issue number, not {key!r}", code="bad-key", ref=art.ref)
+        return common.record(self.repo, art, key, replace=replace)
+
+    def create_epic(self, epic):
+        return None  # `sync` creates issues
+
+    def create_task(self, task, parent_ref):
+        return None
+
+    def comment(self, art, body_md):
+        return None
+
+    def transition(self, art, status):
+        return None  # status is mirrored as a label by `sync`
+
+    def get(self, art):
+        return {"ref": art.ref, "status": art.status, "tracker_ref": art.meta.get("tracker_ref")}
+
+    def is_approved(self, art):
+        return {"approved": art.status in ("approved", "done") and bool(art.meta.get("approved_by")),
+                "by": art.meta.get("approved_by"), "at": art.meta.get("approved_at")}
+
+
+ADAPTER = GitHubTracker
