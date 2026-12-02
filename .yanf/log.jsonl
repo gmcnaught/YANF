@@ -10,3 +10,15 @@
 {"ts": "2026-12-02T21:29:40Z", "actor": "Claude", "event": "advance", "ref": "I-001", "frm": "triaged", "to": "promoted", "why": null}
 {"ts": "2026-12-02T21:41:07Z", "actor": "Claude", "event": "advance", "ref": "prd/m3-trackers-forges", "frm": "draft", "to": "in-review", "why": null}
 {"ts": "2026-12-02T21:55:25Z", "actor": "Claude", "event": "gate-approve", "ref": "prd/m3-trackers-forges", "by": "gmcnaught", "via": "chat", "quote": "approve prd/m3-trackers-forges"}
+{"ts": "2026-12-02T21:59:34Z", "actor": "Claude", "event": "new", "ref": "epic/m3-trackers-forges", "type": "epic"}
+{"ts": "2026-12-02T22:00:07Z", "actor": "Claude", "event": "new", "ref": "T-001", "type": "task"}
+{"ts": "2026-12-02T22:00:07Z", "actor": "Claude", "event": "new", "ref": "T-002", "type": "task"}
+{"ts": "2026-12-02T22:00:07Z", "actor": "Claude", "event": "new", "ref": "T-003", "type": "task"}
+{"ts": "2026-12-02T22:00:54Z", "actor": "Claude", "event": "new", "ref": "T-004", "type": "task"}
+{"ts": "2026-12-02T22:00:54Z", "actor": "Claude", "event": "new", "ref": "T-005", "type": "task"}
+{"ts": "2026-12-02T22:00:54Z", "actor": "Claude", "event": "new", "ref": "T-006", "type": "task"}
+{"ts": "2026-12-02T22:00:54Z", "actor": "Claude", "event": "new", "ref": "T-007", "type": "task"}
+{"ts": "2026-12-02T22:00:54Z", "actor": "Claude", "event": "new", "ref": "T-008", "type": "task"}
+{"ts": "2026-12-02T22:00:55Z", "actor": "Claude", "event": "new", "ref": "T-009", "type": "task"}
+{"ts": "2026-12-02T22:00:55Z", "actor": "Claude", "event": "new", "ref": "T-010", "type": "task"}
+{"ts": "2026-12-02T22:01:04Z", "actor": "Claude", "event": "risk-set", "ref": "T-001", "before": {"impact": "medium", "likelihood": "medium", "risk": "medium"}, "after": {"impact": "high", "likelihood": "medium", "risk": "high"}, "why": "hostcli is the single chokepoint for yanf's own pushes (force-push refusal; hooks don't see subprocess pushes) and for token redaction, so a bug could rewrite a branch or leak a credential. Likelihood is arguably low: pure logic, fully unit-tested against doubles, no network"}
