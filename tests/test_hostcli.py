@@ -203,6 +203,22 @@ class RedactionTest(unittest.TestCase):
         self.assertEqual(hostcli.redact("glpat-abc123.01.xyz789 used."), "[redacted] used.")
         self.assertEqual(hostcli.redact("token ghp_abc123XYZ."), "token [redacted].")
 
+    def test_more_gitlab_prefixes(self):
+        for prefix in ("glcbt-", "glrtr-", "glimt-", "glagent-", "glsoat-"):
+            with self.subTest(prefix=prefix):
+                self.assertEqual(hostcli.redact(f"t={prefix}AbC123_xyz-SENTINEL;"), "t=[redacted];")
+
+    def test_scheme_less_password_without_digits(self):
+        self.assertEqual(hostcli.redact("deploy:correcthorsebattery@host"), "[redacted]@host")
+        self.assertEqual(hostcli.redact("deploy:correcthorsebattery@git.example.com:2222/o/r"),
+                         "[redacted]@git.example.com:2222/o/r")
+        self.assertEqual(hostcli.redact("Note:bob@example.com"), "Note:bob@example.com")
+
+    def test_scheme_less_userinfo_before_a_quote_or_paren(self):
+        self.assertEqual(hostcli.redact('url "oauth2:S3CRET@gitlab.com"'), 'url "[redacted]@gitlab.com"')
+        self.assertEqual(hostcli.redact("(oauth2:S3CRET@gitlab.com)"), "([redacted]@gitlab.com)")
+        self.assertEqual(hostcli.redact("'oauth2:S3CRET@host'"), "'[redacted]@host'")
+
     def test_token_prefixes_inside_words_are_left_alone(self):
         for text in ("branch fix-glpat-check", "myglpat-checkout-flow", "see ghp_ docs", "glpat-short"):
             with self.subTest(text=text):
@@ -434,6 +450,36 @@ class PushTest(ProjectTest):
         message = self.refuse_url().message
         self.assertNotIn("ghs_TESTSENTINEL1", message)
         self.assertNotIn("x-access-token", message)
+
+    def bare_refs(self, bare):
+        out = subprocess.run(["git", "for-each-ref", "--format=%(refname)"], cwd=bare, capture_output=True,
+                             text=True, check=True).stdout
+        return out.split()
+
+    def test_push_refuses_two_fetch_urls(self):
+        other = self.tmp / "other.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(other)], check=True)
+        self.git("config", "--add", "remote.origin.url", str(other))
+        self.assertIn("exactly one", self.refuse_url().message)
+        self.assertEqual(self.bare_refs(other), [])
+
+    def test_push_refuses_two_push_urls(self):
+        self.git("config", "--add", "remote.origin.pushurl", str(self.bare))
+        self.git("config", "--add", "remote.origin.pushurl", str(self.bare))
+        self.refuse_url()
+
+    def test_push_url_comparison_uses_raw_urls(self):
+        fetch = self.tmp / "h" / "glpat-aaaaaaaaaaaa" / "r"
+        push = self.tmp / "h" / "glpat-bbbbbbbbbbbb" / "r"
+        for d in (fetch, push):
+            subprocess.run(["git", "init", "-q", "--bare", str(d)], check=True)
+        self.git("remote", "set-url", "origin", str(fetch))
+        self.git("remote", "set-url", "--push", "origin", str(push))
+        message = self.refuse_url().message
+        self.assertNotIn("glpat-aaaaaaaaaaaa", message)
+        self.assertNotIn("glpat-bbbbbbbbbbbb", message)
+        self.assertEqual(self.bare_refs(fetch), [])
+        self.assertEqual(self.bare_refs(push), [])
 
     def test_push_refuses_without_an_origin(self):
         self.git("remote", "remove", "origin")
