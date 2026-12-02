@@ -15,4 +15,8 @@ pull request; components do the rest.
 - **Trackers:** GitHub Issues, Jira, or markdown files only, via adapters.
 - **Gates are enforced by hooks and branch protection**, not instructions.
 
+- **Built for how people work best with agents:** you set direction and
+  judge results; `yanf inbox` is the only place you need to look. See
+  [docs/habits.md](docs/habits.md).
+
 Status: design phase. See [docs/design.md](docs/design.md).

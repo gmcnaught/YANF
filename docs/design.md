@@ -38,6 +38,10 @@ up, without changing the engine.
 6. **State comes from files.** Status is computed from artifact frontmatter
    and git, so there's no separate database to drift out of sync. An
    append-only `.yanf/log.jsonl` records who did what.
+7. **The habits are built in.** People direct and judge; agents execute.
+   Every habit in [habits.md](habits.md) has a feature that makes it the
+   default: precise PRDs, whole-task handoff, a single inbox, fast feedback,
+   limits instead of watching, and continuous tuning.
 
 ## 3. Building blocks
 
@@ -99,6 +103,11 @@ from cron, CI or a terminal.
 | `yanf tracker sync / pull / comment` | Tracker adapter operations (§7) |
 | `yanf report standup / digest` | Material for the PM loop |
 | `yanf components` | List registered components; check that each stage binding exists |
+| `yanf check [--task T-NNN]` | Run the `[feedback]` commands (lint, tests, app launch, browser checks); return short failure summaries and timings |
+| `yanf inbox` | Everything waiting on a person: approvals, pull requests to review, blocked tasks, failed verifies. The one place to look |
+| `yanf readiness` | Score the repo for agent work (docs, tests, feedback-loop time, error-message quality, module boundaries) and list fixes |
+| `yanf tune` | List rules and learnings with age and how often they fire; flag candidates to remove after a model change |
+| `yanf discard <ref>` | Drop a task or prototype branch and mark its records discarded |
 
 Skills pre-approve the commands they use, e.g.
 `allowed-tools: Bash(yanf status *) Bash(yanf validate *)`, so routine calls
@@ -112,11 +121,13 @@ schemas defined in the engine:
 | Artifact | Path | Key fields |
 |---|---|---|
 | intake item | `.yanf/intake/I-NNN.md` | source, kind (idea/bug), triage status |
-| PRD | `.yanf/prds/<name>.md` | status, approved_by, approved_at, required sections |
+| PRD | `.yanf/prds/<name>.md` | status, approved_by, approved_at; required sections include acceptance criteria, failure behavior and a verification plan |
 | epic | `.yanf/epics/<name>/epic.md` | prd, status, tracker_ref |
-| task | `.yanf/epics/<name>/T-NNN.md` | status, depends_on, conflicts_with, parallel, tracker_ref, branch |
-| verify report | `.yanf/epics/<name>/updates/T-NNN/verify.md` | result PASS/FAIL, evidence links |
-| learning | `.yanf/learnings/<slug>.md` | applies_to (stage or path glob), rule |
+| task | `.yanf/epics/<name>/T-NNN.md` | status, depends_on, conflicts_with, parallel, tracker_ref, branch, `scope` (path globs it may edit), `risk` (low/medium/high) |
+| decision | `.yanf/epics/<name>/decisions/D-NNN.md` | the variants built, evidence for each, choice, chosen_by |
+| contract | `.yanf/contracts/<name>.md` | edge tests (end-to-end, load) and the commands that run them; outlives rewrites |
+| verify report | `.yanf/epics/<name>/updates/T-NNN/verify.md` | result PASS/FAIL, `yanf check` output, contract results, evidence links |
+| learning | `.yanf/learnings/<slug>.md` | applies_to (stage or path glob), rule, created, last_fired, fire_count |
 
 IDs are local and **never renamed** (`T-001` stays `T-001`). The tracker key
 goes in `tracker_ref`. This replaces ccpm's rename-and-`sed` step.
@@ -170,8 +181,31 @@ produces = ["verify-report"]
 
 [stage.ship]
 per      = "task"
-skill    = "yanf-sdlc:open-pr"
+skill    = "yanf-sdlc:open-pr"          # PR opens with a review guide: design, cross-system effects, security boundaries
 gate     = "human-merge"
+
+[stage.watch]                           # ownership continues after merge
+per      = "task"
+script   = "yanf watch"                 # checks deploy/CI signals; opens a fix task on failure
+optional = true
+
+# Feedback loop: every check a person would run, runnable by agents.
+# Build can't report done until `yanf check` passes.
+[feedback]
+lint = "ruff check ."
+test = "pytest -q"
+app  = "make run-smoke"
+budget_seconds = 120                    # readiness flags a slower loop
+
+# When two designs both look right, build both and compare on evidence.
+[stage.plan.variants]
+when = "prd.contested"
+count = 2
+role = "yanf-sdlc:reviewer"             # writes the decision artifact; a person picks
+
+# Risk-based autonomy: higher risk adds human checkpoints.
+[risk.high]
+extra_gates = ["approve-plan", "approve-release"]
 
 # Extension point: add a stage or step without editing the defaults.
 [[extend]]
@@ -189,6 +223,8 @@ when  = "paths:src/auth/**"
 | Add a whole stage (threat-model, release notes, deploy) | Add it to `stages` with consumes/produces; add a schema if it produces a new artifact type |
 | Try two components on the same input | `yanf.toml` profiles (`[profile.experimental]`) + fixture repos (§10) |
 | Turn a stage off for small changes | A lighter `[profile.quick]`, e.g. no plan stage |
+| Prototype before committing to a PRD | `[profile.discovery]`: build a throwaway prototype, then write the PRD from what you learned |
+| Let agents fix bugs and clean up debt in the background | `[profile.maintenance]`: run on a schedule; picks low-risk items; still ends in a pull request |
 
 `yanf components` checks every binding exists and reports what each stage
 would run, before anything does.
@@ -226,6 +262,19 @@ as in v0.
 |---|---|---|
 | **PRD approval** | `yanf gate check prd/<name>`: approval recorded with a person's identity (tracker label or transition by a non-bot user; for markdown, `yanf gate approve` run by a person) | A `PreToolUse` hook denies agents `yanf gate approve *` and any edit that sets `approved_by`. Stages that consume `prd:approved` refuse to start otherwise. |
 | **Merge** | Pull request approved by a person | Branch protection on `main`. Permission deny rules plus a hook for `gh pr merge`, `git push * main`, `git push --force*`. |
+| **Risk-based extras** | Tasks with `risk: high` also need plan approval and release approval | Same mechanism as PRD approval. Risk is set at plan time and can only be lowered by a person |
+| **Task scope** | Edits stay inside the task's `scope` globs | A `PreToolUse` hook on Edit/Write returns `ask` for paths outside scope, so an agent can't wander across the codebase unnoticed |
+| **Done means checked** | Build can't report done without a passing `yanf check` | A `SubagentStop` hook on the implementer role runs `yanf check` and blocks the stop on failure |
+
+Every gate produces a short **approval packet** (what changed, the evidence,
+what to look at) and lands in `yanf inbox`. As agents get faster, approvals
+become the bottleneck, so making them quick to decide matters as much as
+making them safe.
+
+**Limits, not watching.** Each role's agent file declares only the tools it
+needs, scheduled sessions run on allowlists, and credentials are scoped per
+environment. A deny always wins, so long runs don't depend on someone
+watching.
 
 The person approves in their own terminal (`yanf gate approve prd/x`) or in
 the tracker. Agents may *request* approval (comment, notify) and may *check*
@@ -252,6 +301,10 @@ Replaceable only means something if you can tell the replacement is better.
 - **Learnings:** review feedback becomes a `learning` artifact with
   `applies_to`. Stages are given the learnings that apply to them, so lessons
   stay with the project even when you swap the component.
+- **Pruning:** instructions are never finished, and newer models need fewer
+  of them. `yanf tune` tracks how old each rule is and how often it fires.
+  After a model change, run the fixtures with and without a rule to see
+  whether it still earns its place.
 
 ## 11. Packaging
 
@@ -291,11 +344,11 @@ and the bash reporting scripts (ported to Python in the engine).
 | # | Scope | Done when |
 |---|---|---|
 | M0 | This design | Open questions answered |
-| M1 | Engine core: artifacts, schemas, `status/next/validate/new/advance`, lifecycle loader, `components`; markdown adapter; unit tests | `yanf` runs a full lifecycle by hand with no Claude |
-| M2 | Conductor + `yanf-sdlc` default skills and roles (ported from ccpm); gate hooks | `/yanf:run` takes a fixture from idea to pull request with both gates |
+| M1 | Engine core: artifacts, schemas, `status/next/validate/new/advance`, lifecycle loader, `components`, `check`, `inbox`, `readiness`; markdown adapter; unit tests | `yanf` runs a full lifecycle by hand with no Claude; `readiness` scores a sample repo |
+| M2 | Conductor + `yanf-sdlc` default skills and roles (ported from ccpm); gate, scope and done-means-checked hooks; approval packets; PR review guide | `/yanf:run` takes a fixture from idea to pull request with both gates, touching you only through `yanf inbox` |
 | M3 | `github` and `jira` adapters (+ `jira-mcp`) | The same fixture syncs to each tracker |
-| M4 | Scheduled PM loop | A daily digest arrives without anyone at the terminal |
-| M5 | Fixture comparisons, learnings, `[[extend]]` | Two PRD writers can be compared on fixtures; a new role can be added with config alone |
+| M4 | Scheduled PM loop; `maintenance` profile; `watch` stage | A daily digest arrives without anyone at the terminal; a low-risk bug goes to a pull request unprompted |
+| M5 | Fixture comparisons, variants + decisions, contracts, learnings, `tune`, `[[extend]]`, `discovery` profile | Two PRD writers can be compared on fixtures; a new role can be added with config alone; a stale rule is flagged and removed |
 
 ## 13. Open questions
 
@@ -307,9 +360,18 @@ and the bash reporting scripts (ported to Python in the engine).
    fine for every machine you'll run this on?
 5. **Profiles:** are per-change profiles (`quick`, `full`) useful from day
    one, or later?
+6. **Where `yanf inbox` lives:** the command line only, or also a page or
+   tracker view you can check from your phone?
+7. **Risk levels:** who sets them, and what makes a task high-risk (auth,
+   data migrations, payments, public APIs)? Should certain paths always count
+   as high-risk?
+8. **Watch stage:** what signals exist after merge (CI on main, deploy
+   status, error rates), and which can a script read?
 
 ## 14. Prior art
 
+- Clare Liguori, *The Ten Principles of the Frontier Engineer* (AWS,
+  re:Invent 2026): the habits in [habits.md](habits.md)
 - ccpm / ccpm-jira: lifecycle core and templates (MIT)
 - MasonGeloso/factory: intake, QA proof, scheduled PM agents
 - obra/superpowers: build discipline (bound as an optional component)
