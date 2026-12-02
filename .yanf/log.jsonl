@@ -61,3 +61,5 @@
 {"ts": "2026-12-02T23:02:26Z", "actor": "Claude", "event": "advance", "ref": "T-006", "frm": "open", "to": "in-progress", "why": null}
 {"ts": "2026-12-02T23:10:49Z", "actor": "Claude", "event": "advance", "ref": "T-006", "frm": "in-progress", "to": "in-verify", "why": null}
 {"ts": "2026-12-02T23:13:23Z", "actor": "Claude", "event": "advance", "ref": "T-004", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-02T23:15:11Z", "actor": "Claude", "event": "review", "ref": "T-006", "result": "FAIL"}
+{"ts": "2026-12-02T23:15:11Z", "actor": "Claude", "event": "advance", "ref": "T-006", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
