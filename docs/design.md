@@ -52,7 +52,7 @@ design work.
 |---|---|---|---|
 | **Script** | Python command run through Bash; JSON output | Same input → same output, no judgment needed | `yanf status`, `yanf validate`, `yanf next`, tracker sync, `yanf report standup` |
 | **Skill** | `SKILL.md` + `references/` + `scripts/` | A procedure that needs judgment, run in the current context or a forked one (`context: fork`) | write-prd, decompose-epic, open-pr |
-| **Role** | Subagent (`agents/*.md`): `tools`, `model`, `skills`, `isolation: worktree` | Work that needs its own context, limited tools, a different model, or parallel copies | product-manager, architect, implementer, reviewer, qa |
+| **Role** | Subagent (`agents/*.md`): `tools`, `model`, `skills`, `isolation: worktree`; bound to a slot in `[roles]` | Work that needs its own context, limited tools, a different model, or parallel copies | Senior Product Manager, Software Architect, Principal Reviewer, implementer, qa (§3.1) |
 | **Gate** | `PreToolUse` hook + `yanf gate` + permission rules | Something must never happen without a person | PRD approval, merge |
 | **Conductor** | One skill: `/yanf:run` | Routing only: ask `yanf next`, invoke the component it names, check the output | — |
 
@@ -67,6 +67,106 @@ yanf next --json            # script: which stage, which component, which inputs
 
 You can also skip the conductor and call any stage directly
 (`/yanf-sdlc:write-prd`), as in ccpm today.
+
+### 3.1 Roles
+
+A role is a subagent with a charter: what it owns, what it produces, what
+tools it gets, and what it must never do. Stages refer to **role slots**
+(`architect`, `reviewer`, …), not to specific agent files. `[roles]` in
+`yanf.toml` binds each slot to an agent, so a role can be replaced, or a new
+one added, without touching any stage.
+
+```toml
+[roles]
+product-manager = "yanf-sdlc:senior-product-manager"
+architect       = "yanf-sdlc:software-architect"
+reviewer        = "yanf-sdlc:principal-reviewer"
+implementer     = "yanf-sdlc:implementer"
+qa              = "yanf-sdlc:qa"
+security        = "local:security-reviewer"   # project-defined; any agent file works
+research        = "Explore"                   # a built-in agent can fill a slot directly
+```
+
+**How roles extend Claude Code's built-in agents.** Claude Code's agent
+files don't inherit from one another, so "extends" means: start from the
+built-in agent's tool set and purpose, then add a charter, preloaded skills
+and narrower permissions. Each role has two parts:
+
+- **Agent file** (`agents/<role>.md`): frontmatter for `tools`, `model`,
+  `effort` and `skills`, and a body with the charter.
+- **Practice skill** (`skills/practice-<area>/`): the role's working
+  knowledge, such as rubrics, checklists, templates and scripts. It's
+  preloaded into the agent through `skills:`, and the same skill can be loaded
+  in your main conversation for interactive work.
+
+That split matters because a subagent runs to completion and returns a result;
+it can't hold a back-and-forth conversation with you. Work that needs your
+input, like the PRD interview, runs in the main conversation with the
+practice skill loaded. Work that doesn't, such as critiquing a draft, rating
+risk or reviewing a diff, is delegated to the agent.
+
+**Roles write artifacts through `yanf`, not freely.** Planning and review
+roles can edit only `.yanf/**`, enforced by the task-scope hook. Where an
+artifact has a command (`yanf new`, `yanf review record`, `yanf risk set`),
+roles use it rather than editing frontmatter by hand.
+
+#### Senior Product Manager (`product-manager`)
+
+| | |
+|---|---|
+| **Extends** | `general-purpose`, with a narrower tool set |
+| **Owns** | intake triage, define (PRD), the PM loop's judgment step (§9.1), PRD approval packets |
+| **Produces** | PRDs, triage decisions on intake items, proposals, digest narrative |
+| **Practice skill** | `practice-product`: PRD template and quality rubric (testable acceptance criteria, failure behavior, verification plan, explicit out-of-scope), interview questions, prioritization method |
+| **Tools** | Read, Grep, Glob; Edit/Write on `.yanf/**` only; WebSearch, WebFetch for research; `yanf` commands for intake, proposals, reports |
+| **Never** | Approve a PRD, accept a proposal, change priority directly, edit code |
+| **Habit it carries** | Habit 1: refuses to send a PRD for approval while acceptance criteria are vague or a failure case is unaddressed |
+
+#### Software Architect (`architect`)
+
+| | |
+|---|---|
+| **Extends** | `Plan` (read-only research for planning) |
+| **Owns** | plan: epic, task decomposition, `depends_on` / `conflicts_with`, task `scope`, risk rating (§8.1), contracts at the system's edges; designs the variants when a PRD is contested |
+| **Produces** | Epic, tasks, contract artifacts, variant briefs, readiness fixes for the codebase |
+| **Practice skill** | `practice-architecture`: decomposition guidance (small tasks, ≤10 per epic, written requirements), boundary and interface checklist, risk-rating guide, ADR template |
+| **Tools** | Read, Grep, Glob; read-only Bash (`git log`, `git show`, `yanf deps`, `yanf risk assess`); Edit/Write on `.yanf/**` only |
+| **Never** | Write production code, lower a risk rating, approve its own plan |
+| **Habit it carries** | Habit 5: spends the effort on direction and contracts between modules; habit 3: flags codebase readiness gaps as tasks |
+
+#### Principal Reviewer (`reviewer`)
+
+| | |
+|---|---|
+| **Extends** | `Explore` (read-only) plus the built-in `/code-review` approach |
+| **Owns** | first-pass code review in verify; plan review (always for high-risk tasks); the review guide in each pull request; decision artifacts comparing variants; diagnosing watch-stage failures (§9.2) |
+| **Produces** | Review records (PASS/FAIL with findings ranked by severity), review guide, decisions, fix-task drafts |
+| **Checks** | Correctness against the task's acceptance criteria; security; common bugs; edits outside the task's `scope`; whether the actual diff justifies a higher risk rating; contract tests still pass |
+| **Practice skill** | `practice-review`: review checklist, severity scale, review-guide template, project learnings that apply to review |
+| **Tools** | Read, Grep, Glob; read-only Bash (`git diff`, `git log`, `yanf check`, `yanf risk assess`); `yanf review record`. **No Edit or Write**: it reports, it doesn't fix |
+| **Never** | Review work produced in its own context; fix the code it's reviewing; approve or merge |
+| **Habit it carries** | Habit 7: takes the first pass so your review can focus on design, effects on other systems and security boundaries |
+
+**Model and effort.** The architect and reviewer default to the most capable
+model at high effort, since mistakes there are the costliest. The product
+manager and implementer default to `inherit`. All of these are
+per-role settings in the agent file, so they can be tuned without touching
+stages.
+
+**Separation of duties.** The author of an artifact never reviews it: the
+architect's plan is reviewed by the reviewer, the implementer's code by the
+reviewer, and the reviewer's verdict by a person at the merge gate. The
+conductor enforces this by never sending an artifact back to the role that
+produced it for review.
+
+**Default roles not yet specified in detail:** `implementer` (extends
+`general-purpose`; runs in its own worktree; build stage) and `qa` (runs the
+app and contract tests; verify stage). More roles can be added the same way:
+an agent file, an optional practice skill, and a slot in `[roles]`.
+
+**To check during M2:** whether a subagent can preload Claude Code's built-in
+`/code-review` skill through `skills:`. If not, `practice-review` carries its
+own review procedure.
 
 ## 4. The `yanf` engine (Python)
 
@@ -111,6 +211,7 @@ from cron, CI or a terminal.
 | `yanf tune` | List rules and learnings with age and how often they fire; flag candidates to remove after a model change |
 | `yanf risk assess <task> [--diff]` | Apply risk rules and signals; report the floor for impact and likelihood and the resulting tier |
 | `yanf risk set <task> impact=… likelihood=… --why "…"` | Record a rating; raising is open to anyone, **lowering is human-only** |
+| `yanf review record <ref> --verdict PASS|FAIL` | Record a review (findings, severity, review guide) as an artifact; the only way the reviewer writes |
 | `yanf discard <ref>` | Drop a task or prototype branch and mark its records discarded |
 
 Skills pre-approve the commands they use, e.g.
@@ -152,16 +253,18 @@ command.
 [lifecycle]
 stages = ["intake", "define", "plan", "sync", "build", "verify", "ship", "learn"]
 
+# [roles] binds role slots to agents; see §3.1.
+
 [stage.define]
 skill    = "yanf-sdlc:write-prd"
-role     = "yanf-sdlc:product-manager"
+role     = "product-manager"            # role slot; see [roles] and §3.1
 consumes = ["intake?"]
 produces = ["prd"]
 gate     = "human-approval"            # nothing downstream starts until approved
 
 [stage.plan]
 skill    = "yanf-sdlc:plan-epic"
-role     = "yanf-sdlc:architect"
+role     = "architect"
 consumes = ["prd:approved"]
 produces = ["epic", "task"]
 
@@ -172,7 +275,7 @@ script   = "yanf tracker sync"          # deterministic: no agent
 per      = "task"                       # fan out; respects depends_on / conflicts_with
 skill    = "superpowers:subagent-driven-development"
 fallback = { skill = "yanf-sdlc:build" }  # used if superpowers isn't installed
-role     = "yanf-sdlc:implementer"      # isolation: worktree
+role     = "implementer"                # isolation: worktree
 consumes = ["task:open"]
 produces = ["branch"]
 
@@ -180,8 +283,8 @@ produces = ["branch"]
 per      = "task"
 steps    = [
   { script = "yanf verify run-tests" },
-  { role   = "yanf-sdlc:reviewer" },
-  { role   = "yanf-sdlc:qa" },
+  { role   = "reviewer" },
+  { role   = "qa" },
 ]
 produces = ["verify-report"]
 
@@ -193,7 +296,7 @@ gate     = "human-merge"
 [stage.watch]                           # ownership continues after merge; see §9.2
 per      = "task"
 script   = "yanf watch"                 # CI on main + deploy status; opens a fix task on failure
-role     = "yanf-sdlc:reviewer"         # only on failure: diagnose and draft the fix task
+role     = "reviewer"                   # only on failure: diagnose and draft the fix task
 environments = ["staging", "production"]  # deploy environments to follow, in order
 timeout  = "4h"                         # give up waiting and flag it in the inbox
 optional = true
@@ -210,14 +313,14 @@ budget_seconds = 120                    # readiness flags a slower loop
 [stage.plan.variants]
 when = "prd.contested"
 count = 2
-role = "yanf-sdlc:reviewer"             # writes the decision artifact; a person picks
+role = "reviewer"                       # writes the decision artifact; a person picks
 
 # Risk = impact × likelihood; see §8.1 for the full [risk] configuration.
 
 # Extension point: add a stage or step without editing the defaults.
 [[extend]]
 after = "verify"
-role  = "local:security-reviewer"       # a project agent in .claude/agents/
+role  = "security"                    # a project-defined slot (see [roles])
 when  = "paths:src/auth/**"
 ```
 
@@ -226,7 +329,8 @@ when  = "paths:src/auth/**"
 | You want to… | You do… |
 |---|---|
 | Replace a component (e.g. a better PRD writer) | Point `stage.define.skill` at it. It must produce a valid `prd`. |
-| Add a role nobody planned for (security, data, docs, UX) | Write an agent file; add it as a step or an `[[extend]]` |
+| Add a role nobody planned for (security, data, docs, UX) | Write an agent file (plus an optional practice skill), add a slot in `[roles]`, use it as a step or an `[[extend]]` |
+| Replace a role (e.g. a better reviewer) | Point its slot in `[roles]` at the new agent; no stage changes |
 | Add a whole stage (threat-model, release notes, deploy) | Add it to `stages` with consumes/produces; add a schema if it produces a new artifact type |
 | Try two components on the same input | `yanf.toml` profiles (`[profile.experimental]`) + fixture repos (§10) |
 | Turn a stage off for small changes | A lighter `[profile.quick]`, e.g. no plan stage |
@@ -592,7 +696,8 @@ plugins/
   yanf-sdlc/                 # default stage skills + roles (replaceable pack)
     .claude-plugin/plugin.json   # dependencies: ["yanf"]
     skills/{intake,write-prd,plan-epic,build,open-pr,learn}/
-    agents/{product-manager,architect,implementer,reviewer,qa}.md
+    skills/{practice-product,practice-architecture,practice-review}/
+    agents/{senior-product-manager,software-architect,principal-reviewer,implementer,qa}.md
 templates/yanf.toml          # default lifecycle composition
 fixtures/                    # sample repos for comparing components
 docs/
