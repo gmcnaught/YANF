@@ -217,7 +217,8 @@ class CreateTest(GitHubTest):
         d, calls = self.synced()
         creates = self.created(calls)
         self.assertEqual(len(creates), 4)
-        self.assertEqual([_opt(c, "--title") for c in creates], ["epic/login: Login", "T-001: A", "T-002: B", "T-003: C"])
+        self.assertEqual([_opt(c, "--title") for c in creates],
+                         ["epic/login: Login", "T-001: A", "T-002: B", "T-003: C"])
         self.assertIn("yanf-ref:epic/login", _opts(creates[0], "--label"))  # epic first
         self.assertEqual({r: self.meta(r)["tracker_ref"] for r in ("epic/login", "T-001", "T-002", "T-003")},
                          {"epic/login": "1", "T-001": "2", "T-002": "3", "T-003": "4"})
