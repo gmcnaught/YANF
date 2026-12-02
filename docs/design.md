@@ -102,6 +102,8 @@ from cron, CI or a terminal.
 | `yanf deps <epic>` | Dependency order and parallel groups for an epic's tasks |
 | `yanf tracker sync / pull / comment` | Tracker adapter operations (§7) |
 | `yanf report standup / digest` | Material for the PM loop |
+| `yanf proposal new / accept / reject` | Record a proposed change to plan, priority or scope; **accept and reject are human-only** and apply or discard it through scripts |
+| `yanf pm commit` | Markdown-only projects: commit PM-loop changes and push to the `yanf/pm` branch, opening or updating the rolling pull request; refuses any other branch |
 | `yanf components` | List registered components; check that each stage binding exists |
 | `yanf check [--task T-NNN]` | Run the `[feedback]` commands (lint, tests, app launch, browser checks); return short failure summaries and timings |
 | `yanf inbox` | Everything waiting on a person: approvals, pull requests to review, blocked tasks, failed verifies. The one place to look. Command line only for now; `--json` is the stable interface a future web view will read |
@@ -128,6 +130,8 @@ schemas defined in the engine:
 | contract | `.yanf/contracts/<name>.md` | edge tests (end-to-end, load) and the commands that run them; outlives rewrites |
 | verify report | `.yanf/epics/<name>/updates/T-NNN/verify.md` | result PASS/FAIL, `yanf check` output, contract results, evidence links |
 | learning | `.yanf/learnings/<slug>.md` | applies_to (stage or path glob), rule, created, last_fired, fire_count |
+| proposal | `.yanf/proposals/P-NNN.md` (or a labelled tracker comment) | kind (reprioritize/split/close/scope/learning), target refs, rationale, evidence, status (open/accepted/rejected), decided_by |
+| report | `.yanf/reports/YYYY-MM-DD.md` (markdown-only projects) | the digest for that day |
 
 IDs are local and **never renamed** (`T-001` stays `T-001`). The tracker key
 goes in `tracker_ref`. This replaces ccpm's rename-and-`sed` step.
@@ -293,6 +297,7 @@ preview and GitLab's `glab stack` is experimental. So:
 |---|---|---|
 | **PRD approval** | `yanf gate check prd/<name>`: approval recorded with a person's identity (tracker label or transition by a non-bot user; for markdown, `yanf gate approve` run by a person) | A `PreToolUse` hook denies agents `yanf gate approve *` and any edit that sets `approved_by`. Stages that consume `prd:approved` refuse to start otherwise. |
 | **Merge** | Pull request approved by a person | Branch protection on `main`. Permission deny rules plus a hook for `gh pr merge`, `gh stack merge`, `glab mr merge`, `git push * main`, `git push --force*`. |
+| **Proposals** | Changes to plan, priority or scope are applied only after a person accepts them | A `PreToolUse` hook denies agents `yanf proposal accept *` and `yanf proposal reject *`; the PM loop's allowlist omits them as well |
 | **Risk-based extras** | Tasks with `risk: high` also need plan approval and release approval | Same mechanism as PRD approval. Risk is set at plan time and can only be lowered by a person |
 | **Task scope** | Edits stay inside the task's `scope` globs | A `PreToolUse` hook on Edit/Write returns `ask` for paths outside scope, so an agent can't wander across the codebase unnoticed |
 | **Done means checked** | Build can't report done without a passing `yanf check` | A `SubagentStop` hook on the implementer role runs `yanf check` and blocks the stop on failure |
@@ -316,8 +321,105 @@ it, but never grant it.
 | Mode | How it runs |
 |---|---|
 | **Interactive** | `/yanf:run` (conductor) or individual stage skills, in Claude Code locally or in the cloud |
-| **Scheduled PM loop** | Cloud scheduled sessions. The Python script does the rote part (`yanf report digest --json`); the agent only summarizes and suggests priorities. Runs with an allowlist such as `Bash(yanf report *)`, `Bash(yanf tracker pull *)`, `Bash(yanf tracker comment *)`. No pushes, merges or approvals. Never `--dangerously-skip-permissions`. |
+| **Scheduled PM loop** | Cloud scheduled sessions; see §9.1 |
 | **Outside Claude** | Every `yanf` command works in CI or cron with no model, e.g. `yanf validate` as a required check on pull requests |
+
+### 9.1 The PM loop
+
+**When it runs**
+
+| Run | When | Job |
+|---|---|---|
+| Daily | Weekday mornings | Full pass: sync, triage, health check, digest |
+| Light (optional) | Every few hours | Sync and triage only, so new intake doesn't wait a day |
+
+Each run is a scheduled cloud session on a fresh clone, limited to `yanf`
+commands and tracker access. No edits to code, no pushes to `main`, no
+approvals, no merges, never `--dangerously-skip-permissions`.
+
+**Step 1: Gather (scripts, no model)**
+
+```
+yanf tracker pull --json     # bring in what people changed in the tracker since the last run
+yanf report digest --json    # compute the state of everything
+```
+
+The digest script computes facts only:
+
+- new untriaged intake (issues created directly in the tracker, and
+  `.yanf/intake/` items)
+- tasks that became unblocked because their dependencies closed
+- stale work: in-progress tasks with no commits or updates for N days
+  (`stale_days` in `yanf.toml`)
+- what's waiting on people: failed verifies, pull requests waiting for review
+  and for how long, PRDs waiting for approval, open proposals
+- epic progress and the trend since the last run
+- health of `main`: CI status, and deploy status once the watch stage exists
+
+**Step 2: Judge (agent)**
+
+The agent reads the JSON and only does what needs judgment:
+
+- **Triage:** idea or bug, duplicate or not, which epic or PRD it belongs to,
+  suggested risk level
+- **Diagnosis:** why a task is stuck, from its progress log and verify report
+- **Grooming:** split a task that keeps failing verify, re-order after new
+  information, close what's no longer relevant, add a learning when the same
+  review comment keeps coming up
+- **Narrative:** what moved, what's at risk, what needs a person
+
+**Step 3: Act, with authority matched to judgment**
+
+| Kind of output | Examples | Applied by | Destination |
+|---|---|---|---|
+| **A. Facts** | Epic progress, unblocked tasks, status changes people made in the tracker | Scripts (deterministic) | Tracker and local files (sync) |
+| **B. Notes that only add information** | Triage labels on intake, a `stale` flag, a comment on a stuck issue explaining why | Agent, without asking: reversible, and changes no plan, priority or scope | Tracker comment or label; YANF log |
+| **C. Proposals** | Re-prioritize, split a task, close an issue, change scope, add a learning | **Never the agent.** Written as a `proposal` artifact; a person runs `yanf proposal accept P-NNN`, and a script applies it | `yanf inbox` |
+| **D. Digest** | The daily summary | Agent writes it | Push notification from the scheduled session, plus a stored copy (below) |
+
+**The loop never changes plan, priority or scope by itself.** It reports
+facts, adds notes and proposes. The allowlist enforces this: the loop may run
+`yanf proposal new` but not `yanf proposal accept`, and may not run
+`yanf advance` for any planning status.
+
+**Where it writes**
+
+A scheduled session runs in a temporary container, so anything written to
+`.yanf/` disappears unless it's committed, and the loop may not push to
+`main`. What happens depends on the tracker:
+
+| Tracker | Behavior |
+|---|---|
+| **Jira or GitHub Issues** | **Writes to the tracker only; never commits.** Facts, notes and proposals all go to the tracker. Proposals become a comment plus a `yanf-proposal` label, which `yanf inbox` reads. Local `.yanf/` files catch up on the next `yanf tracker pull`, which `inbox` and `status` run automatically. **Digest:** GitHub gets a comment per day on one pinned "YANF digest" issue; Jira gets a comment on a designated digest issue (`digest_issue` in `yanf.toml`). |
+| **Markdown only** | The files are the tracker, so it must commit. It commits to a `yanf/pm` branch and keeps **one rolling pull request** open (e.g. "PM updates: week of Dec 7"). Facts and notes are commits; proposals appear in the diff and in `yanf inbox`; digests are written to `.yanf/reports/YYYY-MM-DD.md`. Merging the pull request accepts the batch, so the existing merge gate covers it. |
+
+**Example digest**
+
+```
+YANF digest — Wed Dec 9                               needs you: 4
+────────────────────────────────────────────────────────────────
+NEEDS YOU
+  [approve] PRD notifications-v2 — waiting 2d
+  [review]  PR #212 T-014 rate limiter (stack 2/3) — waiting 1d, verify PASS
+  [decide]  P-007 split T-019 "sync engine": failed verify 3× (2 causes)
+  [decide]  P-008 close I-031 — duplicate of T-022
+MOVED
+  checkout-redesign 60% → 80% (T-011, T-012 merged)
+  T-016 unblocked by T-012 → build started 07:10
+AT RISK
+  T-015 stale 4d — waiting on an API decision noted in its progress log
+  main CI red since 02:14 (flaky e2e test login.spec, 2 of the last 5 runs)
+TRIAGED (3 new)
+  I-033 bug → checkout-redesign, risk medium
+  I-034 idea → new, no PRD yet
+  I-035 duplicate of I-029 (labelled, not closed)
+```
+
+**Allowlist for the scheduled session** (indicative):
+`Bash(yanf tracker pull *)`, `Bash(yanf report *)`, `Bash(yanf tracker comment *)`,
+`Bash(yanf tracker label *)`, `Bash(yanf proposal new *)`, `Read`, and for
+markdown-only projects `Bash(yanf pm commit *)`, which commits and pushes only
+to the `yanf/pm` branch.
 
 ## 10. Swapping components safely
 
@@ -378,7 +480,7 @@ and the bash reporting scripts (ported to Python in the engine).
 | M1 | Engine core: artifacts, schemas, `status/next/validate/new/advance`, lifecycle loader, `components`, `check`, `inbox`, `readiness`; markdown adapter; unit tests | `yanf` runs a full lifecycle by hand with no Claude; `readiness` scores a sample repo |
 | M2 | Conductor + `yanf-sdlc` default skills and roles (ported from ccpm); gate, scope and done-means-checked hooks; approval packets; PR review guide | `/yanf:run` takes a fixture from idea to pull request with both gates, touching you only through `yanf inbox` |
 | M3 | `github` and `jira` tracker adapters (+ `jira-mcp`); `github` and `gitlab` code-host adapters with native stacking and the fallback | The same fixture syncs to each tracker; a three-task dependent epic ships as a stack on each host |
-| M4 | Scheduled PM loop; `maintenance` profile; `watch` stage | A daily digest arrives without anyone at the terminal; a low-risk bug goes to a pull request unprompted |
+| M4 | Scheduled PM loop (§9.1): digest, triage, proposals, `pm commit`; `maintenance` profile; `watch` stage | A daily digest arrives without anyone at the terminal; the loop raises a proposal and can't apply it; a low-risk bug goes to a pull request unprompted |
 | M5 | Fixture comparisons, variants + decisions, contracts, learnings, `tune`, `[[extend]]`, `discovery` profile | Two PRD writers can be compared on fixtures; a new role can be added with config alone; a stale rule is flagged and removed |
 
 ## 13. Open questions
@@ -388,7 +490,11 @@ and the bash reporting scripts (ported to Python in the engine).
    submitted as a native stack on GitHub or GitLab (see §7, code-host
    adapters); independent tasks branch from `main`. Merging the last task's
    pull request is what completes the epic.
-2. **Where the PM loop posts:** tracker, Slack, email, or a file in the repo?
+2. ~~Where the PM loop posts~~ **Decided:** with Jira or GitHub Issues, to the
+   tracker only (facts, notes, proposals, and a digest on a pinned or
+   designated issue); with markdown only, to one rolling `yanf/pm` pull
+   request. See §9.1. Slack or email could be added later as another
+   digest destination.
 3. **Relationship to ccpm-jira:** YANF absorbs it (proposed: its Jira logic
    becomes the `jira` and `jira-mcp` adapters), or the fork stays separate?
 4. **Python version:** 3.11+ gives `tomllib` in the standard library. Is that
