@@ -13,10 +13,13 @@ check: nothing about the host is cached between calls.
 host or to `.yanf/`. `open` and `restack` live in their own modules, loaded
 only when called, so each is a new file. Such a module defines
 
-    run(repo, driver, check, task) -> Result
+    run(repo, driver, task) -> Result
 
-where `check` is this call's preflight result. A registered action whose
-module isn't there returns `not-implemented`. There is no merge action.
+and is called before any host call, so it can refuse on local state first
+(not verified, gated, a dirty worktree…). Once its local checks pass it
+calls `preflight(driver)` itself, before its first host call, and uses the
+result (`stacking`, `native`). A registered action whose module isn't there
+returns `not-implemented`. There is no merge action.
 """
 
 import importlib
@@ -72,11 +75,10 @@ def run(repo, action, task_ref=None, clock=None):
     task = repo.get(task_ref)
     if task.type != "task":
         raise YanfError(f"{task.ref} is not a task", code="usage", ref=task.ref)
-    mod = load_action(action) if action in ACTIONS else None
-    check = preflight(driver)
     if action == "status":
-        return _status(driver, check, task)
-    return mod.run(repo, driver, check, task)
+        return _status(driver, preflight(driver), task)
+    # The action refuses on local state before any host call, then runs preflight itself.
+    return load_action(action).run(repo, driver, task)
 
 
 def _preflight(driver):

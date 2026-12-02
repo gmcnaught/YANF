@@ -9,12 +9,20 @@ A driver is thin: one method per host call, every call through
     ci               pending | success | failure | none (no checks)
 
 A driver has no merge method and no push method: merging is for people,
-and the only push YANF makes goes through `hostcli.push`.
+and YANF's own pushes go through `hostcli.push`.
 
 Each driver declares its native stack commands exactly, with whether each
 rewrites branches. `run_native` runs only a declared command that doesn't
 rewrite; one that does is handed to a person (`needs-person`), because
 running it would force-push.
+
+One exception to "pushes go through hostcli.push": `gh stack submit` (the
+only native command `run_native` will run) may push from inside `gh`, where
+neither `hostcli.push` nor Claude Code's hooks see it. A caller that runs it
+(T-007) must first push every branch submit may touch through
+`hostcli.push`, so submit has nothing left to push, and afterwards check
+that each of those branches' remote SHA is unchanged. If one moved, the
+declaration in github.py is wrong and becomes `rewrites: True`.
 """
 
 import json
@@ -32,6 +40,10 @@ CI_STATES = ("pending", "success", "failure", "none")
 # failing `auth status` an auth failure; these say the host wasn't reached.
 UNREACHABLE_AUTH = (*hostcli.UNREACHABLE_PATTERNS, "error connecting to", "no such host",
                     "network is unreachable", "i/o timeout", "connection timed out")
+
+# A server error on `auth status` means the host is down, not that we're logged out.
+_SERVER_ERROR = re.compile(r"\bHTTP 5\d\d\b|\b5\d\d (?:Internal Server Error|Bad Gateway|Service Unavailable"
+                           r"|Gateway Time-?out)\b", re.I)
 
 _URL = re.compile(r"https?://\S+")
 
@@ -137,7 +149,8 @@ class BaseDriver:
         try:
             self._run("auth", "status")
         except YanfFail as e:
-            if e.code == "auth" and any(p.casefold() in e.message.casefold() for p in UNREACHABLE_AUTH):
+            network = any(p.casefold() in e.message.casefold() for p in UNREACHABLE_AUTH)
+            if e.code == "auth" and (network or _SERVER_ERROR.search(e.message)):
                 reason = e.message.split(": ", 1)[-1]
                 raise YanfFail(f"{self.cli} can't reach the host: {reason}", code="unreachable") from None
             raise

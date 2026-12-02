@@ -9,6 +9,10 @@ YANF hands them to a person (`needs-person`) instead of running them.
 
 Merge requests are addressed by iid, read from the `pr` URL
 (`…/-/merge_requests/<iid>`).
+
+`glab mr create` takes the description only as an argument (no file, no
+stdin), and Linux caps one argument at 128 KiB, so a description over
+MAX_DESCRIPTION_BYTES is refused (`body-too-large`) before glab runs.
 """
 
 import re
@@ -19,6 +23,8 @@ from ..errors import YanfFail
 # `locked` is a transient state while GitLab merges; it hasn't merged yet.
 _STATES = {"opened": "open", "locked": "open", "merged": "merged", "closed": "closed"}
 _PIPELINE = {"success": "success", "failed": "failure", "canceled": "failure", "skipped": "none"}
+# Below Linux's 131,072-byte limit on a single argument, with room for the flag.
+MAX_DESCRIPTION_BYTES = 120_000
 _IID = re.compile(r"^(\d+)$|^https?://\S+?/-/merge_requests/(\d+)(?:[/?#]\S*)?$")
 
 
@@ -66,6 +72,11 @@ class GitLabDriver(BaseDriver):
         return None
 
     def create_pr(self, base, head, title, body):
+        size = len(body.encode("utf-8"))
+        if size > MAX_DESCRIPTION_BYTES:
+            raise YanfFail(f"the merge request description is {size:,} bytes; glab takes it as one argument, "
+                           f"which must stay under {MAX_DESCRIPTION_BYTES:,}. Shorten it (link the packet instead)",
+                           code="body-too-large")
         r = self._ok("mr", "create", "--target-branch", check_branch(base), "--source-branch", check_branch(head),
                      f"--title={title}", f"--description={body}", "--yes")
         return self._url(r, "merge request")

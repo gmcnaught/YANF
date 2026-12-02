@@ -3,12 +3,14 @@
 Native stacking is GitHub's own `gh stack`. A third-party `gh` extension
 that adds a `stack` command makes `gh stack --help` succeed too, so it is
 checked for in `gh extension list`, and native stacking counts only when no
-such extension is installed (or the extension comes from GitHub's own
-`github` or `cli` organisations).
+such extension is installed, or the one installed is `<owner>/gh-stack`
+from github.com (or with no host shown) with owner `github` or `cli`,
+GitHub's own organisations.
 
-    submit   gh stack submit   rewrites: false  (YANF pushes first, through
-                                                 hostcli.push; T-007 checks the
-                                                 remote SHA afterwards)
+    submit   gh stack submit   rewrites: false  (it may push from inside gh: the
+                                                 caller pushes through hostcli.push
+                                                 first and checks remote SHAs after;
+                                                 see base.py)
     restack  gh stack sync     rewrites: true   (never run by YANF)
 """
 
@@ -38,19 +40,34 @@ def _check_ci(item):
     return "success" if str(item.get("conclusion") or "").upper() in _PASSING else "failure"
 
 
+def _columns(line):
+    """`gh extension list` columns: name, repo, version. Tab-separated when piped."""
+    line = line.rstrip("\r\n")
+    cols = line.split("\t") if "\t" in line else re.split(r"\s{2,}", line.strip())
+    return [c.strip() for c in cols]
+
+
+def _first_party(repo):
+    """`github/gh-stack` or `github.com/github/gh-stack`, or the same under `cli`."""
+    parts = repo.split("/")
+    if len(parts) == 3 and parts[0].lower() == "github.com":
+        parts = parts[1:]
+    return len(parts) == 2 and parts[0].lower() in FIRST_PARTY_OWNERS and parts[1].lower() == "gh-stack"
+
+
 def _stack_extension(listing):
-    """The repo (or name) of an installed extension providing `gh stack`, if not first-party."""
+    """The installed extension that provides `gh stack`, unless it's GitHub's own; else None."""
     for line in listing.splitlines():
-        cols = [c.strip() for c in re.split(r"\t|\s{2,}", line.strip())]
+        cols = _columns(line)
         if not cols or not cols[0]:
             continue
         name = cols[0].removeprefix("gh ").strip()
-        repo = next((c for c in cols[1:] if "/" in c), "")
-        if name != "stack" and not repo.endswith("/gh-stack"):
+        if name != "stack":
             continue
-        if repo.split("/", 1)[0] in FIRST_PARTY_OWNERS:
+        repo = cols[1] if len(cols) > 1 else ""
+        if repo and _first_party(repo):
             continue
-        return repo or f"gh {name} (local)"
+        return repo or "gh stack (a local extension)"
     return None
 
 

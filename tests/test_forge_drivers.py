@@ -7,6 +7,8 @@ project's stacked tasks are A <- B <- C; B has a pull request.
 import ast
 import json
 import os
+import sys
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -429,6 +431,50 @@ class ConfigAndLoaderTest(ForgeProject):
             self.fails("forge", "open", self.B, code=2, error="not-implemented")
         self.assertEqual(self.hosts.calls("gh"), [])
 
+    def fake_action(self, run):
+        mod = types.ModuleType("yanf.forge.zz_fake_action")
+        mod.run = run
+        patches = (mock.patch.dict(sys.modules, {"yanf.forge.zz_fake_action": mod}),
+                   mock.patch.dict(forge.ACTIONS, {"open": "zz_fake_action"}))
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def host_calls(self):
+        return self.hosts.calls("gh") + self.hosts.calls("glab")
+
+    def test_an_action_refuses_before_any_host_call(self):
+        seen = {}
+
+        def run(repo, driver, task):
+            seen["calls_before"] = self.host_calls()
+            raise YanfFail(f"{task.ref} has no PASS verify report", code="not-verified", ref=task.ref)
+
+        self.fake_action(run)
+        self.fails("forge", "open", self.B, code=1, error="not-verified")
+        self.assertEqual(seen["calls_before"], [])
+        self.assertEqual(self.host_calls(), [])
+
+    def test_an_action_runs_preflight_itself_after_local_checks(self):
+        seen = {}
+
+        def run(repo, driver, task):
+            seen["calls_before"] = self.host_calls()
+            check = forge.preflight(driver)
+            from yanf.output import Result
+            return Result(data={"task": task.ref, "stacking": check["stacking"]})
+
+        self.fake_action(run)
+        self.stack_native()
+        self.assertEqual(self.ok("forge", "open", self.B), {"task": self.B, "stacking": "native"})
+        self.assertEqual(seen["calls_before"], [])
+        self.assertEqual(self.hosts.calls("gh")[0], ["auth", "status"])
+
+    def test_an_action_gets_the_auth_failure_from_its_own_preflight(self):
+        self.fake_action(lambda repo, driver, task: forge.preflight(driver))
+        self.hosts.script("gh", ["auth", "status"], code=1, stderr="not logged in\n")
+        self.fails("forge", "open", self.B, code=1, error="auth")
+
     def test_broken_import_inside_an_action_is_not_hidden(self):
         missing = ModuleNotFoundError("No module named 'yanf_dep_xyz'", name="yanf_dep_xyz")
         with mock.patch("importlib.import_module", side_effect=missing), self.assertRaises(ModuleNotFoundError):
@@ -522,6 +568,22 @@ class DriverTest(unittest.TestCase):
                 self.assertEqual(cm.exception.code, "unreachable")
                 self.assertIn("Could not resolve host", cm.exception.message)
 
+    def test_auth_server_errors_are_unreachable(self):
+        for drv, name in ((self.gh, "gh"), (self.gl, "glab")):
+            for stderr in ("HTTP 502: Bad Gateway (https://api.github.com/user)\n",
+                           "HTTP 500\n", "503 Service Unavailable\n", "504 Gateway Time-out\n"):
+                with self.subTest(cli=name, stderr=stderr):
+                    self.hosts.script(name, ["auth", "status"], code=1, stderr=stderr)
+                    with self.assertRaises(YanfFail) as cm:
+                        drv.auth()
+                    self.assertEqual(cm.exception.code, "unreachable")
+            for stderr in ("HTTP 401: Bad credentials\n", "The token is invalid\n", "HTTP 403\n"):
+                with self.subTest(cli=name, stderr=stderr):
+                    self.hosts.script(name, ["auth", "status"], code=1, stderr=stderr)
+                    with self.assertRaises(YanfFail) as cm:
+                        drv.auth()
+                    self.assertEqual(cm.exception.code, "auth")
+
     # -- stacking
 
     def test_stacking(self):
@@ -539,8 +601,19 @@ class DriverTest(unittest.TestCase):
         self.hosts.script("gh", ["stack", "--help"], stdout="Usage\n")
         for listing, native in (("gh stack\tgithub/gh-stack\tv1.0.0\n", True),
                                 ("gh stack\tcli/gh-stack\tv1.0.0\n", True),
+                                ("gh stack\tgithub.com/github/gh-stack\tv1.0.0\n", True),
+                                ("gh stack  github/gh-stack  v1.0.0\n", True),
                                 ("gh stack\tgithubx/gh-stack\tv1.0.0\n", False),
-                                ("gh stack\tsomeone/github-stack\tv1.0.0\n", False)):
+                                ("gh stack\tsomeone/github-stack\tv1.0.0\n", False),
+                                # the repo is read by position, not as "the first column with a /"
+                                ("gh stack\tsomeone/gh-stack\tgithub/gh-stack\n", False),
+                                ("gh stack\t\tgithub/gh-stack\n", False),
+                                ("gh stack/x\tgithub/gh-stack\tv1\ngh stack\tsomeone/gh-stack\tv1\n", False),
+                                # another host's `github` owner is not GitHub's
+                                ("gh stack\tghe.example.com/github/gh-stack\tv1.0.0\n", False),
+                                ("gh stack\tgithub.com.evil.test/github/gh-stack\tv1.0.0\n", False),
+                                ("gh stack\tgithub/gh-stack/extra\tv1.0.0\n", False),
+                                ("gh stack\tgithub/other-stack\tv1.0.0\n", False)):
             with self.subTest(listing=listing):
                 self.hosts.script("gh", ["extension", "list"], stdout=listing)
                 self.assertEqual(self.gh.stacking()["stacking"] == "native", native)
@@ -658,6 +731,18 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(self.hosts.calls("glab")[-1],
                          ["mr", "create", "--target-branch", "yanf/login/T-001", "--source-branch",
                           "yanf/login/T-002", "--title=T-002: B", "--description=body", "--yes"])
+
+    def test_gitlab_refuses_an_oversize_description(self):
+        from yanf.forge import gitlab
+        self.hosts.script("glab", ["mr", "create"], stdout=f"{GL_MR}\n")
+        at_limit = "x" * gitlab.MAX_DESCRIPTION_BYTES
+        self.assertEqual(self.gl.create_pr("b", "h", "t", at_limit), GL_MR)
+        for body in ("x" * (gitlab.MAX_DESCRIPTION_BYTES + 1), "é" * (gitlab.MAX_DESCRIPTION_BYTES // 2 + 1)):
+            with self.assertRaises(YanfFail) as cm:
+                self.gl.create_pr("b", "h", "t", body)
+            self.assertEqual(cm.exception.code, "body-too-large")
+        self.assertEqual(len(self.hosts.calls("glab")), 1)
+        self.assertLess(gitlab.MAX_DESCRIPTION_BYTES + len("--description="), 131072)
 
     def test_create_pr_failure_and_no_url(self):
         for drv, name, sub in ((self.gh, "gh", ["pr", "create"]), (self.gl, "glab", ["mr", "create"])):
