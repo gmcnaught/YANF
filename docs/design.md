@@ -367,9 +367,8 @@ script   = "yanf tracker sync"          # deterministic: no agent
 
 [stage.build]
 per      = "task"                       # fan out; respects depends_on / conflicts_with
-skill    = "superpowers:subagent-driven-development"
-fallback = { skill = "yanf-sdlc:build" }  # used if superpowers isn't installed
-role     = "implementer"                # isolation: worktree
+skill    = "yanf-sdlc:build"              # runs `yanf start`: one worktree per task
+role     = "implementer"
 consumes = ["task:open"]
 produces = ["branch"]
 
@@ -862,7 +861,7 @@ request.
 | M0 | This design | Open questions answered |
 | M1 ✅ | Engine core: artifacts, schemas, `status/next/validate/new/advance`, lifecycle loader, `components`, `check`, `inbox`, `readiness`; markdown adapter; unit tests | `yanf` runs a full lifecycle by hand with no Claude; `readiness` scores a sample repo |
 | M2 ✅ | Conductor + `yanf-sdlc` default skills and roles (ported from ccpm); gate, scope and done-means-checked hooks; approval packets; PR review guide; `yanf role new`; first release tag | `/yanf:run` takes a fixture from idea to pull request with both gates, touching you only through `yanf inbox` |
-| M2.5 | **Dogfooding:** YANF's own `yanf.toml` and `.yanf/`, safety impact rules, `skill-author` and `harness-engineer` roles; remaining milestones entered as PRDs | M3 is planned and built through YANF, using the released M2 version |
+| M2.5 | **Dogfooding:** YANF's own `yanf.toml` and `.yanf/`, committing lifecycle state (§13.10), safety impact rules, `skill-author` and `harness-engineer` roles; remaining milestones entered as PRDs | M3 is planned and built through YANF, using the released M2 version |
 | M3 | `github` and `jira` (MCP) tracker adapters, `jira-rest` optional; `github` and `gitlab` code-host adapters with native stacking and the fallback | The same fixture syncs to each tracker; a three-task dependent epic ships as a stack on each host |
 | M4 | Scheduled PM loop (§9.1): digest, triage, proposals, `pm commit`; `maintenance` profile; `watch` stage | A daily digest arrives without anyone at the terminal; the loop raises a proposal and can't apply it; a low-risk bug goes to a pull request unprompted |
 | M5 | Fixture comparisons, variants + decisions, contracts, learnings, `tune`, `[[extend]]`, `discovery` profile, role overlays (`yanf roles build`), role proposals | Two PRD writers can be compared on fixtures; a new role can be added with config alone; a stale rule is flagged and removed; the PM loop proposes a role from a cluster of findings |
@@ -899,6 +898,15 @@ request.
 8. ~~Watch stage signals~~ **Decided:** CI on `main` and deploy status are
    enough (§9.2). Both come from the code host's API. Error rates and other
    production metrics are left out for now.
+9. ~~Default build skill~~ **Decided (M2):** `yanf-sdlc:build` is the
+   default. It builds in `yanf start`'s worktree and holds to "done means
+   checked". Superpowers' `subagent-driven-development` doesn't know about
+   either, so it's an optional swap in `[stage.build]`, and the implementer
+   uses Superpowers' test-driven skill for its inner loop when it's installed.
+10. ~~Who commits lifecycle state~~ **Decided (M2):** for now, the
+   conductor leaves `.yanf/` changes uncommitted and lists them at the end of
+   every run. Committing them is part of M2.5, because YANF's own work needs
+   it first and scheduled runs (M4) can't do without it.
 
 ## 14. Prior art
 
