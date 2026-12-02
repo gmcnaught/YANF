@@ -14,7 +14,7 @@ from . import check as check_mod
 from . import components as components_mod
 from . import gates, hooks as hooks_mod, inbox as inbox_mod, lifecycle, log, readiness as readiness_mod
 from . import packet as packet_mod, roles as roles_mod, statecommit, worktree as worktree_mod
-from . import risk as risk_mod
+from . import forge as forge_mod, risk as risk_mod
 from .artifacts import Repo, normalize_ref
 from .config import CONFIG_NAME, STATE_DIR, Config, find_root, template_path
 from .deps import waves
@@ -590,6 +590,10 @@ def cmd_tracker(args):
     return Result(data=res, next=nxt, render=render)
 
 
+def cmd_forge(args):
+    return forge_mod.run(_repo(args), args.action, args.task)
+
+
 def cmd_log(args):
     repo = _repo(args)
     entries = log.read(repo.config, args.limit)
@@ -608,7 +612,7 @@ COMMANDS = {
     "components": cmd_components, "check": cmd_check, "inbox": cmd_inbox, "readiness": cmd_readiness,
     "review": cmd_review, "tracker": cmd_tracker, "log": cmd_log,
     "start": cmd_start, "packet": cmd_packet, "role": cmd_role, "hook": cmd_hook, "commit": cmd_commit,
-    "risk": cmd_risk,
+    "risk": cmd_risk, "forge": cmd_forge,
 }
 
 
@@ -744,6 +748,10 @@ def build_parser():
     s.add_argument("ref", nargs="?", help="record: the epic or task (T-001, epic/name)")
     s.add_argument("key", nargs="?", help="record: the tracker's key for it (PROJ-12, an issue number)")
     s.add_argument("--replace", action="store_true", help="record: change a key that is already recorded")
+
+    s = sub.add_parser("forge", parents=[common], help="code host: preflight, pull request status, open, restack")
+    s.add_argument("action", choices=["preflight", "status", "open", "restack"])
+    s.add_argument("task", nargs="?", help="status, open, restack: the task (T-001)")
 
     s = sub.add_parser("log", parents=[common], help="recent audit log entries")
     s.add_argument("--limit", type=int, default=20)

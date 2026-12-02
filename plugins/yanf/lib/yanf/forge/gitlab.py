@@ -1,0 +1,91 @@
+"""GitLab through `glab`.
+
+GitLab has no stack submit that leaves branches alone: `glab stack sync`
+force-pushes. Both native commands are therefore declared as rewriting, and
+YANF hands them to a person (`needs-person`) instead of running them.
+
+    submit   glab stack sync   rewrites: true
+    restack  glab stack sync   rewrites: true
+
+Merge requests are addressed by iid, read from the `pr` URL
+(`…/-/merge_requests/<iid>`).
+"""
+
+import re
+
+from .base import BaseDriver, NativeCommand, check_branch, host_error, stacking_result
+from ..errors import YanfFail
+
+# `locked` is a transient state while GitLab merges; it hasn't merged yet.
+_STATES = {"opened": "open", "locked": "open", "merged": "merged", "closed": "closed"}
+_PIPELINE = {"success": "success", "failed": "failure", "canceled": "failure", "skipped": "none"}
+_IID = re.compile(r"^(\d+)$|^https?://\S+?/-/merge_requests/(\d+)(?:[/?#]\S*)?$")
+
+
+class GitLabDriver(BaseDriver):
+    name = "gitlab"
+    cli = "glab"
+    native_submit = NativeCommand(("glab", "stack", "sync"), rewrites=True)
+    native_restack = NativeCommand(("glab", "stack", "sync"), rewrites=True)
+
+    def stacking(self):
+        r = self._run("stack", "--help")
+        if r.code != 0:
+            return stacking_result(False, f"`glab stack` is not available: {(r.stderr or r.stdout).strip()[:200]}")
+        return stacking_result(True)
+
+    def find_pr(self, branch):
+        mrs = self._json("mr", "list", "--source-branch", check_branch(branch), "--all", "-F", "json") or []
+        if not mrs:
+            return None
+        mr = next((m for m in mrs if m.get("state") == "opened"), mrs[0])
+        return {"url": mr.get("web_url"), "number": mr.get("iid"), "state": self._state(mr.get("state"))}
+
+    def view_pr(self, pr):
+        iid = self.iid(pr)
+        mr = self._json("mr", "view", iid, "-F", "json")
+        if not isinstance(mr, dict):
+            raise host_error("`glab mr view` returned no merge request")
+        pipeline = mr.get("head_pipeline") or mr.get("pipeline") or {}
+        status = pipeline.get("status") if isinstance(pipeline, dict) else None
+        return {
+            "url": mr.get("web_url"), "state": self._state(mr.get("state")),
+            "review_decision": self.approvals(iid),
+            "ci": _PIPELINE.get(status, "pending") if status else "none",
+            "base": mr.get("target_branch"), "head": mr.get("source_branch"), "merged_at": mr.get("merged_at"),
+        }
+
+    def approvals(self, iid):
+        a = self._json("api", f"projects/:id/merge_requests/{self.iid(iid)}/approvals")
+        if not isinstance(a, dict):
+            raise host_error("the GitLab approvals API returned no approvals")
+        if a.get("approved"):
+            return "approved"
+        if (a.get("approvals_left") or 0) > 0:
+            return "review_required"
+        return None
+
+    def create_pr(self, base, head, title, body):
+        r = self._ok("mr", "create", "--target-branch", check_branch(base), "--source-branch", check_branch(head),
+                     f"--title={title}", f"--description={body}", "--yes")
+        return self._url(r, "merge request")
+
+    def retarget(self, pr, base):
+        check_branch(base)
+        self._ok("mr", "update", self.iid(pr), "--target-branch", base)
+
+    @staticmethod
+    def iid(pr):
+        m = _IID.match(str(pr).strip())
+        if not m:
+            raise YanfFail(f"{str(pr)!r} is not a GitLab merge request URL or iid", code="bad-pr")
+        return m.group(1) or m.group(2)
+
+    @staticmethod
+    def _state(state):
+        if state not in _STATES:
+            raise host_error(f"GitLab reported an unknown merge request state {state!r}")
+        return _STATES[state]
+
+
+DRIVER = GitLabDriver

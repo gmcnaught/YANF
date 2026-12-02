@@ -1,0 +1,739 @@
+"""T-006: `yanf forge` preflight and status, and the GitHub and GitLab drivers.
+
+Every host call goes to the `gh` / `glab` doubles (tests/doubles.py). The test
+project's stacked tasks are A <- B <- C; B has a pull request.
+"""
+
+import ast
+import json
+import os
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import doubles
+from helpers import LIB, ProjectTest, cli
+from yanf import components, forge, hostcli
+from yanf.artifacts import Repo
+from yanf.config import Config
+from yanf.errors import YanfError, YanfFail
+from yanf.forge import base
+from yanf.forge.github import GitHubDriver
+from yanf.forge.gitlab import GitLabDriver
+
+SENTINEL = doubles.SENTINEL
+FORGE_DIR = LIB / "yanf" / "forge"
+GH_PR = "https://github.com/acme/app/pull/12"
+GL_MR = "https://gitlab.com/acme/app/-/merge_requests/12"
+
+GH_VIEW_ARGS = ["pr", "view", GH_PR, "--json",
+                "state,reviewDecision,statusCheckRollup,baseRefName,headRefName,mergedAt,url"]
+
+
+class RecordingClock:
+    def __init__(self):
+        self.sleeps = []
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+
+
+def gh_view(state="OPEN", review="APPROVED", rollup=(), base_ref="yanf/login/T-001", merged_at=None):
+    return json.dumps({"state": state, "reviewDecision": review, "statusCheckRollup": list(rollup),
+                       "baseRefName": base_ref, "headRefName": "yanf/login/T-002",
+                       "mergedAt": merged_at, "url": GH_PR})
+
+
+def check_run(status="COMPLETED", conclusion="SUCCESS"):
+    return {"__typename": "CheckRun", "name": "test", "status": status, "conclusion": conclusion}
+
+
+def status_context(state="SUCCESS"):
+    return {"__typename": "StatusContext", "context": "ci/legacy", "state": state}
+
+
+def gl_view(state="opened", pipeline="success", target="yanf/login/T-001"):
+    mr = {"iid": 12, "state": state, "target_branch": target, "source_branch": "yanf/login/T-002",
+          "web_url": GL_MR, "merged_at": None, "head_pipeline": None}
+    if pipeline is not None:
+        mr["head_pipeline"] = {"id": 99, "status": pipeline}
+    return json.dumps(mr)
+
+
+def gl_approvals(approved=True, left=0):
+    return json.dumps({"approved": approved, "approvals_left": left, "approved_by": []})
+
+
+class ForgeProject(ProjectTest):
+    """A project with tasks A <- B <- C; B has a pull request."""
+
+    host = "github"
+
+    def setUp(self):
+        super().setUp()
+        self.hosts = doubles.install(self)
+        self.clock = RecordingClock()
+        patcher = mock.patch.object(hostcli, "CLOCK", self.clock)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.approved_prd()
+        self.ok("new", "epic", "login")
+        self.A = self.ok("new", "task", "login", "A")["ref"]
+        self.B = self.ok("new", "task", "login", "B", "--depends", self.A)["ref"]
+        self.C = self.ok("new", "task", "login", "C", "--depends", self.B)["ref"]
+        self.set_pr(self.B, GH_PR if self.host == "github" else GL_MR)
+        if self.host != "github":
+            self.set_forge(self.host)
+
+    def set_pr(self, ref, url):
+        repo = Repo(Config.load(self.tmp))
+        task = repo.get(ref)
+        task.meta["pr"] = url
+        task.save()
+
+    def set_forge(self, name):
+        cfg = self.tmp / "yanf.toml"
+        text = cfg.read_text()
+        self.assertIn('forge = "github"', text)
+        cfg.write_text(text.replace('forge = "github"', f'forge = "{name}"', 1))
+
+    def stack_native(self, cli_name=None):
+        cli_name = cli_name or ("gh" if self.host == "github" else "glab")
+        self.hosts.script(cli_name, ["stack", "--help"], stdout="Usage: stack\n")
+        if cli_name == "gh":
+            self.hosts.script("gh", ["extension", "list"], stdout="")
+
+    def assert_no_sentinel(self):
+        for p in (self.tmp / ".yanf").rglob("*"):
+            if p.is_file():
+                self.assertNotIn(SENTINEL, p.read_text(encoding="utf-8", errors="replace"), str(p))
+        self.assertNotIn(SENTINEL, (self.tmp / "yanf.toml").read_text())
+        log = self.tmp / ".yanf" / "log.jsonl"
+        if log.exists():
+            self.assertNotIn(SENTINEL, log.read_text())
+
+    def write_calls(self):
+        """Host calls that would change something on the host."""
+        reads = (["auth", "status"], ["stack", "--help"], ["extension", "list"], ["pr", "view"],
+                 ["pr", "list"], ["mr", "view"], ["mr", "list"])
+        out = []
+        for name in ("gh", "glab"):
+            for argv in self.hosts.calls(name):
+                if any(argv[:len(r)] == r for r in reads):
+                    continue
+                if (argv[:1] == ["api"] and len(argv) == 2 and argv[1].endswith("/approvals")):
+                    continue  # a GET: no method or field flags
+                out.append([name, *argv])
+        return out
+
+
+# ---------------------------------------------------------------------------
+# preflight
+
+
+class PreflightGitHubTest(ForgeProject):
+    def test_reports_forge_authenticated_and_stacking(self):
+        data = self.ok("forge", "preflight")
+        self.assertEqual(data["forge"], "github")
+        self.assertIs(data["authenticated"], True)
+        self.assertEqual(data["stacking"], "chained")
+        self.assertEqual(self.hosts.calls("gh")[0], ["auth", "status"])
+        self.assertNotIn(SENTINEL, json.dumps(data))
+        self.assert_no_sentinel()
+
+    def test_auth_failure_exits_1_with_reason(self):
+        self.hosts.script("gh", ["auth", "status"], code=1,
+                          stderr=f"You are not logged into any GitHub hosts. Token {SENTINEL} is invalid\n")
+        res = self.fails("forge", "preflight", code=1, error="auth")
+        self.assertIn("not logged into any GitHub hosts", res["errors"][0]["message"])
+        self.assertNotIn(SENTINEL, json.dumps(res))
+        self.assertEqual(res["data"]["forge"], "github")
+        self.assertIs(res["data"]["authenticated"], False)
+        self.assert_no_sentinel()
+
+    def test_unreachable_host_exits_1_with_reason(self):
+        for stderr in ("error connecting to api.github.com\ncheck your internet connection\n",
+                       "dial tcp: lookup api.github.com: no such host\n"):
+            with self.subTest(stderr=stderr):
+                self.hosts.script("gh", ["auth", "status"], code=1, stderr=stderr)
+                res = self.fails("forge", "preflight", code=1, error="unreachable")
+                self.assertIn("api.github.com", res["errors"][0]["message"])
+
+    def test_native_when_stack_help_succeeds_and_no_extension(self):
+        self.stack_native()
+        data = self.ok("forge", "preflight")
+        self.assertEqual(data["stacking"], "native")
+        self.assertIsNone(data["extension"])
+        self.assertIn(["extension", "list"], self.hosts.calls("gh"))
+
+    def test_third_party_stack_extension_is_not_native(self):
+        self.stack_native()
+        for listing in ("gh stack\tsomeone/gh-stack\tv0.4.1\n",
+                        "gh dash\tdlvhdr/gh-dash\tv4.0.0\ngh stack\tsomeone/gh-stack\tv0.4.1\n",
+                        "gh stack  someone/gh-stack  v0.4.1\n",
+                        "gh stack\t\t\n"):
+            with self.subTest(listing=listing):
+                self.hosts.script("gh", ["extension", "list"], stdout=listing)
+                data = self.ok("forge", "preflight")
+                self.assertEqual(data["stacking"], "chained")
+                self.assertTrue(data["extension"])
+                self.assertIn(data["extension"], data["stacking_reason"])
+        self.hosts.script("gh", ["extension", "list"], stdout="gh stack\tsomeone/gh-stack\tv0.4.1\n")
+        self.assertEqual(self.ok("forge", "preflight")["extension"], "someone/gh-stack")
+
+    def test_other_extensions_dont_block_native(self):
+        self.stack_native()
+        self.hosts.script("gh", ["extension", "list"], stdout="gh dash\tdlvhdr/gh-dash\tv4.0.0\n"
+                                                              "gh stacked\tsomeone/gh-stacked\tv1\n")
+        self.assertEqual(self.ok("forge", "preflight")["stacking"], "native")
+
+    def test_extension_list_failing_means_chained(self):
+        self.hosts.script("gh", ["stack", "--help"], stdout="Usage: stack\n")
+        self.hosts.script("gh", ["extension", "list"], code=1, stderr="boom\n")
+        data = self.ok("forge", "preflight")
+        self.assertEqual(data["stacking"], "chained")
+        self.assertIn("extension", data["stacking_reason"])
+
+    def test_stack_help_failing_means_chained(self):
+        self.hosts.script("gh", ["stack", "--help"], code=1, stderr='unknown command "stack" for "gh"\n')
+        data = self.ok("forge", "preflight")
+        self.assertEqual(data["stacking"], "chained")
+        self.assertIn("unknown command", data["stacking_reason"])
+        self.assertNotIn(["extension", "list"], self.hosts.calls("gh"))
+
+    def test_preflight_declares_native_commands(self):
+        data = self.ok("forge", "preflight")
+        self.assertEqual(data["native"], {
+            "submit": {"command": "gh stack submit", "argv": ["gh", "stack", "submit"], "rewrites": False},
+            "restack": {"command": "gh stack sync", "argv": ["gh", "stack", "sync"], "rewrites": True},
+        })
+
+    def test_preflight_takes_no_task(self):
+        self.fails("forge", "preflight", self.B, code=2, error="usage")
+        self.assertEqual(self.hosts.calls("gh"), [])
+
+    def test_every_call_rechecks(self):
+        self.hosts.script("gh", ["stack", "--help"], [{"stdout": "Usage\n"}, {"code": 1, "stderr": "gone\n"}])
+        self.hosts.script("gh", ["extension", "list"], stdout="")
+        self.hosts.script("gh", GH_VIEW_ARGS[:3], stdout=gh_view())
+        self.assertEqual(self.ok("forge", "preflight")["stacking"], "native")
+        self.assertEqual(self.ok("forge", "status", self.B)["stacking"], "chained")
+        self.assertEqual(self.hosts.calls("gh").count(["auth", "status"]), 2)
+        self.assertEqual(self.hosts.calls("gh").count(["stack", "--help"]), 2)
+
+    def test_preflight_and_status_write_nothing(self):
+        self.stack_native()
+        self.hosts.script("gh", GH_VIEW_ARGS[:3], stdout=gh_view())
+        before = {p: p.read_bytes() for p in (self.tmp / ".yanf").rglob("*") if p.is_file()}
+        self.ok("forge", "preflight")
+        self.ok("forge", "status", self.B)
+        after = {p: p.read_bytes() for p in (self.tmp / ".yanf").rglob("*") if p.is_file()}
+        self.assertEqual(before, after)
+        self.assertEqual(self.write_calls(), [])
+        self.assertEqual([c for c in self.hosts.calls("git") if "push" in c], [])
+        self.assert_no_sentinel()
+
+
+class PreflightGitLabTest(ForgeProject):
+    host = "gitlab"
+
+    def test_reports_and_uses_glab(self):
+        data = self.ok("forge", "preflight")
+        self.assertEqual((data["forge"], data["authenticated"], data["stacking"]), ("gitlab", True, "chained"))
+        self.assertEqual(self.hosts.calls("glab")[:2], [["auth", "status"], ["stack", "--help"]])
+        self.assertEqual(self.hosts.calls("gh"), [])
+        self.assert_no_sentinel()
+
+    def test_native_when_glab_stack_help_succeeds(self):
+        self.stack_native()
+        self.assertEqual(self.ok("forge", "preflight")["stacking"], "native")
+
+    def test_auth_failure(self):
+        self.hosts.script("glab", ["auth", "status"], code=1, stderr="gitlab.com: not logged in\n")
+        res = self.fails("forge", "preflight", code=1, error="auth")
+        self.assertIn("not logged in", res["errors"][0]["message"])
+
+    def test_unreachable(self):
+        self.hosts.script("glab", ["auth", "status"], code=1,
+                          stderr="dial tcp: lookup gitlab.com: no such host\n")
+        self.fails("forge", "preflight", code=1, error="unreachable")
+
+    def test_every_call_rechecks(self):
+        self.hosts.script("glab", ["stack", "--help"], [{"stdout": "Usage\n"}, {"code": 1, "stderr": "no\n"}])
+        self.hosts.script("glab", ["mr", "view"], stdout=gl_view())
+        self.hosts.script("glab", ["api"], stdout=gl_approvals())
+        self.assertEqual(self.ok("forge", "preflight")["stacking"], "native")
+        self.assertEqual(self.ok("forge", "status", self.B)["stacking"], "chained")
+
+    def test_preflight_declares_native_commands(self):
+        data = self.ok("forge", "preflight")
+        self.assertEqual(data["native"], {
+            "submit": {"command": "glab stack sync", "argv": ["glab", "stack", "sync"], "rewrites": True},
+            "restack": {"command": "glab stack sync", "argv": ["glab", "stack", "sync"], "rewrites": True},
+        })
+
+
+# ---------------------------------------------------------------------------
+# status
+
+
+class StatusGitHubTest(ForgeProject):
+    def status(self, view):
+        self.hosts.script("gh", GH_VIEW_ARGS[:3], stdout=view)
+        return self.ok("forge", "status", self.B)
+
+    def test_state_review_ci_and_base(self):
+        data = self.status(gh_view(rollup=[check_run(), status_context()]))
+        self.assertEqual((data["state"], data["review_decision"], data["ci"], data["base"]),
+                         ("open", "approved", "success", "yanf/login/T-001"))
+        self.assertEqual(data["task"], self.B)
+        self.assertEqual(data["pr"], GH_PR)
+        self.assertIn(GH_VIEW_ARGS, self.hosts.calls("gh"))
+        self.assert_no_sentinel()
+
+    def test_states(self):
+        for host, ours in (("OPEN", "open"), ("MERGED", "merged"), ("CLOSED", "closed")):
+            with self.subTest(host=host):
+                self.assertEqual(self.status(gh_view(state=host))["state"], ours)
+
+    def test_review_decisions(self):
+        for host, ours in (("APPROVED", "approved"), ("CHANGES_REQUESTED", "changes_requested"),
+                           ("REVIEW_REQUIRED", "review_required"), ("", None), (None, None)):
+            with self.subTest(host=host):
+                self.assertEqual(self.status(gh_view(review=host))["review_decision"], ours)
+
+    def test_ci_from_check_runs_and_commit_statuses(self):
+        cases = [
+            ([], "none"),
+            ([check_run()], "success"),
+            ([check_run(conclusion="NEUTRAL"), check_run(conclusion="SKIPPED")], "success"),
+            ([check_run(status="IN_PROGRESS", conclusion="")], "pending"),
+            ([check_run(status="QUEUED", conclusion=None)], "pending"),
+            ([check_run(), check_run(conclusion="FAILURE")], "failure"),
+            ([check_run(conclusion="TIMED_OUT")], "failure"),
+            ([check_run(conclusion="CANCELLED")], "failure"),
+            ([status_context()], "success"),
+            ([status_context("PENDING")], "pending"),
+            ([status_context("EXPECTED")], "pending"),
+            ([status_context("ERROR")], "failure"),
+            ([check_run(), status_context("FAILURE")], "failure"),
+            ([check_run(status="IN_PROGRESS", conclusion=""), status_context("FAILURE")], "failure"),
+            ([check_run(), status_context("PENDING")], "pending"),
+        ]
+        for rollup, ci in cases:
+            with self.subTest(rollup=rollup):
+                self.assertEqual(self.status(gh_view(rollup=rollup))["ci"], ci)
+        self.assertEqual(self.status(gh_view().replace('"statusCheckRollup": []',
+                                                       '"statusCheckRollup": null'))["ci"], "none")
+
+    def test_no_pr_exits_1(self):
+        res = self.fails("forge", "status", self.A, code=1, error="no-pr")
+        self.assertEqual(res["errors"][0]["ref"], self.A)
+        self.assertFalse([c for c in self.hosts.calls("gh") if c[:1] == ["pr"]])
+
+    def test_status_needs_a_task(self):
+        self.fails("forge", "status", code=2, error="usage")
+
+    def test_host_error_is_reported(self):
+        self.hosts.script("gh", GH_VIEW_ARGS[:3], code=1, stderr="GraphQL: Could not resolve to a PullRequest\n")
+        res = self.fails("forge", "status", self.B, code=1, error="host-error")
+        self.assertIn("Could not resolve to a PullRequest", res["errors"][0]["message"])
+
+    def test_rate_limited(self):
+        self.hosts.script("gh", GH_VIEW_ARGS[:3], code=1, stderr="HTTP 403: API rate limit exceeded\n")
+        self.fails("forge", "status", self.B, code=1, error="rate-limited")
+        self.assertEqual(self.clock.sleeps, [2, 4, 8])
+        self.assertEqual(sum(1 for c in self.hosts.calls("gh") if c[:2] == ["pr", "view"]), 4)
+
+    def test_rate_limit_then_success(self):
+        self.hosts.script("gh", GH_VIEW_ARGS[:3], [{"code": 1, "stderr": "HTTP 429\n"}, {"stdout": gh_view()}])
+        self.assertEqual(self.ok("forge", "status", self.B)["state"], "open")
+        self.assertEqual(self.clock.sleeps, [2])
+
+
+class StatusGitLabTest(ForgeProject):
+    host = "gitlab"
+
+    def status(self, view, approvals=None):
+        self.hosts.script("glab", ["mr", "view"], stdout=view)
+        self.hosts.script("glab", ["api"], stdout=approvals or gl_approvals())
+        return self.ok("forge", "status", self.B)
+
+    def test_state_review_ci_and_base(self):
+        data = self.status(gl_view())
+        self.assertEqual((data["state"], data["review_decision"], data["ci"], data["base"]),
+                         ("open", "approved", "success", "yanf/login/T-001"))
+        self.assertIn(["mr", "view", "12", "-F", "json"], self.hosts.calls("glab"))
+        self.assertIn(["api", "projects/:id/merge_requests/12/approvals"], self.hosts.calls("glab"))
+        self.assertEqual(self.hosts.calls("gh"), [])
+        self.assert_no_sentinel()
+
+    def test_states(self):
+        for host, ours in (("opened", "open"), ("merged", "merged"), ("closed", "closed"), ("locked", "open")):
+            with self.subTest(host=host):
+                self.assertEqual(self.status(gl_view(state=host))["state"], ours)
+
+    def test_review_decisions(self):
+        for approvals, ours in ((gl_approvals(True, 0), "approved"), (gl_approvals(False, 1), "review_required"),
+                                (gl_approvals(False, 0), None)):
+            with self.subTest(approvals=approvals):
+                self.assertEqual(self.status(gl_view(), approvals)["review_decision"], ours)
+
+    def test_ci_from_head_pipeline(self):
+        for pipeline, ci in ((None, "none"), ("success", "success"), ("failed", "failure"),
+                             ("canceled", "failure"), ("running", "pending"), ("pending", "pending"),
+                             ("created", "pending"), ("manual", "pending"), ("skipped", "none")):
+            with self.subTest(pipeline=pipeline):
+                self.assertEqual(self.status(gl_view(pipeline=pipeline))["ci"], ci)
+
+    def test_no_pr(self):
+        self.fails("forge", "status", self.A, code=1, error="no-pr")
+
+    def test_rate_limited(self):
+        self.hosts.script("glab", ["mr", "view"], code=1, stderr="429 Too Many Requests\n")
+        self.fails("forge", "status", self.B, code=1, error="rate-limited")
+        self.assertEqual(self.clock.sleeps, [2, 4, 8])
+
+
+# ---------------------------------------------------------------------------
+# config, loading and registration
+
+
+class ConfigAndLoaderTest(ForgeProject):
+    def test_unknown_forge_is_bad_config(self):
+        self.set_forge("bitbucket")
+        res = self.fails("forge", "preflight", code=2, error="bad-config")
+        self.assertIn("bitbucket", res["errors"][0]["message"])
+        self.assertEqual(self.hosts.calls("gh"), [])
+
+    def test_missing_cli_is_no_cli(self):
+        (self.hosts.bin / "gh").unlink()
+        with mock.patch.dict(os.environ, {"PATH": str(self.hosts.bin)}):
+            self.fails("forge", "preflight", code=2, error="no-cli")
+            self.fails("forge", "status", self.B, code=2, error="no-cli")
+
+    def test_missing_glab_is_no_cli(self):
+        self.set_forge("gitlab")
+        (self.hosts.bin / "glab").unlink()
+        with mock.patch.dict(os.environ, {"PATH": str(self.hosts.bin)}):
+            self.fails("forge", "preflight", code=2, error="no-cli")
+
+    def test_missing_action_module_is_not_implemented(self):
+        with self.assertRaises(YanfError) as cm:
+            forge.load_action("open", module="no_such_forge_action_xyz")
+        self.assertEqual(cm.exception.code, "not-implemented")
+        self.assertIn("open", cm.exception.message)
+
+    def test_registered_action_with_missing_module_through_the_command(self):
+        with mock.patch.dict(forge.ACTIONS, {"open": "no_such_forge_action_xyz"}):
+            self.fails("forge", "open", self.B, code=2, error="not-implemented")
+        self.assertEqual(self.hosts.calls("gh"), [])
+
+    def test_broken_import_inside_an_action_is_not_hidden(self):
+        missing = ModuleNotFoundError("No module named 'yanf_dep_xyz'", name="yanf_dep_xyz")
+        with mock.patch("importlib.import_module", side_effect=missing), self.assertRaises(ModuleNotFoundError):
+            forge.load_action("open")
+
+    def test_actions_are_lazy_modules(self):
+        self.assertEqual(forge.ACTIONS, {"open": "open", "restack": "restack"})
+        self.assertEqual(forge.BUILTIN, ("preflight", "status"))
+
+    def test_forge_is_a_known_script(self):
+        self.assertIn("forge", cli.COMMANDS)
+        self.assertIn("forge", components.KNOWN_SCRIPTS)
+        self.assertNotIn("forge", components.PLANNED_SCRIPTS)
+        self.assertEqual(set(cli.COMMANDS), components.KNOWN_SCRIPTS)
+
+
+class NoMergeNoPushTest(unittest.TestCase):
+    def test_no_merge_or_push_method(self):
+        for path in sorted(FORGE_DIR.glob("*.py")):
+            tree = ast.parse(path.read_text())
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    with self.subTest(file=path.name, name=node.name):
+                        self.assertNotRegex(node.name.lower(), "merge|push")
+        for cls in (GitHubDriver, GitLabDriver, base.Driver, base.BaseDriver):
+            for name in dir(cls):
+                self.assertNotRegex(name.lower(), "merge|push", f"{cls.__name__}.{name}")
+
+    def test_no_merge_or_push_subcommand_in_argv(self):
+        for path in (FORGE_DIR / "github.py", FORGE_DIR / "gitlab.py", FORGE_DIR / "base.py",
+                     FORGE_DIR / "__init__.py"):
+            text = path.read_text()
+            self.assertNotRegex(text, r"""["'](merge|push)["']""", path.name)
+
+    def test_parser_has_no_merge_action(self):
+        parser = cli.build_parser()
+        sub = next(a for a in parser._actions if a.dest == "command")
+        forge_parser = sub.choices["forge"]
+        action = next(a for a in forge_parser._actions if a.dest == "action")
+        self.assertEqual(list(action.choices), ["preflight", "status", "open", "restack"])
+        with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
+            parser.parse_args(["forge", "merge", "T-001"])
+
+
+# ---------------------------------------------------------------------------
+# the drivers, method by method
+
+
+class DriverTest(unittest.TestCase):
+    def setUp(self):
+        self.hosts = doubles.install(self)
+        self.clock = RecordingClock()
+        self.gh = GitHubDriver(cwd=None, clock=self.clock)
+        self.gl = GitLabDriver(cwd=None, clock=self.clock)
+
+    # -- declarations
+
+    def test_native_commands_are_pinned(self):
+        self.assertEqual(GitHubDriver.native_submit, base.NativeCommand(("gh", "stack", "submit"), rewrites=False))
+        self.assertEqual(GitHubDriver.native_restack, base.NativeCommand(("gh", "stack", "sync"), rewrites=True))
+        self.assertEqual(GitLabDriver.native_submit, base.NativeCommand(("glab", "stack", "sync"), rewrites=True))
+        self.assertEqual(GitLabDriver.native_restack, base.NativeCommand(("glab", "stack", "sync"), rewrites=True))
+        self.assertEqual(GitHubDriver.native_submit.command, "gh stack submit")
+        self.assertEqual((GitHubDriver.name, GitHubDriver.cli), ("github", "gh"))
+        self.assertEqual((GitLabDriver.name, GitLabDriver.cli), ("gitlab", "glab"))
+
+    def test_get_driver(self):
+        cfg = mock.Mock(forge="github", root=Path("/x"))
+        self.assertIsInstance(forge.get_driver(cfg), GitHubDriver)
+        cfg.forge = "gitlab"
+        self.assertIsInstance(forge.get_driver(cfg), GitLabDriver)
+        cfg.forge = "gitea"
+        with self.assertRaises(YanfError) as cm:
+            forge.get_driver(cfg)
+        self.assertEqual((cm.exception.code, cm.exception.exit_code), ("bad-config", 2))
+
+    # -- auth
+
+    def test_auth(self):
+        for drv, name in ((self.gh, "gh"), (self.gl, "glab")):
+            with self.subTest(cli=name):
+                self.assertEqual(drv.auth(), {"authenticated": True})
+                self.assertEqual(self.hosts.calls(name)[-1], ["auth", "status"])
+                self.hosts.script(name, ["auth", "status"], code=1, stderr="not logged in\n")
+                with self.assertRaises(YanfFail) as cm:
+                    drv.auth()
+                self.assertEqual(cm.exception.code, "auth")
+                self.hosts.script(name, ["auth", "status"], code=1, stderr="Could not resolve host: x\n")
+                with self.assertRaises(YanfFail) as cm:
+                    drv.auth()
+                self.assertEqual(cm.exception.code, "unreachable")
+                self.assertIn("Could not resolve host", cm.exception.message)
+
+    # -- stacking
+
+    def test_stacking(self):
+        self.assertEqual(self.gh.stacking()["stacking"], "chained")
+        self.assertEqual(self.gl.stacking()["stacking"], "chained")
+        self.hosts.script("gh", ["stack", "--help"], stdout="Usage\n")
+        self.hosts.script("gh", ["extension", "list"], stdout="")
+        self.hosts.script("glab", ["stack", "--help"], stdout="Usage\n")
+        self.assertEqual(self.gh.stacking(), {"stacking": "native", "stacking_reason": None, "extension": None})
+        self.assertEqual(self.gl.stacking(), {"stacking": "native", "stacking_reason": None, "extension": None})
+        self.assertEqual(self.hosts.calls("glab")[-1], ["stack", "--help"])
+        self.assertNotIn(["extension", "list"], self.hosts.calls("glab"))
+
+    def test_first_party_stack_extension_owner(self):
+        self.hosts.script("gh", ["stack", "--help"], stdout="Usage\n")
+        for listing, native in (("gh stack\tgithub/gh-stack\tv1.0.0\n", True),
+                                ("gh stack\tcli/gh-stack\tv1.0.0\n", True),
+                                ("gh stack\tgithubx/gh-stack\tv1.0.0\n", False),
+                                ("gh stack\tsomeone/github-stack\tv1.0.0\n", False)):
+            with self.subTest(listing=listing):
+                self.hosts.script("gh", ["extension", "list"], stdout=listing)
+                self.assertEqual(self.gh.stacking()["stacking"] == "native", native)
+
+    # -- find
+
+    def test_find_pr_github(self):
+        self.assertIsNone(self._gh_find("[]"))
+        found = self._gh_find(json.dumps([
+            {"url": "https://github.com/acme/app/pull/3", "number": 3, "state": "CLOSED"},
+            {"url": GH_PR, "number": 12, "state": "OPEN"}]))
+        self.assertEqual(found, {"url": GH_PR, "number": 12, "state": "open"})
+        found = self._gh_find(json.dumps([{"url": GH_PR, "number": 12, "state": "MERGED"},
+                                          {"url": "https://github.com/acme/app/pull/3", "number": 3,
+                                           "state": "CLOSED"}]))
+        self.assertEqual(found["state"], "merged")
+        self.assertEqual(self.hosts.calls("gh")[-1],
+                         ["pr", "list", "--head", "yanf/login/T-002", "--state", "all", "--json", "url,number,state"])
+
+    def _gh_find(self, stdout):
+        self.hosts.script("gh", ["pr", "list"], stdout=stdout)
+        return self.gh.find_pr("yanf/login/T-002")
+
+    def test_find_pr_gitlab(self):
+        self.hosts.script("glab", ["mr", "list"], stdout="[]")
+        self.assertIsNone(self.gl.find_pr("yanf/login/T-002"))
+        self.hosts.script("glab", ["mr", "list"], stdout=json.dumps(
+            [{"iid": 12, "web_url": GL_MR, "state": "opened"}]))
+        self.assertEqual(self.gl.find_pr("yanf/login/T-002"), {"url": GL_MR, "number": 12, "state": "open"})
+        self.assertEqual(self.hosts.calls("glab")[-1],
+                         ["mr", "list", "--source-branch", "yanf/login/T-002", "--all", "-F", "json"])
+
+    # -- view
+
+    def test_view_pr_github(self):
+        self.hosts.script("gh", ["pr", "view"], stdout=gh_view(state="MERGED", merged_at="2026-12-01T00:00:00Z",
+                                                               rollup=[check_run()]))
+        self.assertEqual(self.gh.view_pr(GH_PR), {
+            "url": GH_PR, "state": "merged", "review_decision": "approved", "ci": "success",
+            "base": "yanf/login/T-001", "head": "yanf/login/T-002", "merged_at": "2026-12-01T00:00:00Z"})
+        self.assertEqual(self.hosts.calls("gh")[-1], GH_VIEW_ARGS)
+
+    def test_view_pr_gitlab(self):
+        self.hosts.script("glab", ["mr", "view"], stdout=gl_view(state="merged", pipeline="failed"))
+        self.hosts.script("glab", ["api"], stdout=gl_approvals(False, 2))
+        self.assertEqual(self.gl.view_pr(GL_MR), {
+            "url": GL_MR, "state": "merged", "review_decision": "review_required", "ci": "failure",
+            "base": "yanf/login/T-001", "head": "yanf/login/T-002", "merged_at": None})
+        self.assertEqual(self.hosts.calls("glab")[-2:], [["mr", "view", "12", "-F", "json"],
+                                                         ["api", "projects/:id/merge_requests/12/approvals"]])
+
+    def test_gitlab_mr_reference(self):
+        for ref in (GL_MR, GL_MR + "/diffs", "12", 12, "https://gitlab.example.com/a/b/c/-/merge_requests/12#n"):
+            with self.subTest(ref=ref):
+                self.assertEqual(self.gl.iid(ref), "12")
+        for bad in ("https://gitlab.com/acme/app/-/issues/12", "", "-12", "12; rm"):
+            with self.subTest(bad=bad), self.assertRaises(YanfFail) as cm:
+                self.gl.iid(bad)
+            self.assertEqual(cm.exception.code, "bad-pr")
+
+    def test_github_pr_reference_is_checked(self):
+        with self.assertRaises(YanfFail) as cm:
+            self.gh.view_pr("--repo=evil/x")
+        self.assertEqual(cm.exception.code, "bad-pr")
+        self.assertEqual(self.hosts.calls("gh"), [])
+
+    def test_approvals_gitlab(self):
+        self.hosts.script("glab", ["api"], stdout=gl_approvals(True, 0))
+        self.assertEqual(self.gl.approvals("12"), "approved")
+
+    def test_unexpected_host_output(self):
+        self.hosts.script("gh", ["pr", "view"], stdout="not json")
+        with self.assertRaises(YanfFail) as cm:
+            self.gh.view_pr(GH_PR)
+        self.assertEqual(cm.exception.code, "host-error")
+        self.hosts.script("gh", ["pr", "view"], stdout=gh_view(state="DRAFTY"))
+        with self.assertRaises(YanfFail) as cm:
+            self.gh.view_pr(GH_PR)
+        self.assertEqual(cm.exception.code, "host-error")
+        self.hosts.script("glab", ["mr", "view"], stdout=gl_view(state="weird"))
+        self.hosts.script("glab", ["api"], stdout=gl_approvals())
+        with self.assertRaises(YanfFail) as cm:
+            self.gl.view_pr(GL_MR)
+        self.assertEqual(cm.exception.code, "host-error")
+
+    # -- create
+
+    def test_create_pr_github(self):
+        self.hosts.script("gh", ["pr", "create"], stdout=f"Creating pull request\n{GH_PR}\n")
+        self.assertEqual(self.gh.create_pr("yanf/login/T-001", "yanf/login/T-002", "T-002: B", "body text"), GH_PR)
+        argv = self.hosts.calls("gh")[-1]
+        self.assertEqual(argv[:7], ["pr", "create", "--base", "yanf/login/T-001", "--head", "yanf/login/T-002",
+                                    "--title=T-002: B"])
+        self.assertEqual(argv[7], "--body-file")
+        self.assertEqual(len(argv), 9)
+        self.assertFalse(Path(argv[8]).exists(), "the body file is removed afterwards")
+
+    def test_create_pr_github_body_file_content(self):
+        seen = {}
+        real_run = hostcli.run
+
+        def spy(argv, cwd=None, clock=None):
+            if argv[:2] == ["gh", "pr"]:
+                seen["body"] = Path(argv[argv.index("--body-file") + 1]).read_text(encoding="utf-8")
+            return real_run(argv, cwd=cwd, clock=clock)
+
+        self.hosts.script("gh", ["pr", "create"], stdout=f"{GH_PR}\n")
+        with mock.patch.object(hostcli, "run", spy):
+            self.gh.create_pr("b", "h", "t", "# Body\n\nwith ünïcode\n")
+        self.assertEqual(seen["body"], "# Body\n\nwith ünïcode\n")
+
+    def test_create_pr_gitlab(self):
+        self.hosts.script("glab", ["mr", "create"], stdout=f"Creating merge request\n{GL_MR}\n")
+        self.assertEqual(self.gl.create_pr("yanf/login/T-001", "yanf/login/T-002", "T-002: B", "body"), GL_MR)
+        self.assertEqual(self.hosts.calls("glab")[-1],
+                         ["mr", "create", "--target-branch", "yanf/login/T-001", "--source-branch",
+                          "yanf/login/T-002", "--title=T-002: B", "--description=body", "--yes"])
+
+    def test_create_pr_failure_and_no_url(self):
+        for drv, name, sub in ((self.gh, "gh", ["pr", "create"]), (self.gl, "glab", ["mr", "create"])):
+            with self.subTest(cli=name):
+                self.hosts.script(name, sub, code=1, stderr="a pull request already exists\n")
+                with self.assertRaises(YanfFail) as cm:
+                    drv.create_pr("b", "h", "t", "x")
+                self.assertEqual(cm.exception.code, "host-error")
+                self.assertIn("already exists", cm.exception.message)
+                self.hosts.script(name, sub, stdout="done\n")
+                with self.assertRaises(YanfFail):
+                    drv.create_pr("b", "h", "t", "x")
+
+    def test_branch_arguments_cannot_be_flags(self):
+        with self.assertRaises(YanfFail) as cm:
+            self.gh.create_pr("--web", "h", "t", "x")
+        self.assertEqual(cm.exception.code, "bad-branch")
+        with self.assertRaises(YanfFail):
+            self.gl.retarget(GL_MR, "-x")
+        with self.assertRaises(YanfFail):
+            self.gh.find_pr("--state")
+        self.assertEqual(self.hosts.calls("gh") + self.hosts.calls("glab"), [])
+
+    # -- retarget
+
+    def test_retarget(self):
+        self.hosts.script("gh", ["pr", "edit"], stdout=f"{GH_PR}\n")
+        self.gh.retarget(GH_PR, "main")
+        self.assertEqual(self.hosts.calls("gh")[-1], ["pr", "edit", GH_PR, "--base", "main"])
+        self.hosts.script("glab", ["mr", "update"], stdout="ok\n")
+        self.gl.retarget(GL_MR, "main")
+        self.assertEqual(self.hosts.calls("glab")[-1], ["mr", "update", "12", "--target-branch", "main"])
+        self.hosts.script("gh", ["pr", "edit"], code=1, stderr="nope\n")
+        with self.assertRaises(YanfFail) as cm:
+            self.gh.retarget(GH_PR, "main")
+        self.assertEqual(cm.exception.code, "host-error")
+
+    # -- native commands
+
+    def test_run_native_non_rewriting(self):
+        self.hosts.script("gh", ["stack", "submit"], stdout="submitted\n")
+        r = self.gh.run_native(self.gh.native_submit)
+        self.assertEqual(r.stdout, "submitted\n")
+        self.assertEqual(self.hosts.calls("gh")[-1], ["stack", "submit"])
+
+    def test_run_native_rewriting_needs_a_person(self):
+        for drv, cmd in ((self.gh, self.gh.native_restack), (self.gl, self.gl.native_submit),
+                         (self.gl, self.gl.native_restack)):
+            with self.subTest(cmd=cmd.command):
+                with self.assertRaises(YanfFail) as cm:
+                    drv.run_native(cmd)
+                self.assertEqual(cm.exception.code, "needs-person")
+                self.assertIn(cmd.command, cm.exception.message)
+        self.assertEqual(self.hosts.calls("gh") + self.hosts.calls("glab"), [])
+
+    def test_run_native_only_runs_declared_commands(self):
+        with self.assertRaises(YanfError) as cm:
+            self.gh.run_native(base.NativeCommand(("gh", "pr", "close", "1"), rewrites=False))
+        self.assertEqual(cm.exception.code, "usage")
+        with self.assertRaises(YanfError):
+            self.gh.run_native(self.gl.native_submit)
+        self.assertEqual(self.hosts.calls("gh"), [])
+
+    def test_run_native_failure(self):
+        self.hosts.script("gh", ["stack", "submit"], code=1, stderr="stack broke\n")
+        with self.assertRaises(YanfFail) as cm:
+            self.gh.run_native(self.gh.native_submit)
+        self.assertEqual(cm.exception.code, "host-error")
+
+    def test_rate_limit_through_a_driver(self):
+        self.hosts.script("glab", ["mr", "list"], code=1, stderr="429 Too Many Requests\n")
+        with self.assertRaises(YanfFail) as cm:
+            self.gl.find_pr("b")
+        self.assertEqual(cm.exception.code, "rate-limited")
+        self.assertEqual(self.clock.sleeps, [2, 4, 8])
+
+
+if __name__ == "__main__":
+    unittest.main()
