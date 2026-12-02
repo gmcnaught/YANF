@@ -249,13 +249,67 @@ class PushTest(ProjectTest):
         self.assertEqual(self.hosts.calls("git"), [], f"git ran for {branch!r}")
         return cm.exception
 
+    def remote_refs(self):
+        out = subprocess.run(["git", "for-each-ref", "--format=%(refname) %(objectname)"], cwd=self.bare,
+                             capture_output=True, text=True, check=True).stdout
+        return dict(line.split() for line in out.splitlines())
+
+    def local_sha(self, ref):
+        return subprocess.run(["git", "rev-parse", ref], cwd=self.tmp, capture_output=True, text=True,
+                              check=True).stdout.strip()
+
     def test_pushes_the_task_branch_and_nothing_else(self):
         r = hostcli.push(self.config, self.task(self.BRANCH), self.tmp)
         self.assertEqual(r.code, 0, r.stderr)
-        self.assertEqual(self.hosts.calls("git"), [["push", "-u", "origin", self.BRANCH]])
-        refs = subprocess.run(["git", "for-each-ref", "--format=%(refname)"], cwd=self.bare,
-                              capture_output=True, text=True, check=True).stdout.split()
-        self.assertEqual(refs, [f"refs/heads/{self.BRANCH}"])
+        spec = f"refs/heads/{self.BRANCH}:refs/heads/{self.BRANCH}"
+        self.assertEqual(self.hosts.calls("git"), [["push", "-u", "origin", spec]])
+        self.assertEqual(self.remote_refs(), {f"refs/heads/{self.BRANCH}": self.local_sha(self.BRANCH)})
+
+    def test_refs_heads_prefix_pushes_the_same_branch(self):
+        r = hostcli.push(self.config, self.task(f"refs/heads/{self.BRANCH}"), self.tmp)
+        self.assertEqual(r.code, 0, r.stderr)
+        self.assertEqual(list(self.remote_refs()), [f"refs/heads/{self.BRANCH}"])
+
+    def seed_main(self):
+        """Give the remote a main branch, then move the task branch past it."""
+        subprocess.run(["git", "push", "-q", "origin", "develop:refs/heads/main"], cwd=self.tmp, check=True,
+                       capture_output=True)
+        self.git("-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "work")
+        return self.remote_refs()["refs/heads/main"]
+
+    def assert_only_the_branch_moved(self, main_sha):
+        refs = self.remote_refs()
+        self.assertEqual(refs.get("refs/heads/main"), main_sha, "main moved")
+        self.assertEqual(refs.get(f"refs/heads/{self.BRANCH}"), self.local_sha(self.BRANCH))
+        self.assertEqual(set(refs), {"refs/heads/main", f"refs/heads/{self.BRANCH}"})
+
+    REDIRECT = f"+refs/heads/{BRANCH}:refs/heads/main"
+
+    def test_a_push_refmap_in_git_config_cannot_redirect_the_push(self):
+        main_sha = self.seed_main()
+        self.git("config", "remote.origin.push", self.REDIRECT)
+        r = hostcli.push(self.config, self.task(self.BRANCH), self.tmp)
+        self.assertEqual(r.code, 0, r.stderr)
+        self.assert_only_the_branch_moved(main_sha)
+
+    def test_a_push_refmap_in_the_environment_cannot_redirect_the_push(self):
+        main_sha = self.seed_main()
+        env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "remote.origin.push", "GIT_CONFIG_VALUE_0": self.REDIRECT}
+        saved = {k: os.environ.get(k) for k in env}
+        self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+                                 for k, v in saved.items()])
+        os.environ.update(env)
+        r = hostcli.push(self.config, self.task(self.BRANCH), self.tmp)
+        self.assertEqual(r.code, 0, r.stderr)
+        self.assert_only_the_branch_moved(main_sha)
+
+    def test_a_mirror_remote_cannot_turn_the_push_into_a_mirror(self):
+        main_sha = self.seed_main()
+        self.git("config", "remote.origin.mirror", "true")
+        hostcli.push(self.config, self.task(self.BRANCH), self.tmp)
+        refs = self.remote_refs()
+        self.assertEqual(refs.get("refs/heads/main"), main_sha)
+        self.assertLessEqual(set(refs), {"refs/heads/main", f"refs/heads/{self.BRANCH}"})
 
     def test_push_refuses_a_task_with_no_branch(self):
         self.refuse(...)

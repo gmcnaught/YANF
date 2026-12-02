@@ -193,10 +193,14 @@ def push_refusal(config, branch):
 
 
 def push(config, task, cwd, clock=None):
-    """Push the task's own branch: `git push -u origin <task.meta["branch"]>`.
+    """Push the task's own branch: `git push -u origin refs/heads/<b>:refs/heads/<b>`,
+    where <b> is `task.meta["branch"]`.
 
-    Refuses (YanfFail `unsafe-push`) without running git when the branch is
-    missing, protected, or would reach git as a flag or a force/delete refspec.
+    The refspec names both ends, so no `remote.origin.push` refmap (from
+    .git/config or GIT_CONFIG_* variables) can send it anywhere else, and it has
+    no `+`, so nothing is forced. Refuses (YanfFail `unsafe-push`) without
+    running git when the branch is missing, protected, or would reach git as a
+    flag or a force/delete refspec.
     """
     meta = getattr(task, "meta", None) or {}
     branch = meta.get("branch")
@@ -204,4 +208,5 @@ def push(config, task, cwd, clock=None):
     if why:
         ref = getattr(task, "ref", None) or meta.get("id")
         raise YanfFail(f"refusing to push: {why}", code="unsafe-push", ref=ref)
-    return run(["git", "push", "-u", "origin", branch], cwd=cwd, clock=clock)
+    full = "refs/heads/" + branch.removeprefix("refs/heads/")
+    return run(["git", "push", "-u", "origin", f"{full}:{full}"], cwd=cwd, clock=clock)
