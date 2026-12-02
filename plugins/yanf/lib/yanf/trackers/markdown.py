@@ -1,7 +1,9 @@
 """Markdown-only tracker: the .yanf/ files are the record, so most operations
 are no-ops and comments are appended to a per-artifact log."""
 
+from ..errors import YanfFail
 from ..util import actor, now_iso
+from . import common
 
 
 class MarkdownTracker:
@@ -13,6 +15,15 @@ class MarkdownTracker:
     def preflight(self):
         ok = self.repo.state.is_dir()
         return {"tracker": self.name, "ok": ok, "detail": "local files are the record" if ok else ".yanf/ missing"}
+
+    def sync(self, repo):
+        return common.empty_sync(self.name)  # local files are the record
+
+    def record(self, art, key, replace=False):
+        raise YanfFail(
+            "the markdown tracker keeps no keys: set tracker = \"github\" or \"jira\" in yanf.toml to record one",
+            code="no-tracker", ref=art.ref,
+        )
 
     def create_epic(self, epic):
         return None
@@ -41,3 +52,6 @@ class MarkdownTracker:
             "by": art.meta.get("approved_by"),
             "at": art.meta.get("approved_at"),
         }
+
+
+ADAPTER = MarkdownTracker

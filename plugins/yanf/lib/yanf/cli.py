@@ -21,7 +21,7 @@ from .deps import waves
 from .errors import YanfError, YanfFail
 from .output import Result, error_result, table
 from .schemas import TEMPLATES
-from .trackers import get_tracker
+from .trackers import common as tracker_common, get_tracker
 from .util import actor, as_list, check_name, now_iso
 from .validate import validate_artifact, validate_repo
 
@@ -559,23 +559,35 @@ def cmd_hook(args):
 def cmd_tracker(args):
     repo = _repo(args)
     tr = get_tracker(repo)
+    if args.action != "record" and (args.ref is not None or args.key is not None):
+        raise YanfError(f"yanf tracker {args.action} takes no ref or key", code="usage")
     if args.action == "preflight":
         res = tr.preflight()
         return Result(data=res, failed=not res["ok"], render=lambda r: f"{res['tracker']}: {res['detail']}")
+    if args.action == "record":
+        if args.ref is None or args.key is None:
+            raise YanfError("usage: yanf tracker record <ref> <key> [--replace]", code="usage")
+        res = tr.record(repo.get(normalize_ref(args.ref)), args.key, replace=args.replace)
+        return Result(data=res, render=lambda r: f"{res['ref']}: tracker_ref {res['tracker_ref']}"
+                      + ("" if res["changed"] else " (already recorded)"))
     # sync
-    created = []
-    for a in repo.all("epic") + repo.all("task"):
-        if a.meta.get("tracker_ref") or a.status in ("archived", "discarded"):
-            continue
-        ref = tr.create_epic(a) if a.type == "epic" else tr.create_task(a, None)
-        if ref:
-            a.meta["tracker_ref"] = ref
-            a.save()
-            created.append({"ref": a.ref, "tracker_ref": ref})
-    if created:
-        log.record(repo.config, "tracker-sync", created=created)
-    msg = f"{tr.name}: {len(created)} item(s) created" if tr.name != "markdown" else "markdown: nothing to sync (local files are the record)"
-    return Result(data={"tracker": tr.name, "created": created}, render=lambda r: msg)
+    res = {**tracker_common.empty_sync(tr.name), **tr.sync(repo)}
+    nxt = list(res.pop("next", None) or [])
+    res["warnings"] = [f"{k} in yanf.toml is ignored: credentials come from gh/glab auth or the MCP connector"
+                       for k in repo.config.tracker_ignored_keys] + list(res["warnings"])
+    changed = {k: res[k] for k in ("created", "updated", "closed") if res[k]}
+    if changed:
+        log.record(repo.config, "tracker-sync", tracker=tr.name, **changed)
+
+    def render(r):
+        if tr.name == "markdown" and not changed:
+            out = ["markdown: nothing to sync (local files are the record)"]
+        else:
+            out = [f"{tr.name}: " + ", ".join(f"{len(res[k])} {k}" for k in ("created", "updated", "closed"))
+                   + (f", {len(res['operations'])} operation(s) to perform" if res["operations"] else "")]
+        return "\n".join(out + [f"  ! {w}" for w in res["warnings"]])
+
+    return Result(data=res, next=nxt, render=render)
 
 
 def cmd_log(args):
@@ -728,7 +740,10 @@ def build_parser():
     s.add_argument("event", choices=["pre-tool-use", "subagent-stop"])
 
     s = sub.add_parser("tracker", parents=[common], help="tracker adapter operations")
-    s.add_argument("action", choices=["preflight", "sync"])
+    s.add_argument("action", choices=["preflight", "sync", "record"])
+    s.add_argument("ref", nargs="?", help="record: the epic or task (T-001, epic/name)")
+    s.add_argument("key", nargs="?", help="record: the tracker's key for it (PROJ-12, an issue number)")
+    s.add_argument("--replace", action="store_true", help="record: change a key that is already recorded")
 
     s = sub.add_parser("log", parents=[common], help="recent audit log entries")
     s.add_argument("--limit", type=int, default=20)
