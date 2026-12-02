@@ -51,3 +51,4 @@
 {"ts": "2026-12-02T22:41:59Z", "actor": "Claude", "event": "advance", "ref": "T-001", "frm": "in-pr", "to": "done", "why": "merged into claude/pensive-tesla-1bkdrq; owner said 'merge T-001 T-002' in chat"}
 {"ts": "2026-12-02T22:42:04Z", "actor": "Claude", "event": "new", "ref": "I-006", "type": "intake"}
 {"ts": "2026-12-02T22:42:09Z", "actor": "Claude", "event": "advance", "ref": "T-003", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-02T22:47:06Z", "actor": "Claude", "event": "advance", "ref": "T-003", "frm": "in-progress", "to": "in-verify", "why": null}
