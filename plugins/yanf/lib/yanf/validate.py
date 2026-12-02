@@ -39,7 +39,12 @@ def validate_artifact(art, repo):
             out.append(issue(ref, "bad-value", f"'{f}' must be a list"))
     for f, kind in schema.get("fields", {}).items():
         v = m.get(f)
-        if v not in (None, "") and not _FIELD_TYPES[kind](v):
+        if v is None or v == "" or v == []:
+            continue  # optional: unset or empty passes
+        check = _FIELD_TYPES.get(kind)
+        if check is None:
+            out.append(issue(ref, "unknown-type", f"'{f}' has type {kind!r}, which validate has no check for"))
+        elif not check(v):
             out.append(issue(ref, "bad-value", f"'{f}' is {v!r}; expected {_FIELD_DESC[kind]}"))
     for f in ("created", "updated", "approved_at"):
         if m.get(f) and parse_iso(m[f]) is None:
@@ -69,13 +74,14 @@ def validate_artifact(art, repo):
 
 
 def _is_url(v):
-    if not isinstance(v, str) or any(c.isspace() for c in v):
+    """An http(s) URL with a real host, and no whitespace or control characters."""
+    if not isinstance(v, str) or any(c.isspace() or not c.isprintable() for c in v):
         return False
     try:
         parts = urlsplit(v)
+        return parts.scheme in ("http", "https") and bool(parts.hostname)
     except ValueError:
         return False
-    return parts.scheme in ("http", "https") and bool(parts.netloc)
 
 
 # Checks and descriptions for the types a schema's "fields" map may use.

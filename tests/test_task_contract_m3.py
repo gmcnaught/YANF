@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 from helpers import ProjectTest
-from yanf import frontmatter, schemas
+from yanf import frontmatter, schemas, validate
 from yanf.artifacts import Repo
 from yanf.config import Config
 from yanf.validate import validate_artifact
@@ -26,6 +26,24 @@ class SchemaTest(unittest.TestCase):
             self.assertNotIn(undeclared, task["fields"])
         for other in ("intake", "prd", "epic", "verify"):
             self.assertNotIn("fields", schemas.SCHEMAS[other])
+
+    def test_every_declared_field_type_has_a_checker(self):
+        for name, schema in schemas.SCHEMAS.items():
+            for field, kind in schema.get("fields", {}).items():
+                with self.subTest(schema=name, field=field):
+                    self.assertIn(kind, validate._FIELD_TYPES)
+                    self.assertIn(kind, validate._FIELD_DESC)
+
+    def test_url_needs_a_host_and_no_whitespace_or_control_chars(self):
+        for good in ("http://a.test", "https://a.test:8443/pull/1", "https://user@a.test/x", PR):
+            with self.subTest(good=good):
+                self.assertTrue(validate._is_url(good))
+        for bad in ("https://:80", "https://@", "https://user@", "https://user@:80/x",
+                    "https://a.test/x\x00y", "https://a.test/\x07", "https://a.test/\x7f",
+                    "https://a.test/x\ty", "https://a.test/\n", "https://a.test/\u00a0",
+                    "\x00https://a.test/", "https://a.test/\u2028"):
+            with self.subTest(bad=bad):
+                self.assertFalse(validate._is_url(bad))
 
     def test_rest_of_contract_unchanged(self):
         task = schemas.SCHEMAS["task"]
@@ -71,7 +89,8 @@ class PrFieldTest(ProjectTest):
 
     def test_bad_values_are_reported(self):
         for raw in ("[https://a.test/1, https://a.test/2]", "42", "true", "ftp://a.test/pull/1",
-                    "pull-7", "https://", "http://", "mailto:x@a.test", '"https://a.test/x y"'):
+                    "pull-7", "https://", "http://", "mailto:x@a.test", '"https://a.test/x y"',
+                    "https://:80", "https://@", "https://user@", "[https://a.test/1]"):
             with self.subTest(raw=raw):
                 self.set_pr_line(raw)
                 res = self.fails("validate", "T-001")
@@ -82,7 +101,7 @@ class PrFieldTest(ProjectTest):
 
     def test_good_and_empty_values_pass(self):
         self.ok("validate", "T-001")  # unset
-        for raw in ("", '""', "http://forge.test/pr/1", PR, f'"{PR}"'):
+        for raw in ("", '""', "[]", "http://forge.test/pr/1", PR, f'"{PR}"'):
             with self.subTest(raw=raw):
                 self.set_pr_line(raw)
                 self.assertEqual(self.ok("validate", "T-001")["issues"], [])
@@ -114,6 +133,19 @@ class PrFieldTest(ProjectTest):
             meta, _ = frontmatter.parse(self.task.read_text())
             self.assertEqual((meta["status"], meta["pr"]), (to, PR))
         self.assertEqual(self.ok("show", "T-001")["meta"]["pr"], PR)
+
+    def test_unknown_field_type_is_reported_not_raised(self):
+        self.set_pr_line(PR)
+        broken = {**schemas.SCHEMAS["task"], "fields": {"pr": "no-such-type"}}
+        with mock.patch.dict(schemas.SCHEMAS, {"task": broken}):
+            res = self.fails("validate", "T-001")
+            self.assertEqual([i["code"] for i in res["data"]["issues"]], ["unknown-type"])
+            self.assertIn("no-such-type", res["data"]["issues"][0]["message"])
+            self.fails("advance", "T-001", "in-progress", error="invalid")
+        # A task that leaves the field unset is not affected by the broken type.
+        self.set_pr_line("")
+        with mock.patch.dict(schemas.SCHEMAS, {"task": broken}):
+            self.ok("validate", "T-001")
 
     def test_bad_pr_does_not_change_other_issues(self):
         self.set_pr_line("42")
