@@ -43,3 +43,4 @@
 {"ts": "2026-12-02T22:31:15Z", "actor": "Claude", "event": "review", "ref": "T-002", "result": "PASS"}
 {"ts": "2026-12-02T22:34:01Z", "actor": "Claude", "event": "review", "ref": "T-001", "result": "FAIL"}
 {"ts": "2026-12-02T22:34:01Z", "actor": "Claude", "event": "advance", "ref": "T-001", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
+{"ts": "2026-12-02T22:37:07Z", "actor": "Claude", "event": "advance", "ref": "T-001", "frm": "in-progress", "to": "in-verify", "why": null}
