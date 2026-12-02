@@ -58,19 +58,32 @@ CLOCK = SystemClock()
 # -- redaction --------------------------------------------------------------
 
 REDACTED = "[redacted]"
-_TOKEN = re.compile(r"(?:github_pat_|ghp_|gho_|ghs_|ghu_|ghr_|glpat-)[A-Za-z0-9_-]+")
+# Newer GitLab tokens carry dotted parts (glpat-<id>.<n>.<secret>); a trailing
+# full stop is not part of the token.
+_TOKEN = re.compile(r"(?:github_pat_|ghp_|gho_|ghs_|ghu_|ghr_|glpat-)[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
 # scheme://userinfo@ — greedy up to the last @ before the host, so a password
 # containing @ is covered too.
 _URL_USERINFO = re.compile(r"\b([A-Za-z][A-Za-z0-9+.-]*://)[^\s/?#]+@")
+# user:secret@host with no scheme. Needs the colon, so `git@host:o/r` and
+# email addresses are left alone.
+_BARE_USERINFO = re.compile(r"(?<![\w.%+:/-])[\w.%+-]+:[^\s/@:]+@(?=[A-Za-z0-9-]+\.)")
+_QUERY_TOKEN = re.compile(r"([?&](?:access_token|private_token|oauth_token|token|password)=)[^&\s#]+", re.I)
+_AUTH_HEADER = re.compile(
+    r"\b((?:authorization|private-token|job-token|x-gitlab-token)\s*:\s*)((?:bearer|token|basic)\s+)?[^\s\"',;]+",
+    re.I)
 # scp-like ssh remote: user@host:path
 _SCP_USERINFO = re.compile(r"^[^\s/@:]+(?::[^\s/@]*)?@(?=[^\s/@:]+:)")
 
 
 def redact(text):
-    """Replace token-shaped strings and URL userinfo with `[redacted]`."""
+    """Replace token-shaped strings, URL userinfo, token query parameters and
+    authorization header values with `[redacted]`."""
     if not text:
         return text
     text = _URL_USERINFO.sub(lambda m: m.group(1) + REDACTED + "@", text)
+    text = _BARE_USERINFO.sub(REDACTED + "@", text)
+    text = _QUERY_TOKEN.sub(lambda m: m.group(1) + REDACTED, text)
+    text = _AUTH_HEADER.sub(lambda m: m.group(1) + (m.group(2) or "") + REDACTED, text)
     return _TOKEN.sub(REDACTED, text)
 
 

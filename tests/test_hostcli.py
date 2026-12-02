@@ -172,6 +172,29 @@ class RedactionTest(unittest.TestCase):
                          "https://[redacted]@gitlab.example.com/g/p")
         self.assertEqual(hostcli.redact("https://github.com/o/r and a@b.c"), "https://github.com/o/r and a@b.c")
 
+    def test_userinfo_without_a_scheme(self):
+        self.assertEqual(hostcli.redact("x-access-token:S3NT1NEL@github.com/o/r"), "[redacted]@github.com/o/r")
+        self.assertEqual(hostcli.redact("remote: oauth2:S3NT1NEL@gitlab.com"), "remote: [redacted]@gitlab.com")
+        self.assertEqual(hostcli.redact("git@github.com:o/r.git"), "git@github.com:o/r.git")
+        self.assertEqual(hostcli.redact("mail a@b.c at 10:30"), "mail a@b.c at 10:30")
+
+    def test_token_query_parameters(self):
+        self.assertEqual(hostcli.redact("GET https://api.github.com/user?access_token=S3NT1NEL&x=1"),
+                         "GET https://api.github.com/user?access_token=[redacted]&x=1")
+        self.assertEqual(hostcli.redact("/api/v4/projects?private_token=S3NT1NEL"),
+                         "/api/v4/projects?private_token=[redacted]")
+        self.assertEqual(hostcli.redact("?page=2&token=S3NT1NEL"), "?page=2&token=[redacted]")
+
+    def test_authorization_headers(self):
+        self.assertEqual(hostcli.redact("> Authorization: token S3NT1NEL"), "> Authorization: token [redacted]")
+        self.assertEqual(hostcli.redact("authorization: Bearer S3NT1NEL\n"), "authorization: Bearer [redacted]\n")
+        self.assertEqual(hostcli.redact("Authorization: S3NT1NEL"), "Authorization: [redacted]")
+        self.assertEqual(hostcli.redact("PRIVATE-TOKEN: S3NT1NEL"), "PRIVATE-TOKEN: [redacted]")
+
+    def test_glpat_with_dotted_parts(self):
+        self.assertEqual(hostcli.redact("glpat-abc123.01.xyz789 used."), "[redacted] used.")
+        self.assertEqual(hostcli.redact("token ghp_abc."), "token [redacted].")
+
     def test_returned_output_is_redacted(self):
         r = hostcli.run(["gh", "auth", "status"], clock=FailingClock())
         self.assertIn("[redacted]", r.stdout)

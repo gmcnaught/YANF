@@ -16,6 +16,8 @@ order, and a call past its end is unscripted. An unscripted call exits 1 with
 succeed and print the sentinel token `ghp_TESTSENTINEL` unless a test scripts
 them.
 
+The call log is test-only and unredacted (see `Doubles.calls`).
+
 The `git` double records argv and runs the real git, so tests can push to a
 local bare repository and then assert on what was pushed and how.
 """
@@ -136,7 +138,12 @@ class Doubles:
             counts_path.write_text(json.dumps(counts), encoding="utf-8")
 
     def calls(self, cli):
-        """Every argv (without the program name) the double for `cli` received, in order."""
+        """Every argv (without the program name) the double for `cli` received, in order.
+
+        Recorded verbatim, not redacted: this log is test-only, lives in the
+        doubles' temporary directory (never under `.yanf/`) and is deleted on
+        cleanup, and tests need the raw argv to assert that no token reaches it.
+        """
         out = []
         for line in (self.dir / "calls.jsonl").read_text(encoding="utf-8").splitlines():
             rec = json.loads(line)
