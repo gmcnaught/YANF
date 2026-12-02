@@ -82,8 +82,8 @@ product-manager = "yanf-sdlc:senior-product-manager"
 architect       = "yanf-sdlc:software-architect"
 reviewer        = "yanf-sdlc:principal-reviewer"
 implementer     = "yanf-sdlc:implementer"
-qa              = "yanf-sdlc:qa"
-security        = "local:security-reviewer"   # project-defined; any agent file works
+qa              = "yanf-sdlc:principal-reviewer"   # QA is a step by default; see below
+security        = "local:security-reviewer"   # project-defined; see §3.2
 research        = "Explore"                   # a built-in agent can fill a slot directly
 ```
 
@@ -159,14 +159,97 @@ reviewer, and the reviewer's verdict by a person at the merge gate. The
 conductor enforces this by never sending an artifact back to the role that
 produced it for review.
 
-**Default roles not yet specified in detail:** `implementer` (extends
-`general-purpose`; runs in its own worktree; build stage) and `qa` (runs the
-app and contract tests; verify stage). More roles can be added the same way:
-an agent file, an optional practice skill, and a slot in `[roles]`.
+#### Implementer (`implementer`)
+
+| | |
+|---|---|
+| **Extends** | `general-purpose`, run with `isolation: worktree` |
+| **Owns** | build: one task, in its own worktree and branch, from requirements to a passing `yanf check` |
+| **Produces** | Commits on the task's branch; a progress log (`updates/T-NNN/progress.md`) recording what was done, decisions made and anything left open |
+| **Works by** | Reading the task, its contract tests and the learnings that apply to it, then working test-first: write the failing test, make it pass, run `yanf check`, repeat. Uses Superpowers' test-driven and subagent-driven skills when installed (§6) |
+| **Practice skill** | `practice-implementation`: test-first loop, commit conventions (`T-NNN: <change>`), when to stop and ask, how to write the progress log |
+| **Tools** | Read, Grep, Glob, Edit, Write, Bash, limited by the task's `scope` (hook asks before edits outside it); `yanf check`, `yanf advance` to `in-verify` |
+| **Stops and reports, instead of guessing, when** | a requirement is ambiguous; the change needs files outside `scope`; a contract test would have to change; the same check fails three times for different reasons. It writes the blocker to the progress log and sets the task to `blocked`, which puts it in `yanf inbox` |
+| **Never** | Edit `.yanf/` planning artifacts (PRD, epic, other tasks), change or delete contract tests, push to `main`, open the pull request (ship does that after verify), report done without a passing `yanf check` (hook-enforced) |
+| **Habits it carries** | Habit 2: takes a whole task with its checks built in and works it to done without you; habit 4: uses the feedback loop rather than asking you to test |
+
+Several implementers can run at once, one per task, as long as their tasks
+have no `depends_on` between them and no overlap in `conflicts_with`.
+
+#### QA: a step, not (yet) a separate agent
+
+QA's job differs from code review: it checks that the *running* system
+behaves as the acceptance criteria say, rather than reading the code. But
+most of that work can be scripted, which suits YANF's split between scripts
+and judgment:
+
+- **Running the behavior checks is scripted.** End-to-end tests, app smoke
+  tests, browser checks and contract tests are `[feedback]` suites, run by
+  `yanf check --suite qa`, which saves the evidence (output, screenshots) with
+  the verify report.
+- **Judging the evidence against the acceptance criteria is review work**,
+  so by default the `qa` slot is bound to the Principal Reviewer, which loads
+  a `practice-qa` skill for that step.
+- It must **not** be the implementer: the author doesn't verify its own work
+  beyond `yanf check`.
+
+```toml
+[roles]
+qa = "yanf-sdlc:principal-reviewer"   # default: same agent, practice-qa step
+# qa = "local:qa-explorer"            # a project can bind a dedicated agent later
+```
+
+A project that needs exploratory testing, such as clicking through a UI
+looking for what the tests don't cover, can bind `qa` to a dedicated agent
+with browser tools. Nothing else changes.
 
 **To check during M2:** whether a subagent can preload Claude Code's built-in
 `/code-review` skill through `skills:`. If not, `practice-review` carries its
 own review procedure.
+
+### 3.2 Project-specific roles
+
+Each project will need roles YANF doesn't ship: a payments reviewer, an
+accessibility specialist, a data-migration expert, a "skill author" for
+YANF itself. There are two ways to add one.
+
+**1. A new role.** `yanf role new <slot>` scaffolds:
+
+```
+.claude/agents/<slot>.md                 # charter, tools, model; Claude Code loads it as a project agent
+.claude/skills/practice-<slot>/SKILL.md  # the role's working knowledge
+```
+
+and adds `<slot> = "local:<slot>"` to `[roles]`. The project then uses the
+slot as a stage step, an `[[extend]]` (e.g. only when certain paths change),
+or as the reviewer for an impact rule (§8.1). `yanf components` checks the
+files exist and the slot is used.
+
+**2. Adapting a default role to the project, without forking it.** A
+project often wants the Principal Reviewer as it is, plus knowledge of its own
+API conventions. An overlay describes the difference:
+
+```toml
+# .yanf/roles/reviewer.toml
+base          = "yanf-sdlc:principal-reviewer"
+add_skills    = ["practice-our-api"]          # project skill in .claude/skills/
+add_charter   = "roles/reviewer-extra.md"     # appended to the charter
+model         = "inherit"                     # override a setting
+# tools can only be narrowed, never widened, by an overlay
+```
+
+`yanf roles build` turns the base agent file plus the overlay into a
+generated project agent (`.claude/agents/yanf-reviewer.md`) and points the
+slot at it. Project agents take precedence over plugin agents in Claude
+Code, and generating a plain agent file keeps this a normal Claude Code
+mechanism. When the base role changes in a YANF update, rebuilding picks up
+the change and keeps the project's additions.
+
+**Discovering roles you didn't know you needed.** The learn stage and the PM
+loop watch for clusters: the same kind of review finding repeatedly (e.g.
+accessibility), or failures concentrated in one area. When they see one,
+they raise a **proposal** for a new role or overlay, with the evidence. You
+accept it, and `yanf role new` scaffolds it.
 
 ## 4. The `yanf` engine (Python)
 
@@ -212,6 +295,8 @@ from cron, CI or a terminal.
 | `yanf risk assess <task> [--diff]` | Apply risk rules and signals; report the floor for impact and likelihood and the resulting tier |
 | `yanf risk set <task> impact=… likelihood=… --why "…"` | Record a rating; raising is open to anyone, **lowering is human-only** |
 | `yanf review record <ref> --verdict PASS|FAIL` | Record a review (findings, severity, review guide) as an artifact; the only way the reviewer writes |
+| `yanf role new <slot>` | Scaffold a project role: agent file, practice skill, `[roles]` slot |
+| `yanf roles build` | Generate project agents from base roles plus `.yanf/roles/*.toml` overlays |
 | `yanf discard <ref>` | Drop a task or prototype branch and mark its records discarded |
 
 Skills pre-approve the commands they use, e.g.
@@ -696,8 +781,8 @@ plugins/
   yanf-sdlc/                 # default stage skills + roles (replaceable pack)
     .claude-plugin/plugin.json   # dependencies: ["yanf"]
     skills/{intake,write-prd,plan-epic,build,open-pr,learn}/
-    skills/{practice-product,practice-architecture,practice-review}/
-    agents/{senior-product-manager,software-architect,principal-reviewer,implementer,qa}.md
+    skills/{practice-product,practice-architecture,practice-review,practice-implementation,practice-qa}/
+    agents/{senior-product-manager,software-architect,principal-reviewer,implementer}.md
 templates/yanf.toml          # default lifecycle composition
 fixtures/                    # sample repos for comparing components
 docs/
@@ -712,16 +797,66 @@ requirements. Optional components such as Superpowers are bound in
 decomposition and parallel-stream guidance (rewritten as `yanf-sdlc` skills),
 and the bash reporting scripts (ported to Python in the engine).
 
+### 11.1 YANF builds YANF
+
+The goal is for YANF to plan, build and maintain itself. That's
+dogfooding, and it also means the factory must not be able to break or
+weaken itself.
+
+**From M2 on, YANF's own work goes through YANF.** The YANF repo has its
+own `yanf.toml` and `.yanf/`, starting with the markdown tracker (GitHub
+Issues once M3 lands). Remaining milestones are written as PRDs, planned
+into epics and built as tasks like any other project.
+
+**The factory runs a released version, never the code it's changing.** The
+conductor, hooks and `yanf` engine come from the installed plugin, pinned to
+a release tag (`yanf--vX.Y.Z`). The working copy being edited is only ever
+run *as the thing under test*, inside the task's worktree, by `yanf check`.
+A broken change can fail its own tests, but it can't break the run that's
+building it. The factory upgrades itself only after a person releases a new
+version.
+
+**Changes to the factory's safety rules are always high risk.** YANF's own
+`yanf.toml` has impact rules for its gates, hooks, permission settings, risk
+logic and role tool lists:
+
+```toml
+[[risk.impact_rule]]
+paths = ["plugins/yanf/hooks/**", "plugins/yanf/lib/yanf/gates/**",
+         "plugins/yanf/lib/yanf/risk/**", "plugins/*/agents/**",
+         "templates/yanf.toml", ".claude/settings.json"]
+min   = "high"
+why   = "changes what agents are allowed to do"
+```
+
+So any change that could loosen a constraint needs plan approval, review,
+merge approval and release approval from a person. Agents can propose
+weakening their own limits; they can't do it.
+
+**Fixtures are YANF's end-to-end tests.** The sample repos used to compare
+components (§10) also run as YANF's own contract tests: a change to the
+engine or a default role must still take each fixture from idea to pull
+request.
+
+**Project roles for YANF itself** (§3.2), as examples of what a project adds:
+
+- `skill-author`: writes and revises SKILL.md files and agent charters to
+  Claude Code's conventions (concise, progressive disclosure, scripts for
+  rote work)
+- `harness-engineer`: hooks, permissions and the engine's command contract;
+  reviews every change covered by the impact rule above
+
 ## 12. Milestones
 
 | # | Scope | Done when |
 |---|---|---|
 | M0 | This design | Open questions answered |
 | M1 | Engine core: artifacts, schemas, `status/next/validate/new/advance`, lifecycle loader, `components`, `check`, `inbox`, `readiness`; markdown adapter; unit tests | `yanf` runs a full lifecycle by hand with no Claude; `readiness` scores a sample repo |
-| M2 | Conductor + `yanf-sdlc` default skills and roles (ported from ccpm); gate, scope and done-means-checked hooks; approval packets; PR review guide | `/yanf:run` takes a fixture from idea to pull request with both gates, touching you only through `yanf inbox` |
+| M2 | Conductor + `yanf-sdlc` default skills and roles (ported from ccpm); gate, scope and done-means-checked hooks; approval packets; PR review guide; `yanf role new`; first release tag | `/yanf:run` takes a fixture from idea to pull request with both gates, touching you only through `yanf inbox` |
+| M2.5 | **Dogfooding:** YANF's own `yanf.toml` and `.yanf/`, safety impact rules, `skill-author` and `harness-engineer` roles; remaining milestones entered as PRDs | M3 is planned and built through YANF, using the released M2 version |
 | M3 | `github` and `jira` (MCP) tracker adapters, `jira-rest` optional; `github` and `gitlab` code-host adapters with native stacking and the fallback | The same fixture syncs to each tracker; a three-task dependent epic ships as a stack on each host |
 | M4 | Scheduled PM loop (§9.1): digest, triage, proposals, `pm commit`; `maintenance` profile; `watch` stage | A daily digest arrives without anyone at the terminal; the loop raises a proposal and can't apply it; a low-risk bug goes to a pull request unprompted |
-| M5 | Fixture comparisons, variants + decisions, contracts, learnings, `tune`, `[[extend]]`, `discovery` profile | Two PRD writers can be compared on fixtures; a new role can be added with config alone; a stale rule is flagged and removed |
+| M5 | Fixture comparisons, variants + decisions, contracts, learnings, `tune`, `[[extend]]`, `discovery` profile, role overlays (`yanf roles build`), role proposals | Two PRD writers can be compared on fixtures; a new role can be added with config alone; a stale rule is flagged and removed; the PM loop proposes a role from a cluster of findings |
 
 ## 13. Open questions
 
