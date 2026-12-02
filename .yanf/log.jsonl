@@ -77,3 +77,4 @@
 {"ts": "2026-12-02T23:33:21Z", "actor": "Claude", "event": "new", "ref": "T-011", "type": "task"}
 {"ts": "2026-12-02T23:33:38Z", "actor": "Claude", "event": "advance", "ref": "T-011", "frm": "open", "to": "in-progress", "why": null}
 {"ts": "2026-12-02T23:36:17Z", "actor": "Claude", "event": "advance", "ref": "T-011", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-02T23:38:59Z", "actor": "Claude", "event": "review", "ref": "T-011", "result": "PASS"}
