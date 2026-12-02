@@ -485,10 +485,13 @@ preview and GitLab's `glab stack` is experimental. So:
 
 - `yanf forge preflight` detects whether native stacking is available.
 - **Fallback:** plain chained branches, with each pull request's base set to
-  its prerequisite's branch, plus a `yanf forge restack` script that
-  retargets and rebases after a merge.
-- GitLab's stacked diffs treat each diff as a single commit. The adapter
-  squashes each task's branch to one commit before syncing the stack.
+  its prerequisite's branch, plus `yanf forge restack`. After a merge, it
+  retargets the children and **merges** the new base into their branches.
+- **YANF never force-pushes** (decided for M3). Restack merges rather than
+  rebases, so the hook's force-push denial needs no exception. Native stack
+  steps that would rewrite branches are handed to a person as a command
+  (`needs-person`). That includes GitLab's stacked diffs, which squash each
+  diff to one commit.
 - **Merging stays with people.** Agents may submit and sync stacks; the
   merge commands (`gh stack merge`, `gh pr merge`, `glab mr merge`) are
   denied to agents by hook and permission rules.
