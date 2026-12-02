@@ -4,6 +4,7 @@ If something isn't in the inbox, it doesn't need you yet. CLI only for now;
 `yanf inbox --json` is the stable interface a future web view will read.
 """
 
+from . import gates
 from . import risk as risk_mod
 from .util import age_days
 
@@ -39,12 +40,12 @@ def items(repo):
     for p in repo.all("prd"):
         if p.status == "in-review":
             out.append(_item("approve-prd", p, "PRD waiting for approval",
-                             f"yanf gate approve {p.ref}   (or send back: yanf advance {p.ref} draft --why \"...\")"))
+                             gates.approve_hint(cfg, p.ref) + f"   · send back: yanf advance {p.ref} draft --why \"...\""))
     for t in repo.all("task"):
         st = t.status
         if st == "open" and risk_mod.task_tier(cfg, t) == "high" and not t.meta.get("plan_approved_by"):
             out.append(_item("approve-plan", t, "high-risk task: plan needs your approval before build",
-                             f"yanf gate approve {t.ref}"))
+                             gates.approve_hint(cfg, t.ref)))
         elif st == "in-pr":
             out.append(_item("review-pr", t, "pull request waiting for your review",
                              "review and merge on the code host; then yanf advance " + t.ref + " done",

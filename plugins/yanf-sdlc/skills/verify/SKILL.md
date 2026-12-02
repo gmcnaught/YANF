@@ -17,7 +17,16 @@ work, so never dispatch the implementer here.
 the build wasn't done: `yanf advance T-NNN in-progress --why "checks fail: …"`
 and stop. A slow suite runs only when a step names it (`--suite qa`).
 
-## 2. Role steps
+## 2. Specialist reviewers
+
+`yanf risk assess T-NNN --diff --json`. For each matched rule (in
+`scope_rules` or `diff_rules`) with a `reviewer`, add that role slot as an
+extra role step before the last one, e.g. a `harness-engineer` for changes to
+guardrails. If `below_floor` is true, raise the rating now
+(`yanf risk set T-NNN impact=<floor> --why "…"`); the task can't open its pull
+request below the floor.
+
+## 3. Role steps
 
 Each role step dispatches the agent bound to its slot, with the task id, the
 worktree path, the base branch and this brief:
@@ -37,7 +46,7 @@ worktree path, the base branch and this brief:
 - When two steps resolve to the same agent (the default `qa` and `reviewer`),
   dispatch it once with both briefs: QA first, then review.
 
-## 3. After the verdict
+## 4. After the verdict
 
 - PASS: the conductor runs ship next.
 - FAIL: `yanf review record` moved the task back to in-progress. The conductor

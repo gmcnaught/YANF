@@ -116,6 +116,24 @@ def _preconditions(repo, art, frm, to, why, allow_unchecked=False):
                 ref=art.ref,
             )
     if to == "in-pr":
+        # The diff may touch more than the plan said: re-check the floors.
+        a = risk_mod.assess(repo, art, base=stack_base(art, repo), diff=True)
+        if a["below_floor"]:
+            rules = a.get("diff_rules") or a.get("scope_rules") or []
+            names = "; ".join(r["why"] or ", ".join(r["paths"]) for r in rules)
+            raise YanfFail(
+                f"the change touches paths with an impact floor of {a['floor']} ({names}), above the task's "
+                f"{art.meta.get('impact') or 'unrated'}: `yanf risk set {art.ref} impact={a['floor']} --why \"...\"`",
+                code="risk-raised",
+                ref=art.ref,
+            )
+        if risk_mod.task_tier(repo.config, art) == "high" and not art.meta.get("plan_approved_by"):
+            raise YanfFail(
+                f"{art.ref} is now high risk: a person approves it before the pull request "
+                f"(`yanf gate approve {art.ref}`)",
+                code="gated",
+                ref=art.ref,
+            )
         report = repo.verify_for(art.ref)
         if report is None or report.meta.get("result") != "PASS":
             raise YanfFail(
@@ -280,7 +298,11 @@ def next_actions(repo):
                 continue  # offered next time, once the conflicting task is done
             offered.append(t)
             base = stack_base(t, repo)
-            acts.append(_action(cfg, "build", t.ref, "ready to build", base=base))
+            act = _action(cfg, "build", t.ref, "ready to build", base=base)
+            slot = t.meta.get("role")
+            if slot and slot in cfg.builder_slots:
+                act["component"] = {**act["component"], "role": slot, "agent": cfg.resolve_role(slot)}
+            acts.append(act)
         elif st == "in-verify":
             report = repo.verify_for(t.ref)
             if report is not None and report.meta.get("result") == "PASS":

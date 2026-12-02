@@ -73,3 +73,27 @@ def as_list(v):
     if isinstance(v, str):
         return [p.strip() for p in v.split(",") if p.strip()]
     return [v]
+
+
+def glob_match(pattern, path):
+    """Path glob with ** (any depth), * (within a segment) and ?."""
+    rx = ""
+    i = 0
+    while i < len(pattern):
+        c = pattern[i]
+        if pattern.startswith("**/", i):
+            rx += "(?:.*/)?"
+            i += 3
+        elif pattern.startswith("**", i):
+            rx += ".*"
+            i += 2
+        elif c == "*":
+            rx += "[^/]*"
+            i += 1
+        elif c == "?":
+            rx += "[^/]"
+            i += 1
+        else:
+            rx += re.escape(c)
+            i += 1
+    return re.fullmatch(rx, path) is not None

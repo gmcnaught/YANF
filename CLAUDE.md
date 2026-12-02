@@ -14,7 +14,10 @@ reference.
 - `plugins/yanf/templates/yanf.toml` — the default lifecycle composition.
 - `tests/` — unittest suite; `tests/helpers.py` runs commands in-process
   against a temporary project.
-- `.yanf/` and `yanf.toml` — YANF's own lifecycle state (dogfooding).
+- `.yanf/` and `yanf.toml` — YANF's own lifecycle state (dogfooding). Its
+  impact rules make changes to the guardrails high risk; `.claude/agents/` and
+  `.claude/skills/` hold YANF's project roles (`skill-author`,
+  `harness-engineer`).
 
 ## Rules
 

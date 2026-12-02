@@ -67,11 +67,14 @@ Transitions are checked against the contract:
 | `yanf advance <ref> <status> [--why ..] [--allow-unchecked]` | Change status; enforces transitions and contracts; logs. `--allow-unchecked` (**human only**, logged) enters `in-verify` without passing checks |
 | `yanf start <task> [--base B]` | Create the task's worktree (`.yanf/worktrees/T-001`) and branch, stacked on a prerequisite still in review or on the base branch; mark it `in-progress` |
 | `yanf gate check <ref>` | Is the PRD (or high-risk task plan) approved? Exit 1 if not |
-| `yanf gate approve <ref> [--as NAME]` | **Human only.** Approve a PRD in review, or a high-risk task's plan |
+| `yanf gate approve <ref> [--as NAME] [--via chat --quote ".."]` | **Human only.** Approve a PRD in review, or a high-risk task's plan. `--via chat` records an approval the person gave in the conversation (opt-in; see below) |
 | `yanf deps <epic>` | Dependency waves: tasks in a wave can run in parallel |
 | `yanf components` | What each stage runs; checks every binding and role slot |
 | `yanf check [--suite S] [--only a,b] [--task T] [--cwd DIR]` | Run `[feedback]` checks; short failure summaries; `--task` saves evidence for verify and runs in the task's worktree |
 | `yanf review record <task> --verdict PASS\|FAIL [--summary ..] [--finding ..] [--guide ..]` | Record a verify review; PASS needs passing check evidence; FAIL sends the task back to `in-progress`; `--guide` lines tell the human reviewer where to look |
+| `yanf risk assess <task> [--diff]` | The rating and the impact-rule floors from the task's scope; `--diff` adds what its branch actually changed, and files outside scope. Exit 1 if below a floor |
+| `yanf risk set <task> impact=L likelihood=L --why ".." [--lower]` | Change a rating. Raising is open; lowering needs `--lower` (**human only**) and never goes below a floor |
+| `yanf commit [--if-auto] [--dry-run]` | Commit `.yanf/` and `yanf.toml` only, with a message from the audit log. `--if-auto` commits only when `[lifecycle] commit_state = "auto"` |
 | `yanf packet <ref>` | What a person needs to decide: the PRD approval packet, a high-risk plan packet, or a verified task's pull request body |
 | `yanf role new <slot> [--description D]` | Scaffold `.claude/agents/<slot>.md` and `.claude/skills/practice-<slot>/`, and bind the slot in `[roles]` |
 | `yanf hook pre-tool-use\|subagent-stop` | Claude Code hook handler (used by the plugin's `hooks.json`). Reads hook JSON on stdin and prints hook JSON, not the output contract |
@@ -120,7 +123,8 @@ terminal. In a project with a `yanf.toml`, they:
 
 | Rule | Applies to |
 |---|---|
-| Deny `yanf gate approve`, `--allow-unchecked`, and merging PRs/MRs | all agents and the main conversation |
+| Deny `yanf gate approve`, `--allow-unchecked`, `yanf risk set --lower`, and merging PRs/MRs | all agents and the main conversation (except recorded chat approvals; see below) |
+| Deny edits that lower `impact`, `likelihood` or `risk` | all agents and the main conversation |
 | Deny force pushes, `--all`/`--mirror`, and pushes to main, master or the base branch | all agents and the main conversation |
 | Deny writes that add approval fields or `status: approved`; deny edits to `.yanf/log.jsonl` | all agents and the main conversation |
 | Deny edits to a task worktree's own `.yanf/` copy | all agents and the main conversation |
@@ -129,6 +133,32 @@ terminal. In a project with a `yanf.toml`, they:
 | Deny code edits by planning roles (product manager, architect, reviewer, qa) | those roles |
 | Deny implementer edits outside task worktrees (`.yanf/` progress logs are fine) | the implementer |
 | Block the implementer from stopping while its task is still `in-progress` | the implementer |
+
+## Risk rules
+
+`[[risk.impact_rule]]` entries in `yanf.toml` set an impact floor for any task
+whose `scope` could touch their paths (an unscoped task could touch anything,
+so every rule applies). `yanf new task` raises impact to the floor, `yanf
+validate` flags a task below it, and `in-pr` re-checks against the branch's
+actual diff: a change that strayed into a higher-impact area has to be
+re-rated, and approved if it's now high risk, before its pull request opens.
+
+```toml
+[[risk.impact_rule]]
+paths = ["src/auth/**", "migrations/**"]
+min   = "high"
+why   = "security and data"
+```
+
+## Chat approvals
+
+With `[gates] chat_approvals = true`, a person can approve by replying in the
+conversation (handy from a phone). The main conversation records it with
+`yanf gate approve <ref> --via chat --as NAME --quote "<their words>"`; the
+hook allows that and nothing looser, and subagents can never record one. yanf
+can't verify a chat approval, so it's always marked as one: `approved_via:
+chat` and the quote on the artifact, and `via`/`quote` in the log. It's off by
+default.
 
 If a hook hits an internal error it allows the call and writes the error to
 `.yanf/cache/hook-errors.log`, so a bug can't lock you out.

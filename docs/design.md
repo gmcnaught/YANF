@@ -1,6 +1,6 @@
 # YANF design (draft v1)
 
-Status: M1 (engine core) and M2 (conductor, default roles, hooks) are built; see `docs/cli.md`. The rest is design.
+Status: M1 (engine core) and M2 (conductor, default roles, hooks) are built, and M2.5's tooling is in place: YANF now runs its own lifecycle, starting with M3. See `docs/cli.md`. The rest is design.
 
 ## 1. Goal
 
@@ -518,6 +518,16 @@ The person approves in their own terminal (`yanf gate approve prd/x`) or in
 the tracker. Agents may *request* approval (comment, notify) and may *check*
 it, but never grant it.
 
+**Chat approvals (opt-in, M2.5).** A person away from a terminal, for example
+on a phone, can approve by replying in the conversation. With
+`[gates] chat_approvals = true`, the main conversation records it with
+`yanf gate approve <ref> --via chat --as NAME --quote "<their words>"`. The
+hook allows exactly that form, from the main conversation only; subagents
+never can. yanf can't verify a chat approval, so it is always recorded as one:
+the channel and the quote go on the artifact and in the log. It trades some
+assurance for availability, so it's off by default and turning it on is a
+`yanf.toml` change, which asks the person.
+
 ### 8.1 Risk: impact × likelihood
 
 Each task is rated on two axes, each `low`, `medium` or `high`:
@@ -589,7 +599,7 @@ low    = ["low",    "low",    "medium"]
 paths = ["src/auth/**", "src/payments/**"]
 min   = "high"
 why   = "security and money"
-reviewer = "local:security-reviewer"
+reviewer = "security"               # a role slot: added as a verify step when the rule matches
 
 [[risk.impact_rule]]
 paths = ["migrations/**"]
@@ -818,7 +828,7 @@ into epics and built as tasks like any other project.
 
 **The factory runs a released version, never the code it's changing.** The
 conductor, hooks and `yanf` engine come from the installed plugin, pinned to
-a release tag (`yanf--vX.Y.Z`). The working copy being edited is only ever
+a release tag (`vX.Y.Z`). The working copy being edited is only ever
 run *as the thing under test*, inside the task's worktree, by `yanf check`.
 A broken change can fail its own tests, but it can't break the run that's
 building it. The factory upgrades itself only after a person releases a new
@@ -830,12 +840,17 @@ logic and role tool lists:
 
 ```toml
 [[risk.impact_rule]]
-paths = ["plugins/yanf/hooks/**", "plugins/yanf/lib/yanf/gates/**",
-         "plugins/yanf/lib/yanf/risk/**", "plugins/*/agents/**",
-         "templates/yanf.toml", ".claude/settings.json"]
-min   = "high"
-why   = "changes what agents are allowed to do"
+paths = ["plugins/yanf/hooks/**", "plugins/yanf/lib/yanf/hooks.py",
+         "plugins/yanf/lib/yanf/gates.py", "plugins/yanf/lib/yanf/risk.py",
+         "plugins/yanf/lib/yanf/schemas.py", "plugins/yanf/lib/yanf/lifecycle.py",
+         "plugins/*/agents/**", ".claude/agents/**", ".claude/settings*.json",
+         "plugins/yanf/templates/yanf.toml", "yanf.toml", "CLAUDE.md"]
+min      = "high"
+why      = "changes what agents are allowed to do"
+reviewer = "harness-engineer"
 ```
+
+(The full set is in YANF's own `yanf.toml`.)
 
 So any change that could loosen a constraint needs plan approval, review,
 merge approval and release approval from a person. Agents can propose
@@ -850,7 +865,8 @@ request.
 
 - `skill-author`: writes and revises SKILL.md files and agent charters to
   Claude Code's conventions (concise, progressive disclosure, scripts for
-  rote work)
+  rote work). It's a second **builder**: `[stage.build] roles` lists it, and
+  a task picks it with `yanf new task … --role skill-author`
 - `harness-engineer`: hooks, permissions and the engine's command contract;
   reviews every change covered by the impact rule above
 

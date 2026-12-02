@@ -14,10 +14,10 @@ from .config import BUILTIN_AGENTS
 # Commands a stage may bind as a script. Kept in sync with cli.COMMANDS by a test.
 KNOWN_SCRIPTS = {
     "init", "new", "show", "validate", "status", "next", "advance", "gate", "deps", "components",
-    "check", "inbox", "readiness", "review", "tracker", "log", "start", "packet", "role", "hook",
+    "check", "inbox", "readiness", "review", "tracker", "log", "start", "packet", "role", "hook", "commit", "risk",
 }
 # Planned commands: bindings to them are reported, not rejected.
-PLANNED_SCRIPTS = {"watch": "M4", "report": "M4", "proposal": "M4", "risk": "M5", "forge": "M3", "pm": "M4"}
+PLANNED_SCRIPTS = {"watch": "M4", "report": "M4", "proposal": "M4", "forge": "M3", "pm": "M4"}
 
 
 def _resolve(root, ref, kind):
@@ -104,6 +104,8 @@ def report(config):
             row["components"].append({"fallback": fb, "status": st, "detail": detail})
         if s.get("role"):
             row["components"].append(check_role(name, s["role"], "role"))
+        for slot in s.get("roles", []):
+            row["components"].append({"builder": True, **check_role(name, slot, "builder")})
         for i, step in enumerate(s.get("steps", []), 1):
             if step.get("role"):
                 row["components"].append({"step": i, **check_role(name, step["role"], f"step {i}")})
@@ -125,6 +127,10 @@ def report(config):
         if name not in stages:
             issues.append({"stage": name, "severity": "warning",
                            "message": f"[stage.{name}] is configured but not in [lifecycle].stages"})
+    for i, rule in enumerate(config.raw.get("risk", {}).get("impact_rule", []) or [], 1):
+        if rule.get("reviewer"):
+            c = check_role("risk", rule["reviewer"], f"impact rule {i} reviewer")
+            rows.append({"stage": f"risk rule {i}", "components": [c]})
     unused = sorted(set(roles) - used_slots)
     return {"tracker": config.tracker, "forge": config.forge, "stages": rows, "roles": roles,
             "unused_roles": unused, "issues": issues}

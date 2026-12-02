@@ -8,16 +8,21 @@ forge = "github"
 
 [lifecycle]
 stages = ["intake", "define", "plan", "sync", "build", "verify", "ship"]  # "learn" arrives in M5
+# Lifecycle state (.yanf/, yanf.toml) in git: "ask" leaves it for you to commit
+# with `yanf commit`; "auto" lets the conductor commit it at the end of each run.
+commit_state = "auto"   # YANF commits its own lifecycle state with each run
 
 # Role slots. Stages name a slot; this table binds each slot to an agent.
 # Values: "plugin:agent", "local:<name>" (.claude/agents/<name>.md), or a built-in
 # agent such as "Explore", "Plan" or "general-purpose".
 [roles]
-product-manager = "yanf-sdlc:senior-product-manager"
-architect       = "yanf-sdlc:software-architect"
-reviewer        = "yanf-sdlc:principal-reviewer"
-implementer     = "yanf-sdlc:implementer"
-qa              = "yanf-sdlc:principal-reviewer"
+product-manager  = "yanf-sdlc:senior-product-manager"
+architect        = "yanf-sdlc:software-architect"
+reviewer         = "yanf-sdlc:principal-reviewer"
+implementer      = "yanf-sdlc:implementer"
+qa               = "yanf-sdlc:principal-reviewer"
+skill-author     = "local:skill-author"       # builds tasks that change skills and charters
+harness-engineer = "local:harness-engineer"   # reviews changes to the guardrails (risk rules below)
 
 [stage.intake]
 skill    = "yanf-sdlc:intake"
@@ -46,6 +51,7 @@ skill    = "yanf-sdlc:build"
 # Swap in another build skill here (e.g. "superpowers:subagent-driven-development").
 # Whatever runs must work in `yanf start`'s worktree and pass `yanf check --task` before in-verify.
 role     = "implementer"
+roles    = ["skill-author"]   # tasks may pick a builder: yanf new task … --role skill-author
 consumes = ["task:open"]
 produces = ["branch"]
 
@@ -68,6 +74,8 @@ gate  = "human-merge"
 # String values are checks in the default suite; [feedback.suites.<name>] adds suites.
 [feedback]
 budget_seconds = 120
+validate   = "python3 plugins/yanf/bin/yanf validate"
+components = "python3 plugins/yanf/bin/yanf components"
 # lint = "ruff check ."
 test = "python3 -m unittest discover -s tests"
 
@@ -82,3 +90,28 @@ stale_days = 3
 high   = ["medium", "high", "high"]
 medium = ["low", "medium", "high"]
 low    = ["low", "low", "medium"]
+
+# YANF builds YANF (design §11.1): anything that could change what agents are
+# allowed to do is high impact, so it needs a person's plan approval, and the
+# harness engineer reviews it in verify.
+[[risk.impact_rule]]
+paths = [
+  "plugins/yanf/hooks/**", "plugins/yanf/lib/yanf/hooks.py",
+  "plugins/yanf/lib/yanf/gates.py", "plugins/yanf/lib/yanf/risk.py",
+  "plugins/yanf/lib/yanf/schemas.py", "plugins/yanf/lib/yanf/lifecycle.py",
+  "plugins/*/agents/**", ".claude/agents/**", ".claude/settings*.json",
+  "plugins/yanf/templates/yanf.toml", "yanf.toml", "CLAUDE.md",
+]
+min      = "high"
+why      = "changes what agents are allowed to do"
+reviewer = "harness-engineer"
+
+# The engine and the skills agents follow: a bug here misleads every run.
+[[risk.impact_rule]]
+paths = ["plugins/yanf/lib/**", "plugins/*/skills/**", ".claude/skills/**"]
+min   = "medium"
+why   = "engine and agent instructions"
+
+# Approvals can be given in chat (e.g. from a phone); recorded as such.
+[gates]
+chat_approvals = true

@@ -5,7 +5,9 @@ Claude Code runs these through the plugin's hooks/hooks.json as
 returns the JSON Claude Code expects, or None to allow.
 
   pre-tool-use   Bash:  agents can't approve, skip checks, merge, push to the
-                        base branch or force-push.
+                        base branch or force-push. With chat approvals on, the
+                        main conversation may record a person's chat approval
+                        (--via chat --as --quote); subagents never can.
                  Edits: agents can't set approval fields or edit the audit log;
                         task worktrees can't edit their stale .yanf/ copy;
                         edits outside a task's scope and to yanf.toml ask
@@ -29,16 +31,17 @@ from pathlib import Path
 from .artifacts import Repo
 from .config import Config, find_root
 from .errors import YanfError
-from .util import now_iso
+from .util import glob_match, now_iso
 
 PLANNING_SLOTS = {"product-manager", "architect", "reviewer", "qa"}
-APPROVAL_LINE = re.compile(r"^[ \t]*(approved_by|approved_at|plan_approved_by|plan_approved_at|status)[ \t]*:(.*)$",
-                           re.M)
+APPROVAL_LINE = re.compile(
+    r"^[ \t]*((?:plan_)?approved_(?:by|at|via|quote)|status)[ \t]*:(.*)$", re.M)
 TASK_ID = re.compile(r"\bT-\d{3,}\b")
 
+GATE_APPROVE = re.compile(r"\byanf\b[^;&|\n]*\bgate\s+approve\b")
 BASH_RULES = [
-    (re.compile(r"\byanf\b[^;&|\n]*\bgate\s+approve\b"),
-     "Approvals are for people. Ask the user to run `yanf gate approve {ref}` in their own terminal."),
+    (re.compile(r"\byanf\b[^;&|\n]*\brisk\s+set\b[^;&|\n]*--lower\b"),
+     "Lowering a risk rating is a person's call. Raise it if you need to, or ask the user."),
     (re.compile(r"\byanf\b[^;&|\n]*--allow-unchecked\b"),
      "Skipping checks is a person's decision. Get `yanf check` passing, or ask the user."),
     (re.compile(r"\bgh\s+(pr|stack)\s+merge\b|\bglab\s+mr\s+merge\b"),
@@ -106,7 +109,7 @@ def pre_tool_use(config, payload):
     tool = payload.get("tool_name", "")
     tin = payload.get("tool_input") or {}
     if tool == "Bash":
-        return _bash(config, tin.get("command", ""))
+        return _bash(config, tin.get("command", ""), payload.get("agent_type"))
     if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
         path = tin.get("file_path") or tin.get("notebook_path")
         if not path:
@@ -118,18 +121,41 @@ def pre_tool_use(config, payload):
     return None
 
 
-def _bash(config, command):
+def _bash(config, command, agent_type=None):
+    if GATE_APPROVE.search(command):
+        reason = _gate_approve_violation(config, command, agent_type)
+        if reason:
+            return deny(reason)
     for rx, reason in BASH_RULES:
         m = rx.search(command)
         if m:
             ref = re.search(r"gate\s+approve\s+(\S+)", command)
             return deny(reason.format(ref=ref.group(1) if ref else "<ref>"))
     if SHELL_WRITE.search(command) and ".yanf" in command and re.search(
-            r"approved_by|plan_approved_by|approved_at|status:\s*approved", command):
+            r"approved_(by|at|via|quote)|status:\s*approved|impact:|likelihood:", command):
         return deny("Approval fields are set only by `yanf gate approve`, run by a person.")
     reason = _git_push_violation(config, command)
     if reason:
         return deny(reason)
+    return None
+
+
+def _gate_approve_violation(config, command, agent_type):
+    """Agents never approve. With chat approvals on, the main conversation may
+    record an approval the person gave in chat, marked as such."""
+    m = re.search(r"gate\s+approve\s+(\S+)", command)
+    ref = m.group(1) if m else "<ref>"
+    chat_on = bool(config.raw.get("gates", {}).get("chat_approvals", False))
+    if not chat_on:
+        return f"Approvals are for people. Ask the user to run `yanf gate approve {ref}` in their own terminal."
+    if agent_type:
+        return "Subagents never record approvals. Report back; the main conversation asks the person."
+    if not re.search(r"--via(\s+|=)chat\b", command) or "--quote" not in command or "--as" not in command:
+        return (f"Only record an approval the person gave in this conversation, in their words: "
+                f"`yanf gate approve {ref} --via chat --as <their name> --quote \"<what they said>\"`. "
+                "Otherwise ask them to approve.")
+    if re.search(r"[;&|]", command.split("gate", 1)[1]):
+        return "Run the chat approval on its own, not chained with other commands."
     return None
 
 
@@ -218,13 +244,17 @@ def _edit(config, path, text, agent_type):
             return deny("The audit log is append-only and written by yanf.")
         if text and approvals(text) - approvals(_read(path)):
             return deny("Approval fields and 'status: approved' are set only by `yanf gate approve`, run by a person.")
+        lowered = _lowered_ratings(text, _read(path))
+        if lowered:
+            return deny(f"This lowers {', '.join(lowered)}. Lowering a risk rating is a person's call "
+                        "(`yanf risk set … --lower`); raising is fine.")
         return None
 
     # Anywhere else in the project.
     slots = _slots_for(config, agent_type)
     if slots & PLANNING_SLOTS and _under(path, root):
         return deny(f"The {'/'.join(sorted(slots))} role writes lifecycle artifacts under .yanf/ only, not code or docs.")
-    if "implementer" in slots and _under(path, root):
+    if slots & set(config.builder_slots) and _under(path, root):
         return deny("Implementers change code only in their task's worktree (.yanf/worktrees/<T-NNN>, from "
                     "`yanf start`), so the control checkout stays clean.")
     return None
@@ -241,6 +271,17 @@ def approvals(text):
         elif value not in ("", "null", "~"):
             out.add((key, value))
     return out
+
+
+RATING_LINE = re.compile(r"^[ \t]*(impact|likelihood|risk)[ \t]*:[ \t]*['\"]?(low|medium|high)\b", re.M)
+
+
+def _lowered_ratings(new_text, old_text):
+    """Rating fields the edit sets lower than the file has now."""
+    from .risk import rank
+
+    old = {k: v for k, v in RATING_LINE.findall(old_text or "")}
+    return sorted({k for k, v in RATING_LINE.findall(new_text or "") if k in old and rank(v) < rank(old[k])})
 
 
 def _read(path):
@@ -266,30 +307,6 @@ def _task_scope(config, task_id):
     return list(t.meta.get("scope") or []) if t else []
 
 
-def glob_match(pattern, path):
-    """Path glob with ** (any depth), * (within a segment) and ?."""
-    rx = ""
-    i = 0
-    while i < len(pattern):
-        c = pattern[i]
-        if pattern.startswith("**/", i):
-            rx += "(?:.*/)?"
-            i += 3
-        elif pattern.startswith("**", i):
-            rx += ".*"
-            i += 2
-        elif c == "*":
-            rx += "[^/]*"
-            i += 1
-        elif c == "?":
-            rx += "[^/]"
-            i += 1
-        else:
-            rx += re.escape(c)
-            i += 1
-    return re.fullmatch(rx, path) is not None
-
-
 def _slots_for(config, agent_type):
     """Role slots bound to the agent making the call (empty for the main conversation)."""
     if not agent_type:
@@ -309,7 +326,7 @@ def _slots_for(config, agent_type):
 def subagent_stop(config, payload):
     if payload.get("stop_hook_active"):
         return None  # already asked once; don't loop
-    if "implementer" not in _slots_for(config, payload.get("agent_type")):
+    if not _slots_for(config, payload.get("agent_type")) & set(config.builder_slots):
         return None
     message = payload.get("last_assistant_message") or ""
     repo = Repo(config)

@@ -117,6 +117,13 @@ class Config:
         return self.roles.get(slot)
 
     @property
+    def builder_slots(self):
+        """Role slots that build tasks: the build stage's role plus [stage.build].roles."""
+        b = self.stage("build")
+        out = [b["role"]] if b.get("role") else []
+        return out + [r for r in b.get("roles", []) if r not in out]
+
+    @property
     def feedback(self):
         return dict(self.raw.get("feedback", {}))
 
