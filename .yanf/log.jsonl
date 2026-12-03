@@ -172,3 +172,5 @@
 {"ts": "2026-12-03T02:41:50Z", "actor": "Claude", "event": "advance", "ref": "epic/guardrails-push-verify", "frm": "open", "to": "in-progress", "why": "rollup from T-016"}
 {"ts": "2026-12-03T02:41:51Z", "actor": "Claude", "event": "advance", "ref": "T-018", "frm": "open", "to": "in-progress", "why": null}
 {"ts": "2026-12-03T02:45:02Z", "actor": "Claude", "event": "advance", "ref": "T-016", "frm": "in-progress", "to": "in-verify", "why": "check.json records head/branch/clean (R11); 8 tests in tests/test_check_evidence.py; yanf check passes"}
+{"ts": "2026-12-03T02:47:13Z", "actor": "Claude", "event": "advance", "ref": "T-016", "frm": "in-verify", "to": "in-progress", "why": "fixing harness findings"}
+{"ts": "2026-12-03T02:47:46Z", "actor": "Claude", "event": "advance", "ref": "T-018", "frm": "in-progress", "to": "in-verify", "why": "Hook denies Edit/Write/MultiEdit/NotebookEdit of updates/*/check.json, edits changing a verify report's commit:, and shell redirects/in-place writers to that evidence; yanf check --task T-018 passes"}
