@@ -341,6 +341,8 @@ class _Word(NamedTuple):
 class _Parsed(NamedTuple):
     commands: list  # simple commands, each a list of _Word
     defines: bool   # the command defines a function or alias, or changes PATH or the command hash
+    piped: list     # for each simple command, whether it reads a pipe (`|` or `|&` before it)
+    plain: bool     # parsed by plain splitting (quoting the scanner doesn't follow)
 
 
 class GitCall(NamedTuple):
@@ -370,6 +372,7 @@ class _Scanner:
         self.skip = None  # "redir", or ("heredoc", strip_tabs): what the next word is
         self.heredocs = []
         self.defines = False
+        self.piped, self.next_piped = [], False
 
     def run(self):
         s = self.s
@@ -403,7 +406,13 @@ class _Scanner:
             elif ch == "$" and s.startswith("(", self.i + 1):
                 self._end_command()
                 self.i += 2
+            elif ch == "|" and not s.startswith("||", self.i):  # a pipe: `|` or `|&`
+                self._end_command()
+                self.next_piped = True
+                self.i += 2 if s.startswith("|&", self.i) else 1
             elif ch in ";&|()\n":
+                if ch == "|":  # `||`
+                    self.i += 1
                 if ch == "(" and self.buf is not None:  # name() { … }, arr=( … ), extglob @( … )
                     self.defines, self.lit = True, False
                 self._end_command()
@@ -423,7 +432,8 @@ class _Scanner:
                 self.buf.append(ch)
                 self.i += 1
         self._end_command()
-        return _Parsed(self.commands, self.defines or _defines(self.commands) or bool(_FUNC_DEF.search(s)))
+        return _Parsed(self.commands, self.defines or _defines(self.commands) or bool(_FUNC_DEF.search(s)),
+                       self.piped, False)
 
     def _begin(self):
         if self.buf is None:
@@ -496,6 +506,8 @@ class _Scanner:
         self._end_word()
         if self.cur:
             self.commands.append(self.cur)
+            self.piped.append(self.next_piped)
+            self.next_piped = False
         self.cur = []
         self.skip = None
 
@@ -514,18 +526,23 @@ class _Scanner:
 def _scan_plain(s):
     """Whitespace splitting at the separators, ignoring quotes: for input the scanner doesn't follow.
     Only words of plain characters count as literal."""
-    commands, cur = [], []
+    commands, piped, cur, nxt = [], [], [], False
     for m in re.finditer(r"\$\(|[;&|()\n`]|[^\s;&|()`]+", s):
         t = m.group(0)
         if t in ("$(", "{", "}") or t in ";&|()\n`":
             if cur:
                 commands.append(cur)
+                piped.append(nxt)
+                nxt = False
             cur = []
+            nxt = nxt or t == "|"  # `||` counts as a pipe here too: plain splitting errs toward checking
         else:
             cur.append(_Word(t, m.start(), m.end(), bool(_PLAIN_LITERAL.fullmatch(t))))
     if cur:
         commands.append(cur)
-    return _Parsed(commands, bool(re.search(r"[^\s;&|()`$<>]\(", s) or _FUNC_DEF.search(s)) or _defines(commands))
+        piped.append(nxt)
+    return _Parsed(commands, bool(re.search(r"[^\s;&|()`$<>]\(", s) or _FUNC_DEF.search(s)) or _defines(commands),
+                   piped, True)
 
 
 def _defines(commands):
@@ -600,17 +617,22 @@ def _position(call):
     return "argument"
 
 
+def _runs(words, k):
+    """Whether words[k] runs as a command: first after reserved words and assignments, or behind a
+    command that runs its arguments (env, command, nice, …)."""
+    before = words[_lead(words):k]
+    return all(_ASSIGNMENT.match(w.text) for w in before) or any(_cmdname(w.text) in _RUNNERS for w in before)
+
+
 def _reentry(parsed):
     """Whether the command can re-read text as shell code: a shell, eval, source, `.`, exec, xargs,
     parallel, find -exec or env -S anywhere in it."""
     for words in parsed.commands:
-        lead = _lead(words)
         for k, w in enumerate(words):
             name = _cmdname(w.text)
             if name in _SHELLS or name in ("xargs", "parallel") or w.text in _ARG_FEEDERS:
                 return True
-            if name in _SHELL_BUILTINS and (k == lead or _ASSIGNMENT.match(words[k - 1].text)
-                                            or _cmdname(words[k - 1].text) in _RUNNERS):
+            if name in _SHELL_BUILTINS and _runs(words, k):
                 return True
             if name == "env" and any(x.text.startswith(("-S", "--split-string")) for x in words[k + 1:]):
                 return True
@@ -647,9 +669,16 @@ def _git_push_violation(config, command):
         if why:
             return f"Push denied: {why}. {PUSH_FORM}"
     reentry = _reentry(parsed)
-    snippet = _unaccounted_push(command, calls, reentry)
+    snippet = _unaccounted_push(command, parsed, calls, reentry)
     if snippet:
         return PUSH_FALLBACK.format(snippet=snippet) + PUSH_FORM
+    if calls:
+        for words, piped in zip(parsed.commands, parsed.piped):
+            why = _filter_violation(words, parsed.plain) if piped else None
+            if why:
+                return (f"Push denied: git's output may be piped only into {', '.join(_FILTERS)}, or sed "
+                        f"without an `e` command or `w` flag; this pipes into {why}, which could run text "
+                        f"from it, like a commit message, as a push. {PUSH_FORM}")
     if reentry and _DATA_FLOW.search(command) and _shell_fed(parsed):
         return ("Push denied: output from git can reach a shell or `eval` here (a pipe, `$(…)`, `<(…)` or a "
                 "here-document), so text in it, like a commit message, could run as a push. Run git and the "
@@ -657,16 +686,73 @@ def _git_push_violation(config, command):
     return None
 
 
+_FILTERS = ("grep", "egrep", "fgrep", "head", "tail", "wc", "sort", "uniq", "cut", "tr", "cat", "less",
+            "column", "jq", "nl", "tac", "tee")
+_SED_OPTS = frozenset({"-n", "--quiet", "--silent", "-E", "-r", "--regexp-extended", "-u", "--unbuffered",
+                       "-z", "--null-data", "-s", "--separate", "--posix"})
+_SED_ADDR = r"(?:\d+|\$|/(?:[^/\\]|\\.)*/I?)"
+_SED_RANGE = rf"(?:{_SED_ADDR}(?:,(?:{_SED_ADDR}|[+~]?\d+))?\s*!?)?"
+_SED_SAFE = re.compile(rf"\s*{_SED_RANGE}\s*(?:[pdqQPDNnhHgGxl=]?|s(.)(?:(?!\1)[^\\\n]|\\.)*\1"
+                       rf"(?:(?!\1)[^\\\n]|\\.)*\1[gpiImM0-9]*|y(.)(?:(?!\2).)*\2(?:(?!\2).)*\2)\s*")
+
+
+def _filter_violation(words, plain):
+    """Why a pipe stage isn't one of the filters git output may go to, or None."""
+    lead = _lead(words)
+    if lead >= len(words):
+        return None
+    name = _cmdname(words[lead].text)
+    args = words[lead + 1:]
+    if any(w.text in ("<(", ">(") and not w.literal for w in args) or (plain and not all(w.literal for w in words)):
+        return f"`{name}` with a process substitution or quoting the hook can't follow"
+    if name == "sed":
+        return _sed_violation(args)
+    if name not in _FILTERS:
+        return f"`{words[lead].text}`"
+    for w in args:
+        key = w.text.split("=", 1)[0]
+        if (name == "sort" and key.startswith("--co") and "--compress-program".startswith(key)) or \
+                (name == "less" and (w.text.startswith(("+", "-+", "-k")) or key.startswith("--lesskey"))):
+            return f"`{name} {w.text}`, which can run a program"
+    return None
+
+
+def _sed_violation(args):
+    scripts, k, explicit = [], 0, False
+    while k < len(args):
+        w = args[k]
+        t = w.text
+        if t in _SED_OPTS:
+            k += 1
+            continue
+        if t in ("-e", "--expression") and k + 1 < len(args):
+            scripts.append(args[k + 1])
+            explicit = True
+            k += 2
+            continue
+        if t.startswith(("--expression=", "-e")):
+            scripts.append(w._replace(text=t.split("=", 1)[1] if t.startswith("--") else t[2:]))
+            explicit = True
+        elif t.startswith("-"):
+            return f"`sed {t}`"
+        elif not explicit and not scripts:
+            scripts.append(w)
+        k += 1
+    for w in scripts:
+        if not w.literal or not all(_SED_SAFE.fullmatch(c) for c in re.split(r"[;\n]", w.text)):
+            return f"`sed {w.text}`, whose script the hook allows only as s, y, p, d, q and similar"
+    return None
+
+
 def _shell_fed(parsed):
     """Whether a shell interpreter or eval/source/`.` is in the command (as reported by _reentry, minus
     xargs, parallel, find -exec and exec, which don't read code by themselves)."""
     for words in parsed.commands:
-        lead = _lead(words)
         for k, w in enumerate(words):
             name = _cmdname(w.text)
             if name in _SHELLS:
                 return True
-            if name in ("eval", "source", ".") and (k == lead or _cmdname(words[k - 1].text) in _RUNNERS):
+            if name in ("eval", "source", ".") and _runs(words, k):
                 return True
     return False
 
@@ -874,24 +960,41 @@ def _message_words(call):
     return out
 
 
-def _unaccounted_push(command, calls, reentry):
-    """R4: the text around the first `push` word that is neither a checked push's subcommand nor inside
-    a literal -m/--message value of a `git commit`, `git tag` or `git merge`; None if there's none.
-    Push words count after the first `git` word, or anywhere once the command can re-read text as code
-    (and then no message is exempt). `calls` are the invocations where git is a command."""
+def _lone_message_command(command, parsed, call):
+    """Whether the whole command is one `git [-C <path>]… commit|tag|merge …`: one simple command, git
+    first, no pipe, substitution or here-document. Only then is a -m message exempt."""
+    g = call.globals
+    return (not parsed.plain and len(parsed.commands) == 1 and call.at == 0
+            and not any(t in command for t in ("$(", "`", "<(", ">(", "<<"))
+            and len(g) % 2 == 0 and all(g[k] == "-C" for k in range(0, len(g), 2)))
+
+
+def _unaccounted_push(command, parsed, calls, reentry):
+    """R4: the text around the first suspect `push` word that is neither a checked push's subcommand nor
+    inside a literal -m/--message value of a lone `git commit`, `git tag` or `git merge`; None if there's
+    none. A push word is suspect after the first `git` word, in the same simple command as a `git` word
+    (in either order), or anywhere once the command can re-read text as code. `calls` are the
+    invocations where git is a command."""
     words = _raw_words(command)
     # A word ending in `git` counts, so `env -S"git …"` and `-Sgit` aren't missed.
-    first = next((k for k, w in enumerate(words) if _cmdname(w[0]).casefold().endswith(("git", "git.exe"))), None)
-    if first is None:
+    gits = [k for k, w in enumerate(words) if _cmdname(w[0]).casefold().endswith(("git", "git.exe"))]
+    if not gits:
         return None
-    pushes = [w for w in (words if reentry else words[first + 1:]) if w[0].casefold() == "push"]
+    segments = [(ws[0].start, ws[-1].end) for ws in parsed.commands]
+    git_segments = {seg for seg in segments for k in gits if seg[0] <= words[k][1] and words[k][2] <= seg[1]}
+
+    def suspect(k):
+        _, a, b = words[k]
+        return reentry or k > gits[0] or any(x <= a and b <= y for x, y in git_segments)
+
+    pushes = [w for k, w in enumerate(words) if w[0].casefold() == "push" and suspect(k)]
     spans = []
     for c in calls:
         if c.sub_at is None:
             continue
         if c.subcommand.casefold() == "push":
             spans.append(c.words[c.sub_at])
-        elif c.subcommand in ("commit", "tag", "merge") and not reentry:
+        elif c.subcommand in ("commit", "tag", "merge") and _lone_message_command(command, parsed, c):
             spans.extend(w for w in _message_words(c) if w.literal)
     for _, a, b in pushes:
         if not any(s.start <= a and b <= s.end for s in spans):
