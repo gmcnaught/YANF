@@ -10,11 +10,10 @@ returns the JSON Claude Code expects, or None to allow.
                         no force and no other option; every git invocation is
                         found (after wrappers, in subshells and substitutions),
                         and a `push` word after `git` that isn't such a push
-                        or a commit/tag/merge message denies the command (no
-                        message is exempt once the command can re-read text
-                        as code: a shell, eval, xargs, …). git behind xargs,
-                        parallel or find -exec, and git output fed to a
-                        shell, are denied too. The base
+                        or the -m message of a command that is only `git
+                        commit|tag|merge` denies the command. git behind
+                        xargs, parallel or find -exec is denied, and git
+                        output may be piped only into a few filters. The base
                         branch is resolved like config.base_branch, from
                         git's files (the hook runs no git); if they can't be
                         read, every push is denied. With chat
