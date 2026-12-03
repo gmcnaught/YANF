@@ -207,3 +207,4 @@
 {"ts": "2026-12-03T05:06:11Z", "actor": "Claude", "event": "review", "ref": "T-019", "result": "PASS"}
 {"ts": "2026-12-03T05:11:39Z", "actor": "Claude", "event": "review", "ref": "T-013", "result": "FAIL"}
 {"ts": "2026-12-03T05:11:39Z", "actor": "Claude", "event": "advance", "ref": "T-013", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
+{"ts": "2026-12-03T05:20:38Z", "actor": "Claude", "event": "advance", "ref": "T-013", "frm": "in-progress", "to": "in-verify", "why": "Round-1 findings closed by class: no -m exemption under re-entry, push order-independent under re-entry, git behind xargs/parallel/find -exec denied, git output into a shell denied, defines and resolve mutation-tested, git-as-argument left to the fallback with a fitting reason. yanf check passes."}
