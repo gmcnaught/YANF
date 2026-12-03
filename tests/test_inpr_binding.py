@@ -143,7 +143,9 @@ class InPrBindingTest(ProjectTest):
                 p.write_text(frontmatter.dump(meta, body))
                 msg = self.refused("not-verified")
                 self.assertIn("none recorded", msg)
+                self.assertNotIn("is for none", msg)
                 self.assertIn(self.verified, msg)  # the tip
+                self.assertIn("yanf advance T-001 in-progress", msg)
         self.assertEqual(self.ls_remotes(), [])
 
     def test_report_commit_that_differs_from_the_tip_is_not_verified(self):
@@ -176,19 +178,52 @@ class InPrBindingTest(ProjectTest):
         self.assertEqual(self.status(), "in-pr")
 
     def test_origin_with_an_extra_commit_is_not_verified(self):
+        # The extra commit was pushed straight to origin: this checkout doesn't have it,
+        # so its ancestry can't be proved.
         self.push_to_origin(self.verified)
         theirs = self.extra_commit_on_origin()
         self.assertEqual(self.tip(), self.verified)
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.g("cat-file", "-e", theirs)
         msg = self.refused("not-verified")
         self.assertIn(theirs, msg)
         self.assertIn(self.verified, msg)
         self.assertIn("origin", msg)
+        self.assertIn("not present locally", msg)
 
-    def test_origin_at_another_commit_is_not_verified(self):
-        self.push_to_origin("main")
-        other = self.g("rev-parse", "main").strip()
+    def test_origin_at_a_diverged_commit_is_not_verified(self):
+        self.g("checkout", "-q", "-b", "side", "main")
+        (self.tmp / "side.txt").write_text("side\n")
+        self.g("add", "side.txt")
+        self.g("commit", "-q", "-m", "side")
+        other = self.g("rev-parse", "side").strip()
+        self.g("checkout", "-q", "main")
+        self.push_to_origin(other)
         msg = self.refused("not-verified")
         self.assertIn(other, msg)
+        self.assertIn("not an ancestor", msg)
+
+    def test_origin_at_an_ancestor_of_the_verified_commit_advances(self):
+        self.push_to_origin("main")
+        self.ok("advance", "T-001", "in-pr")
+
+    def test_reentering_in_pr_after_review_fixes_advances(self):
+        # forge open pushed V1; review asked for fixes; V2 is verified on top of it.
+        self.push_to_origin(self.verified)
+        self.ok("advance", "T-001", "in-pr")
+        self.ok("advance", "T-001", "in-progress")
+        v2 = self.commit_in_worktree("fix.txt")
+        self.ok("check", "--task", "T-001")
+        self.ok("advance", "T-001", "in-verify")
+        self.ok("review", "record", "T-001", "--verdict", "PASS")
+        self.assertEqual(self.report()["commit"], v2)
+        self.ok("advance", "T-001", "in-pr")
+        self.assertEqual(self.status(), "in-pr")
+
+    def test_merge_base_failing_otherwise_is_git(self):
+        self.push_to_origin("main")
+        self.hosts.script("git", ["merge-base", "--is-ancestor"], stderr="fatal: odd\n", code=2)
+        self.refused("git")
 
     def test_no_origin_remote_advances_without_a_host_call(self):
         self.g("remote", "remove", "origin")
