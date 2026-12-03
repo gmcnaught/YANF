@@ -10,7 +10,11 @@ returns the JSON Claude Code expects, or None to allow.
                         no force and no other option; every git invocation is
                         found (after wrappers, in subshells and substitutions),
                         and a `push` word after `git` that isn't such a push
-                        or a commit/tag message denies the command. The base
+                        or a commit/tag/merge message denies the command (no
+                        message is exempt once the command can re-read text
+                        as code: a shell, eval, xargs, …). git behind xargs,
+                        parallel or find -exec, and git output fed to a
+                        shell, are denied too. The base
                         branch is resolved like config.base_branch, from
                         git's files (the hook runs no git); if they can't be
                         read, every push is denied. With chat
@@ -289,10 +293,23 @@ def _gate_approve_violation(config, command, agent_type):
 PUSH_FORM = ("The only push agents may run is `git push origin refs/heads/<task-branch>:refs/heads/<task-branch>` "
              "(`-C <path>` before `push` and -u, -n, -v, -q, --porcelain, --no-follow-tags and "
              "--no-recurse-submodules after it are fine); better, ship with `yanf forge open <task>`.")
-PUSH_FALLBACK = ("The word `push` comes after `git` outside a push the hook can check (in a string, `sh -c`, "
-                 "`eval`, a variable or another command's arguments), so it counts as a hidden push. To search "
-                 "text, use the Grep tool; for a commit message, use `git commit -F <file>`; otherwise rephrase "
-                 "the text or put it in a file. ")
+PUSH_FALLBACK = ("This command has `{snippet}`, which looks like a `git push` the hook can't check (in a string, "
+                 "`sh -c`, `eval`, a variable, another command's arguments, or text the shell re-reads as code). "
+                 "To search text, use the Grep tool; for a commit message, use `git commit -F <file>`; otherwise "
+                 "rephrase the text or put it in a file. ")
+PUSH_PLUMBING = {"send-pack", "http-push"}  # git commands that push without the word `push`
+# Commands that run their arguments (git behind them is still a command); xargs, parallel and find's
+# -exec also add arguments the hook can't see.
+_RUNNERS = frozenset({"env", "command", "exec", "nice", "nohup", "time", "sudo", "doas", "timeout", "stdbuf",
+                      "ionice", "chrt", "taskset", "flock", "watch", "strace", "ltrace", "setsid", "unbuffer",
+                      "chronic", "su", "runuser", "chroot", "nsenter", "unshare", "systemd-run", "firejail",
+                      "xargs", "parallel"})
+_ARG_FEEDERS = frozenset({"xargs", "parallel", "-exec", "-execdir", "-ok", "-okdir"})
+# Commands that read text as shell code: anywhere for the interpreters, as a command for the builtins.
+_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "mksh", "fish", "busybox"})
+_SHELL_BUILTINS = frozenset({"eval", "source", ".", "exec"})
+_ASSIGNMENT = re.compile(r"^[A-Za-z_]\w*\+?=")
+_DATA_FLOW = re.compile(r"(?<!\|)\|(?!\|)|\$\(|`|<\(|<<")
 PUSH_CHECK_FAILED = (
     "The push check hit an internal error, so this git command is denied: push checks fail closed. The "
     "traceback is in .yanf/cache/hook-errors.log; commands without `git` still run. Tell the user. A person "
@@ -567,12 +584,51 @@ def _git_invocations(command):
     return _calls(_parse(command))
 
 
+def _cmdname(text):
+    """A command word's name: its last path component (`.` stays `.`)."""
+    return text.rstrip("/").rsplit("/", 1)[-1] or text
+
+
+def _position(call):
+    """'command' when git is the command word (after reserved words and assignments), 'runner' when a
+    command that runs its arguments comes before it (env, nice, xargs, find -exec, …), else 'argument'."""
+    before = call.words[_lead(call.words):call.at]
+    if all(_ASSIGNMENT.match(w.text) for w in before):
+        return "command"
+    if any(_cmdname(w.text) in _RUNNERS or w.text in _ARG_FEEDERS for w in before):
+        return "runner"
+    return "argument"
+
+
+def _reentry(parsed):
+    """Whether the command can re-read text as shell code: a shell, eval, source, `.`, exec, xargs,
+    parallel, find -exec or env -S anywhere in it."""
+    for words in parsed.commands:
+        lead = _lead(words)
+        for k, w in enumerate(words):
+            name = _cmdname(w.text)
+            if name in _SHELLS or name in ("xargs", "parallel") or w.text in _ARG_FEEDERS:
+                return True
+            if name in _SHELL_BUILTINS and (k == lead or _ASSIGNMENT.match(words[k - 1].text)
+                                            or _cmdname(words[k - 1].text) in _RUNNERS):
+                return True
+            if name == "env" and any(x.text.startswith(("-S", "--split-string")) for x in words[k + 1:]):
+                return True
+    return False
+
+
 def _git_push_violation(config, command):
     """Why a command's pushes fall outside the one allowed form, or None. Runs no git."""
     parsed = _parse(command)
-    calls = _calls(parsed)
+    calls = [c for c in _calls(parsed) if _position(c) != "argument"]
     for call in calls:
+        feeders = [w.text for w in call.words[:call.at] if _cmdname(w.text) in _ARG_FEEDERS]
+        if feeders:
+            return (f"Push denied: `{feeders[0]}` runs git with arguments the hook can't see (they come from "
+                    f"input or file names), so it can't tell whether that's a push. {PUSH_FORM}")
         why = _subcommand_violation(command, call)
+        if not why and call.subcommand in PUSH_PLUMBING:
+            why = f"`git {call.subcommand}` is plumbing that pushes"
         if why:
             return f"Push denied: {why}. {PUSH_FORM}"
     pushes = [c for c in calls if c.subcommand is not None and c.subcommand.casefold() == "push"]
@@ -590,9 +646,29 @@ def _git_push_violation(config, command):
                    "tell whether this push reaches it; ask a person to set `[git] base` in yanf.toml")
         if why:
             return f"Push denied: {why}. {PUSH_FORM}"
-    if _unaccounted_push(command, calls):
-        return PUSH_FALLBACK + PUSH_FORM
+    reentry = _reentry(parsed)
+    snippet = _unaccounted_push(command, calls, reentry)
+    if snippet:
+        return PUSH_FALLBACK.format(snippet=snippet) + PUSH_FORM
+    if reentry and _DATA_FLOW.search(command) and _shell_fed(parsed):
+        return ("Push denied: output from git can reach a shell or `eval` here (a pipe, `$(…)`, `<(…)` or a "
+                "here-document), so text in it, like a commit message, could run as a push. Run git and the "
+                f"shell separately, or read the output with the Read tool. {PUSH_FORM}")
     return None
+
+
+def _shell_fed(parsed):
+    """Whether a shell interpreter or eval/source/`.` is in the command (as reported by _reentry, minus
+    xargs, parallel, find -exec and exec, which don't read code by themselves)."""
+    for words in parsed.commands:
+        lead = _lead(words)
+        for k, w in enumerate(words):
+            name = _cmdname(w.text)
+            if name in _SHELLS:
+                return True
+            if name in ("eval", "source", ".") and (k == lead or _cmdname(words[k - 1].text) in _RUNNERS):
+                return True
+    return False
 
 
 def _subcommand_violation(command, call):
@@ -798,25 +874,30 @@ def _message_words(call):
     return out
 
 
-def _unaccounted_push(command, calls):
-    """R4: whether a `push` word after the first `git` word is neither a parsed push's subcommand nor
-    inside a literal -m/--message value of a parsed `git commit` or `git tag`."""
+def _unaccounted_push(command, calls, reentry):
+    """R4: the text around the first `push` word that is neither a checked push's subcommand nor inside
+    a literal -m/--message value of a `git commit`, `git tag` or `git merge`; None if there's none.
+    Push words count after the first `git` word, or anywhere once the command can re-read text as code
+    (and then no message is exempt). `calls` are the invocations where git is a command."""
     words = _raw_words(command)
-    first = next((k for k, w in enumerate(words) if _is_git(w[0])), None)
+    # A word ending in `git` counts, so `env -S"git …"` and `-Sgit` aren't missed.
+    first = next((k for k, w in enumerate(words) if _cmdname(w[0]).casefold().endswith(("git", "git.exe"))), None)
     if first is None:
-        return False
-    pushes = [w for w in words[first + 1:] if w[0].casefold() == "push"]
-    if not pushes:
-        return False
+        return None
+    pushes = [w for w in (words if reentry else words[first + 1:]) if w[0].casefold() == "push"]
     spans = []
     for c in calls:
         if c.sub_at is None:
             continue
         if c.subcommand.casefold() == "push":
             spans.append(c.words[c.sub_at])
-        elif c.subcommand in ("commit", "tag", "merge"):
+        elif c.subcommand in ("commit", "tag", "merge") and not reentry:
             spans.extend(w for w in _message_words(c) if w.literal)
-    return any(not any(s.start <= a and b <= s.end for s in spans) for _, a, b in pushes)
+    for _, a, b in pushes:
+        if not any(s.start <= a and b <= s.end for s in spans):
+            text = " ".join(command[max(0, a - 30):b + 30].split()).replace("`", "'")
+            return text if len(text) <= 80 else text[:77] + "..."
+    return None
 
 
 def _new_text(tool, tin):
