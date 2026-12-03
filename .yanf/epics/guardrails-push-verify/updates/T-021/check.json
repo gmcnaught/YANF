@@ -1,8 +1,8 @@
 {
   "suite": "default",
-  "ran_at": "2026-12-03T15:24:01Z",
+  "ran_at": "2026-12-03T15:35:31Z",
   "ok": true,
-  "total_seconds": 85.77,
+  "total_seconds": 80.52,
   "budget_seconds": 120,
   "over_budget": false,
   "checks": [
@@ -11,25 +11,25 @@
       "command": "python3 plugins/yanf/bin/yanf validate",
       "ok": true,
       "exit_code": 0,
-      "seconds": 0.13
+      "seconds": 0.11
     },
     {
       "name": "components",
       "command": "python3 plugins/yanf/bin/yanf components",
       "ok": true,
       "exit_code": 0,
-      "seconds": 0.1
+      "seconds": 0.07
     },
     {
       "name": "test",
       "command": "python3 -m unittest discover -s tests",
       "ok": true,
       "exit_code": 0,
-      "seconds": 85.54
+      "seconds": 80.34
     }
   ],
   "cwd": "/home/user/yanf/.yanf/worktrees/T-021",
-  "head": "2f97f730b19f7be5cd44df2e59a56c045522aeef4010237d9d9752e33ec0c8bb",
+  "head": "7a0d9d520b9c28ee98870ab7a79bc20beae3dd30ed2ad1c3a3eb20dc5f2918a1",
   "branch": "yanf/guardrails-push-verify/T-021",
   "clean": true
 }
