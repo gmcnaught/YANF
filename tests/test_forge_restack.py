@@ -278,7 +278,8 @@ class RestackChainTest(RestackProject):
         self.assertTrue(self.on_remote("B", "C"))
         calls = self.hosts.calls("git")
         merge_b = calls.index(next(a for a in calls if "merge" in a and "refs/remotes/origin/main" in a))
-        push_b = calls.index(next(a for a in calls if "push" in a and a[-1].startswith(f"refs/heads/{self.branch['B']}:")))
+        spec_b = f"refs/heads/{self.branch['B']}:"
+        push_b = calls.index(next(a for a in calls if "push" in a and a[-1].startswith(spec_b)))
         merge_c = calls.index(next(a for a in calls if "merge" in a and f"refs/remotes/origin/{self.branch['B']}" in a
                                    and "--no-edit" in a))
         self.assertLess(merge_b, push_b)
@@ -342,6 +343,15 @@ class RestackChainTest(RestackProject):
         self.assertEqual(len(self.pushes()), n_push)
         self.assertEqual(len(self.retargets()), n_edit)
         self.assertEqual({k: self.remote_sha(k) for k in "BC"}, before)
+
+    def test_grandchild_that_also_depends_on_the_parent_is_restacked_through_its_own_parent(self):
+        self.set_meta("C", depends_on=[self.ref["A"], self.ref["B"]])
+        code, res = self.restack()
+        self.assertEqual(code, 0, res)
+        self.assertEqual([(r["task"], r["onto"]) for r in res["data"]["children"]],
+                         [(self.ref["B"], "main"), (self.ref["C"], self.branch["B"])])
+        self.assertEqual(self.retargets(), [["pr", "edit", self.pr("B"), "--base", "main"]])
+        self.assertEqual(self.remote_diff("B", "C"), ["c.txt"])
 
     def test_merged_into_a_dependencys_branch(self):
         z = self.ok("new", "task", "login", "Z")["ref"]

@@ -183,7 +183,8 @@ class _Restack:
         _catch_up(path, child, remote_ref, onto_ref)
 
         if not _is_ancestor(path, onto_ref, "HEAD"):
-            files = _merge(path, onto_ref, f"Merge origin/{onto} into {branch} (yanf forge restack {self.parent.ref})")
+            message = f"Merge origin/{onto} into {branch} (yanf forge restack {self.parent.ref})"
+            files = _integrate(path, onto_ref, message)
             if files is not None:
                 self._write_note(child, onto, files)
                 row["files"] = files
@@ -332,7 +333,7 @@ def _catch_up(path, task, remote_ref, onto_ref):
                    code="needs-person", ref=task.ref)
 
 
-def _merge(path, onto_ref, message):
+def _integrate(path, onto_ref, message):
     """Merge onto_ref into HEAD. None when it merged; the conflicted files when it
     didn't (the merge is aborted and HEAD is where it was)."""
     before = _rev(path, "HEAD")
