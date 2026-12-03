@@ -87,3 +87,31 @@
 - Open for review: the guard's `addFailure` comes after the test's own
   `stopTest`, so a verbose runner prints "ok" and then the failure. The
   result is still unsuccessful.
+
+## 2026-12-03 (principal review 1 of 3: four findings)
+- Fixed [high] order-dependent counts. `_template` builds inside
+  `helpers.shared_fixture()`, so a template build counts toward
+  `_GUARD.shared` like class and module fixtures and isn't charged to any
+  test. Proof with the final code: counts from the full run, the full run in
+  reverse, and each of the 609 ids alone are identical, with 0 failures. Each
+  forge module and test_hostcli run alone in reverse: 0 failures, identical
+  counts.
+  Recalibrated: 15 entries, down from 17. test_already_retargeted (now 90)
+  and test_a_host_failure_reading (now 88) left the table;
+  ConfigBashTest.test_allowed went from 300 to a limit of 330;
+  test_restacks_the_chain went from 130 to a limit of 150.
+- Fixed [medium] the freeze. FROZEN_ALLOWANCE maps id to limit. Adding an id
+  or raising a limit fails; removing an entry or lowering a limit passes.
+  Checked by editing a scratch copy.
+- Fixed [low] `__main__` ids. `guard_test_id` names the test by
+  `__main__.__spec__.name` or by the file's stem. Running
+  `python3 tests/test_hooks_push.py` and `tests/test_hooks_gitconfig.py`
+  directly passes.
+- Fixed [low] silent install. A re-import raises RuntimeError if either
+  wrapper is gone (it walks the `__wrapped__` chain on TestCase.run), and
+  install checks itself. New tests: the guard is active in a ProjectTest, in
+  a plain TestCase, and when test_measure_tools is imported alone in a fresh
+  process.
+- Proofs: discover passes (609 tests, 59.6s); every module passes alone;
+  `suite_ledger.py check` finds 0; `git diff 809bc6c -- plugins yanf.toml`
+  is empty; `yanf check --task T-030` PASS (65.0s).
