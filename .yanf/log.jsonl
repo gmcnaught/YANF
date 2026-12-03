@@ -98,3 +98,4 @@
 {"ts": "2026-12-03T00:21:57Z", "actor": "Claude", "event": "advance", "ref": "T-007", "frm": "in-verify", "to": "in-pr", "why": "merged locally into claude/pensive-tesla-1bkdrq on the owner's chat word (no forge yet)"}
 {"ts": "2026-12-03T00:21:57Z", "actor": "Claude", "event": "advance", "ref": "T-007", "frm": "in-pr", "to": "done", "why": "merged into claude/pensive-tesla-1bkdrq; owner said 'merge T-007' in chat"}
 {"ts": "2026-12-03T00:21:58Z", "actor": "Claude", "event": "new", "ref": "I-011", "type": "intake"}
+{"ts": "2026-12-03T00:22:08Z", "actor": "Claude", "event": "advance", "ref": "T-008", "frm": "in-verify", "to": "in-progress", "why": "add the fork-PR check now that T-007's driver fields are merged (owner-approved plan order)"}
