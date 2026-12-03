@@ -223,3 +223,5 @@
 {"ts": "2026-12-03T05:58:13Z", "actor": "Claude", "event": "advance", "ref": "T-020", "frm": "in-verify", "to": "in-progress", "why": "fixing harness findings"}
 {"ts": "2026-12-03T06:01:03Z", "actor": "Claude", "event": "advance", "ref": "T-020", "frm": "in-progress", "to": "in-verify", "why": "harness findings fixed: get-url and duplicate-ref refusals tested (mutations killed); origin read from the push cwd; yanf check passes"}
 {"ts": "2026-12-03T06:04:40Z", "actor": "Claude", "event": "review", "ref": "T-013", "result": "PASS"}
+{"ts": "2026-12-03T06:08:26Z", "actor": "Claude", "event": "review", "ref": "T-020", "result": "FAIL"}
+{"ts": "2026-12-03T06:08:26Z", "actor": "Claude", "event": "advance", "ref": "T-020", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
