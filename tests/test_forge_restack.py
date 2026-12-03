@@ -30,6 +30,14 @@ GH_STATES = {"open": "OPEN", "merged": "MERGED", "closed": "CLOSED"}
 GL_STATES = {"open": "opened", "merged": "merged", "closed": "closed"}
 
 
+_FIXTURE_DIRS = []
+
+
+def tearDownModule():
+    for d in _FIXTURE_DIRS:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 class RecordingClock:
     def __init__(self):
         self.sleeps = []
@@ -43,9 +51,42 @@ class RestackProject(ProjectTest):
 
     host = "github"
 
+    init = False  # the project comes from a fixture built once per host (see _build)
+    _fixtures = {}
+
     def setUp(self):
         super().setUp()
         self.real_git = shutil.which("git")
+        self.remote = Path(tempfile.mkdtemp(prefix="yanf-remote-")) / "remote.git"
+        self.addCleanup(shutil.rmtree, self.remote.parent, ignore_errors=True)
+        fixture = RestackProject._fixtures.get(self.host)
+        if fixture is None:
+            fixture = RestackProject._fixtures[self.host] = self._build()
+        shutil.copytree(fixture["project"], self.tmp, symlinks=True, dirs_exist_ok=True)
+        shutil.copytree(fixture["remote"], self.remote, symlinks=True)
+        self.rgit(self.tmp, "remote", "set-url", "origin", str(self.remote))
+        self.ref = dict(fixture["ref"])
+        self.branch = {k: f"yanf/login/{v}" for k, v in self.ref.items()}
+        # B has its worktree; C's was removed (restack recreates it).
+        self.rgit(self.tmp, "worktree", "add", "-q", str(self.worktree("B")), self.branch["B"])
+        self.old = {k: self.remote_sha(k) for k in "BC"}
+
+        self.hosts = doubles.install(self)
+        self.clock = RecordingClock()
+        patcher = mock.patch.object(hostcli, "CLOCK", self.clock)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.view("A", "merged", base="main")
+        self.view("B", "open", base=self.branch["A"])
+        self.view("C", "open", base=self.branch["B"])
+        if self.host == "github":
+            self.hosts.script("gh", ["pr", "edit"], stdout="https://github.com/acme/app/pull/2\n")
+        else:
+            self.hosts.script("glab", ["mr", "update"], stdout="https://gitlab.com/acme/app/-/merge_requests/2\n")
+
+    def _build(self):
+        """Build the project and remote once per host and keep a copy for later tests."""
+        self.ok("init")
         with open(self.tmp / "yanf.toml", "a", encoding="utf-8") as f:
             f.write('\n[git]\nbase = "main"\n')
         if self.host != "github":
@@ -62,8 +103,6 @@ class RestackProject(ProjectTest):
             self.set_meta(k, status="in-pr", pr=self.pr(k))
 
         # The code: main <- A (a.txt) <- B (b.txt) <- C (c.txt), all pushed.
-        self.remote = Path(tempfile.mkdtemp(prefix="yanf-remote-")) / "remote.git"
-        self.addCleanup(shutil.rmtree, self.remote.parent, ignore_errors=True)
         self.rgit(None, "init", "-q", "--bare", str(self.remote))
         top = sorted(p.name for p in self.tmp.iterdir())
         self.rgit(self.tmp, "init", "-q", "-b", "main")
@@ -84,22 +123,13 @@ class RestackProject(ProjectTest):
         self.commit_file(self.tmp, "m.txt", "m\n", "main moves on")
         self.commit_file(self.tmp, "a.txt", "a\n", "A (squashed)")
         self.rgit(self.tmp, "push", "-q", "origin", "main")
-        # B has its worktree; C's was removed (restack recreates it).
-        self.rgit(self.tmp, "worktree", "add", "-q", str(self.worktree("B")), self.branch["B"])
-        self.old = {k: self.remote_sha(k) for k in "BC"}
 
-        self.hosts = doubles.install(self)
-        self.clock = RecordingClock()
-        patcher = mock.patch.object(hostcli, "CLOCK", self.clock)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        self.view("A", "merged", base="main")
-        self.view("B", "open", base=self.branch["A"])
-        self.view("C", "open", base=self.branch["B"])
-        if self.host == "github":
-            self.hosts.script("gh", ["pr", "edit"], stdout="https://github.com/acme/app/pull/2\n")
-        else:
-            self.hosts.script("glab", ["mr", "update"], stdout="https://gitlab.com/acme/app/-/merge_requests/2\n")
+        keep = Path(tempfile.mkdtemp(prefix=f"yanf-restack-fixture-{self.host}-"))
+        _FIXTURE_DIRS.append(keep)
+        shutil.copytree(self.tmp, keep / "project", symlinks=True)
+        shutil.copytree(self.remote, keep / "remote", symlinks=True)
+        shutil.rmtree(self.remote)
+        return {"project": keep / "project", "remote": keep / "remote", "ref": dict(self.ref)}
 
     # -- project helpers ------------------------------------------------------
 
