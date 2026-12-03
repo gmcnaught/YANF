@@ -75,7 +75,8 @@ class Normaliser:
     """Canonical text for a value, with per-run values replaced by a small, explicit rule list.
 
     Rules, in order: the repo root -> <repo>; a path component under the temp dir -> <tmp>;
-    64- and 40-hex shas -> <sha>; ISO timestamps -> <ts>; the run's own dates -> <today>.
+    64- and 40-hex shas, and 7-12 hex abbreviations with a digit and a letter -> <sha>; ISO
+    timestamps -> <ts>; the run's own dates -> <today>.
     Everything else stays literal, so reason text compares exactly. Sets and dict items are
     sorted and object addresses dropped, so a value's text doesn't depend on hashing or memory.
     """
@@ -86,7 +87,10 @@ class Normaliser:
             rules.append((re.compile(re.escape(root) + r"(?![\w.-])"), "<repo>"))
         for tmp in _variants(tmpdir):
             rules.append((re.compile(re.escape(tmp.rstrip("/")) + r"/[^/\s'\"\\:,)\]}]+"), "<tmp>"))
-        rules.append((re.compile(r"(?<![0-9a-fA-F])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-fA-F])"), "<sha>"))
+        rules.append((re.compile(r"(?<![0-9A-Za-z])(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40})(?![0-9A-Za-z])"), "<sha>"))
+        # Abbreviated commit ids (git's 7, yanf's 12): commits carry their time, so these change per run.
+        rules.append((re.compile(r"(?<![0-9A-Za-z])(?=[0-9a-f]*[a-f])(?=[0-9a-f]*[0-9])[0-9a-f]{7,12}(?![0-9A-Za-z])"),
+                      "<sha>"))
         rules.append((re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?"),
                       "<ts>"))
         for day in sorted(set(today)):
@@ -764,8 +768,15 @@ def compare(base, cur, lines, norm=None, stray=False):
     for ln in drops:
         by_rule[ln.rule].append(ln)
     for rule, rls in sorted(by_rule.items()):
+        # One input run under both callers: group the rule's cases by their params without the keys
+        # its lines select callers by (e.g. `agent`), and look for a group with two callers.
         ids = {ln.src for ln in rls} | {ln.tgt for ln in rls}
-        if not any(len(c.agents) >= 2 for tid in ids for _, c in cur_cases_by_test[tid]):
+        keys = {k for ln in rls for sel in (ln.sparams, ln.tparams) if sel for k in sel}
+        callers = collections.defaultdict(set)
+        for tid in ids:
+            for p, c in cur_cases_by_test[tid]:
+                callers[(tid, tuple(kv for kv in p if kv[0] not in keys))] |= c.agents
+        if not any(len(a) >= 2 for a in callers.values()):
             findings.append(f"refused: caller-drop lines for rule {rule!r} ({', '.join(ln.where for ln in rls)}) "
                             "leave it no case run under both callers")
     if stray:
@@ -919,8 +930,17 @@ def mutate(root, file, old, new, tests, out=print):
         raise ValueError(f"{file}: OLD occurs {text.count(old)} times; it must occur exactly once")
     with tempfile.TemporaryDirectory(prefix="yanf-mutate-") as d:
         copy = Path(d) / "repo"
-        shutil.copytree(root, copy, symlinks=True,
-                        ignore=shutil.ignore_patterns(".git", "worktrees", "__pycache__", "cache"))
+        def ignore(d, names):
+            skip = {"__pycache__"} & set(names)
+            if Path(d) == root:
+                skip |= {".git"} & set(names)
+            elif Path(d) == root / ".yanf":
+                skip |= {"worktrees", "cache"} & set(names)
+            return skip
+
+        shutil.copytree(root, copy, symlinks=True, ignore=ignore)
+        # A fresh repository, so tests that need a work tree run, and nothing reaches the real .git.
+        subprocess.run(["git", "init", "-q", str(copy)], capture_output=True)
         (copy / rel).write_text(text.replace(old, new, 1))
         p = subprocess.run([sys.executable, "-c", _RUN, json.dumps(list(tests))], cwd=copy / "tests",
                            capture_output=True, text=True)

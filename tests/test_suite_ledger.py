@@ -53,7 +53,10 @@ class NormaliserTest(unittest.TestCase):
         self.assertEqual(n.text("/work/repo/plugins/x.py"), "<repo>/plugins/x.py")
         self.assertEqual(n.text("cd /tmp/yanf-test-ab12_x/.yanf && ls"), "cd <tmp>/.yanf && ls")
         self.assertEqual(n.text("commit " + "a" * 40 + " and " + "b" * 64), "commit <sha> and <sha>")
-        self.assertEqual(n.text("abc1234 " + "a" * 39), "abc1234 " + "a" * 39)  # short hex stays
+        self.assertEqual(n.text("A" * 40 + " 8334ec9..950e8fb at 858d9b46e96e"), "<sha> <sha>..<sha> at <sha>")
+        # Not a sha: no digit, no letter, too long or short, or part of a word.
+        self.assertEqual(n.text("defaced 1234567 abc123 " + "a1" * 7 + " x8334ec9"),
+                         "defaced 1234567 abc123 " + "a1" * 7 + " x8334ec9")
         self.assertEqual(n.text("at 2026-01-05T16:57:23Z, 2026-01-05T16:57:23.123+00:00"), "at <ts>, <ts>")
         self.assertEqual(n.text("created 2026-12-03, due 2027-01-01"), "created <today>, due 2027-01-01")
         self.assertEqual(n.text("Push denied: `git push origin a:main`."), "Push denied: `git push origin a:main`.")
@@ -290,6 +293,13 @@ class CallerDropTest(unittest.TestCase):
         cur = snap([self.T], self.cases([None], keep_both="both"))
         self.assertEqual(len(run_check(base, cur)), 2)  # without the line: two lost cases
         self.assertEqual(run_check(base, cur, self.LINE), [])
+
+    def test_one_input_kept_under_both_labelled_callers(self):
+        base = snap([self.T], self.cases([None, IMPL]))
+        cur_cases = self.cases([None])
+        kept = (self.T, P(command="echo x > check.json", agent=IMPL, cwd=None))
+        cur_cases[kept] = base.ledger.cases[kept]
+        self.assertEqual(run_check(base, snap([self.T], cur_cases), self.LINE), [])
 
     def test_drop_refused_when_target_decides_differently(self):
         base = snap([self.T], self.cases([None, IMPL], keep_both="both"))
