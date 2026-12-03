@@ -297,3 +297,9 @@
 {"ts": "2026-12-03T19:14:19Z", "actor": "Claude", "event": "gate-approve", "ref": "T-026", "by": "gmcnaught", "via": "chat", "quote": "approve T-026 T-028 T-032"}
 {"ts": "2026-12-03T19:14:19Z", "actor": "Claude", "event": "gate-approve", "ref": "T-028", "by": "gmcnaught", "via": "chat", "quote": "approve T-026 T-028 T-032"}
 {"ts": "2026-12-03T19:14:19Z", "actor": "Claude", "event": "gate-approve", "ref": "T-032", "by": "gmcnaught", "via": "chat", "quote": "approve T-026 T-028 T-032"}
+{"ts": "2026-12-03T19:16:47Z", "actor": "Claude", "event": "advance", "ref": "T-023", "frm": "in-verify", "to": "in-pr", "why": "merged into claude/pensive-tesla-1bkdrq on the owner's word"}
+{"ts": "2026-12-03T19:16:47Z", "actor": "Claude", "event": "advance", "ref": "T-023", "frm": "in-pr", "to": "done", "why": "merged; full suite passes (652 tests)"}
+{"ts": "2026-12-03T19:16:48Z", "actor": "Claude", "event": "advance", "ref": "T-024", "frm": "in-verify", "to": "in-pr", "why": "merged into claude/pensive-tesla-1bkdrq on the owner's word"}
+{"ts": "2026-12-03T19:16:48Z", "actor": "Claude", "event": "advance", "ref": "T-024", "frm": "in-pr", "to": "done", "why": "merged; full suite passes (652 tests)"}
+{"ts": "2026-12-03T19:16:48Z", "actor": "Claude", "event": "advance", "ref": "T-025", "frm": "in-verify", "to": "in-pr", "why": "merged into claude/pensive-tesla-1bkdrq on the owner's word"}
+{"ts": "2026-12-03T19:16:48Z", "actor": "Claude", "event": "advance", "ref": "T-025", "frm": "in-pr", "to": "done", "why": "merged; full suite passes (652 tests)"}
