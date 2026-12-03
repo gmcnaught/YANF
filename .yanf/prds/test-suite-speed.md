@@ -205,7 +205,11 @@ R9. **Regression guard (deterministic).** The suite includes a test-side
   The message names the test id, the count and the limit. A test may run
   above the limit only if it is listed in one allowance table in
   `tests/helpers.py` with its own limit and a one-line reason. When this work
-  lands, the table holds no more than 10 entries. The guard counts but never
+  lands, the table holds no more than 20 entries and is frozen: it may only
+  shrink, so a new entry needs a person's approval (amended by the owner in
+  chat, 2026-12-03: "amend R9 20"; it was 10, but 17 tests were still over
+  100 after condensing, 11 of them hook tests that R11 keeps whole). The
+  guard counts but never
   blocks or alters a subprocess, and tests that patch `subprocess.run` keep
   working.
 R10. **Regression report.** A stdlib script `tests/timings.py` (not
@@ -247,7 +251,7 @@ R11. **Kept explicit and un-merged.** These stay separate tests with all
 - [ ] Each of test_hooks_push, test_forge_restack, test_inpr_binding, test_hooks_gitconfig and test_forge_open passes alone, in reverse method order, and for one sampled test id each run alone
 - [ ] After a full run, no new `yanf-test-*` or `yanf-remote-*` directories remain in the temp dir
 - [ ] A scratch test that starts 101 `true` subprocesses fails with a message naming its id, `101` and `100`; the same test passes when it is added to the allowance table with limit 150
-- [ ] The allowance table has ≤ 10 entries, each with a reason
+- [ ] The allowance table has ≤ 20 entries, each with a reason, and a test fails if an id is added to it
 - [ ] `python3 tests/timings.py` prints wall time, the budget and two top-10 lists. It exits 0 on the sped-up suite and 1 when `budget_seconds` in a scratch copy of yanf.toml is set below twice the measured wall time
 - [ ] If the parallel runner is used: removing one test's result from a worker (fault injected in a scratch copy) makes the runner exit 1 and name the missing id, and a failing test makes it exit 1 with that test's id and traceback
 - [ ] Breaking the push allow-list in a scratch copy of hooks.py (allow `git push origin main`) still makes test_hooks_push fail, so the shared fixtures still bite
