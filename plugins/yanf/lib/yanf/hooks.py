@@ -178,6 +178,8 @@ def _bash(config, command, agent_type=None, cwd=None, payload=None):
             return deny(PUSH_CHECK_FAILED)
         if reason:
             return deny(reason)
+    elif _shell_writes_git_config(command, _parse_or_plain(command)):
+        return deny(CONFIG_FILE_REASON.format(what="this command writes what looks like a git config file"))
     if GATE_APPROVE.search(command):
         reason = _gate_approve_violation(config, command, agent_type)
         if reason:
@@ -647,7 +649,7 @@ def _git_push_violation(config, command):
     """Why a command's pushes fall outside the one allowed form, or None. Runs no git."""
     parsed = _parse(command)
     every = _calls(parsed)
-    why = _config_violation(command, every)
+    why = _config_violation(command, parsed, every)
     if why:
         return why
     calls = [c for c in every if _position(c) != "argument"]
@@ -696,6 +698,12 @@ def _git_push_violation(config, command):
         return ("Push denied: output from git can reach a shell or `eval` here (a pipe, `$(…)`, `<(…)` or a "
                 "here-document), so text in it, like a commit message, could run as a push. Run git and the "
                 f"shell separately, or read the output with the Read tool. {PUSH_FORM}")
+    for call in calls:
+        if call.subcommand is not None and call.subcommand not in GIT_BUILTINS:
+            return (f"Git command denied: `git {call.subcommand}` isn't one of git's builtin commands: aliases "
+                    "and external git commands (`git-<name>` programs, git's own scripts) aren't allowed for "
+                    "agents: an alias can come from config the hook can't see (another repository, HOME, "
+                    f"GIT_DIR, --git-dir) and run a push. Run the builtin it stands for. {PUSH_FORM}")
     return None
 
 
@@ -1013,10 +1021,40 @@ CONFIG_ROUTE = ("Ordinary settings are fine, set once with `git config <key> <va
 CONFIG_FILE_REASON = ("Git config file write denied: {what}. An alias, include or push option in git's config "
                       "files (.git/config, config.worktree, ~/.gitconfig, $XDG_CONFIG_HOME/git/config) would get "
                       "around the push rules; reading them is fine. " + CONFIG_ROUTE + " " + PUSH_FORM)
-# On _unquoted text: .git/config, .git/worktrees/*/config.worktree, ~/.gitconfig, /etc/gitconfig,
-# ~/.config/git/config, $XDG_CONFIG_HOME/git/config, and `cd .git && … > config`.
-_CONFIG_FILE_MENTION = re.compile(r"\.git\b.*config|(?<![\w-])\.?git(?:/config|config)\b|config\.worktree", re.S)
-_FILE_WRITER = re.compile(r"\b(?:cp|mv|ln|install|dd|rsync|truncate|patch|ed)\b")
+# Writers whose arguments are checked (beside output redirects): copiers write their last argument (or
+# into it, or into a -t directory), the others any argument; sed and perl only with -i, dd its of=.
+_COPIERS = frozenset({"cp", "mv", "ln", "install", "rsync"})
+_ARG_WRITERS = frozenset({"tee", "truncate", "patch", "ed", "dd", "sed", "perl"})
+# Code that writes files (a write-mode open(), write_text, os.O_* flags): every path it mentions counts.
+_CODE_WRITER = re.compile(r"""\bopen\(.*['"][rwxabt+<>]*[wax+>][rwxabt+<>]*['"]|\bwrite_(text|bytes)\b"""
+                          r"|\bO_(WRONLY|RDWR|CREAT|TRUNC|APPEND)\b", re.S)
+_PATH_MENTION = re.compile(r"[^\s'\"`;&|()<>=,]+")
+_CD_GIT = re.compile(r"\b(?:cd|pushd)\s+[^;&|\n]*\.git\b")
+# Where git's config files are, for a target the shell builds (a glob or `$`): it's denied when it could
+# name one of these, matched as a whole path or as the end of one.
+_CONFIG_PATHS = ("/r/.git/config", "/r/.git/config.worktree", "/r/.git/worktrees/w/config.worktree",
+                 "/r/w.git/config", "/r/.git", "/h/.gitconfig", "/etc/gitconfig", "/h/.config/git/config")
+_GLOB = set("*?[")
+_SHELL_VALUE = re.compile(r"\$\{[^}]*\}?|\$\([^)]*\)?|\$(?:\w+|[@*#?$!-])?")
+_DECLARERS = frozenset({"export", "declare", "typeset", "local", "readonly", "read"})
+# `git --list-cmds=builtins` from git 2.43. The hook runs no git, so this is a snapshot.
+GIT_BUILTINS = frozenset("""
+add am annotate apply archive bisect blame branch bugreport bundle cat-file check-attr check-ignore
+check-mailmap check-ref-format checkout checkout--worker checkout-index cherry cherry-pick clean clone
+column commit commit-graph commit-tree config count-objects credential credential-cache
+credential-cache--daemon credential-store describe diagnose diff diff-files diff-index diff-tree difftool
+fast-export fast-import fetch fetch-pack fmt-merge-msg for-each-ref for-each-repo format-patch fsck
+fsck-objects fsmonitor--daemon gc get-tar-commit-id grep hash-object help hook index-pack init init-db
+interpret-trailers log ls-files ls-remote ls-tree mailinfo mailsplit maintenance merge merge-base
+merge-file merge-index merge-ours merge-recursive merge-recursive-ours merge-recursive-theirs
+merge-subtree merge-tree mktag mktree multi-pack-index mv name-rev notes pack-objects pack-redundant
+pack-refs patch-id pickaxe prune prune-packed pull push range-diff read-tree rebase receive-pack reflog
+remote remote-ext remote-fd repack replace rerere reset restore rev-list rev-parse revert rm send-pack
+shortlog show show-branch show-index show-ref sparse-checkout stage stash status stripspace
+submodule--helper switch symbolic-ref tag unpack-file unpack-objects update-index update-ref
+update-server-info upload-archive upload-archive--writer upload-pack var verify-commit verify-pack
+verify-tag version whatchanged worktree write-tree
+""".split())
 _SHELL_BUILT = set("$`*?[{")
 # `git config`'s options: verbs, flags, and options that take the next word (or `=<value>`) as a value.
 _CONFIG_READS = frozenset({"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--get-color", "--get-colorbool",
@@ -1037,12 +1075,78 @@ def _bare(text):
     return re.sub(r"['\"\\]", "", text)
 
 
-def _config_violation(command, calls):
+def _parse_or_plain(command):
+    try:
+        return _parse(command)
+    except ValueError:
+        return _scan_plain(command)
+
+
+def _shell_writes_git_config(command, parsed):
+    """R7 for Bash: whether an output redirect, a writer's target or a path in file-writing code could
+    be a git config file."""
+    targets = list(_redirect_targets(command)) + _writer_targets(parsed)
+    if _CODE_WRITER.search(command):
+        targets += _PATH_MENTION.findall(command)
+    return any(_names_git_config(t, command) for t in targets)
+
+
+def _writer_targets(parsed):
+    out = []
+    for words in parsed.commands:
+        texts = [_bare(w.text) for w in words]
+        for k, t in enumerate(texts):
+            name = _cmdname(t)
+            args = texts[k + 1:]
+            positional = [a for a in args if a and not a.startswith("-")]
+            if name in _COPIERS and positional:
+                into = any(a.startswith("--target") or re.fullmatch(r"-[A-Za-z]*t\w*", a) for a in args)
+                dests = positional if into else positional[-1:]
+                out += dests + [f"{d}/{Path(s).name}" for d in dests for s in positional if s != d]
+            elif name == "dd":
+                out += [a[3:] for a in args if a.startswith("of=")]
+            elif name in ("sed", "perl"):
+                if any(re.fullmatch(r"-\w*i.*|--in-place.*", a) for a in args):
+                    out += positional
+            elif name in _ARG_WRITERS:
+                out += positional
+    return out
+
+
+def _names_git_config(target, command):
+    """Whether a written path is (or, when the shell builds it, could be) a git config file."""
+    if not target:
+        return False
+    if "$" in target or _GLOB & set(target):
+        pattern = _SHELL_VALUE.sub("*", re.sub(r"^~", "*", target)).casefold()
+        return any(fnmatch.fnmatchcase(p, pattern) or fnmatch.fnmatchcase(p, "*/" + pattern.lstrip("/"))
+                   for p in _CONFIG_PATHS)
+    if _git_config_file(Path(os.path.expanduser(target))):
+        return True
+    # `cd .git && … > config`: a bare name in a command that changes into a git directory.
+    return "/" not in target and target.casefold() in ("config", "config.worktree") and bool(
+        _CD_GIT.search(_unquoted(command)))
+
+
+def _sets_git_config_env(command, parsed):
+    """Whether a command assigns or exports a GIT_CONFIG* variable: inline, after env, with export or
+    declare, or with ${GIT_CONFIG…:=…}. Naming one in text (a grep, a message) doesn't count."""
+    if re.search(r"\$\{GIT_CONFIG\w*:?=", command):
+        return True
+    for words in parsed.commands:
+        texts = [_bare(w.text) for w in words]
+        declares = any(_cmdname(t) in _DECLARERS for t in texts) or ("printf" in texts and "-v" in texts)
+        for t in texts:
+            if re.match(r"GIT_CONFIG\w*\+?=", t) or (declares and re.fullmatch(r"GIT_CONFIG\w*", t)):
+                return True
+    return False
+
+
+def _config_violation(command, parsed, calls):
     """R5-R7 for a Bash command, with every git invocation in it (in any position): why it writes a git
     config file, sets a push-changing key through -c, --config-env or `git config`, or sets GIT_CONFIG*,
     or None. A git word in argument position (after an unknown command) denies only a protected key."""
-    text = _unquoted(command)
-    if (SHELL_WRITE.search(text) or _FILE_WRITER.search(text)) and _CONFIG_FILE_MENTION.search(text):
+    if _shell_writes_git_config(command, parsed):
         return CONFIG_FILE_REASON.format(what="this command writes what looks like a git config file")
     for call in calls:
         strict = _position(call) != "argument"
@@ -1054,8 +1158,8 @@ def _config_violation(command, calls):
             if why:
                 return (f"Config write denied: {why}. Reads (`--get`, `--get-all`, `--list`) and removals "
                         f"(`--unset`, `--unset-all`) are fine. {CONFIG_ROUTE} {PUSH_FORM}")
-    if calls and "git_config" in text:
-        return ("Config override denied: this command sets or exports a `GIT_CONFIG*` variable (or names one) "
+    if calls and _sets_git_config_env(command, parsed):
+        return ("Config override denied: this command assigns or exports a `GIT_CONFIG*` variable "
                 "with git in it; git reads those as config, which can add an alias, include or push option. "
                 f"Run git without them. {CONFIG_ROUTE} {PUSH_FORM}")
     return None
@@ -1120,8 +1224,8 @@ def _config_write_violation(call, strict):
             kinds.add("rename" if t == "rename-section" else _CONFIG_SUBCOMMANDS[t])
             continue
         positional.append(w)
-    if kinds == {"read"} or (not kinds and len(positional) == 1 and not unknown):
-        return None  # a read (`git config <key>` too) or a removal
+    if kinds == {"read"} or (not kinds and len(positional) <= 1 and not unknown):
+        return None  # a read (`git config <key>` too), a removal, or nothing (`git config` prints usage)
     keys = [_bare(w.text) for w in positional]
     for key in keys:
         folded = key.casefold()
