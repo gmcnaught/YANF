@@ -1,12 +1,14 @@
 ---
 name: guardrails-push-verify
 title: "Guardrails: close push-hook gaps and tie verify to the reviewed commit"
-status: in-review
+status: approved
 created: 2026-12-03T02:10:37Z
-updated: 2026-12-03T02:19:32Z
-approved_by:
-approved_at:
+updated: 2026-12-03T02:27:38Z
+approved_by: gmcnaught
+approved_at: 2026-12-03T02:27:38Z
 intake: I-005
+approved_via: chat
+approved_quote: approve prd/guardrails-push-verify
 ---
 
 # PRD: Guardrails: close push-hook gaps and tie verify to the reviewed commit
