@@ -29,3 +29,13 @@
   (61.0s), validate and components exit 0 on 3.11; py3.13 as above.
 - Open: R1 is 1.8s over at the median -> T-032 (parallel runner) is needed, a person's call on
   the yanf.toml line. CI run link to be added once the branch is pushed.
+
+## 2026-12-03 (review 1 fix)
+- Did: every config problem now exits 2 with one stderr line naming the path, before any test
+  runs: missing file, unreadable (e.g. a directory), malformed TOML (incl. non-UTF-8), no
+  [feedback] table, budget_seconds unset, not a number (strings, bools, arrays), or not a finite
+  number > 0 (0, -5, nan). Exit 1 stays for failing tests and over-budget. Commit 6dd41d5.
+- Tests: 10 new (read_budget per case, main() exit 2 for six cases with no suite run); the old
+  "missing budget/file is None" test is replaced (not a baseline id). 616 tests now.
+- Proofs: ledger check 0 findings (616 tests, plain clone); yanf check --task T-031 PASS 62.38s.
+  R1 conclusion unchanged (reviewer median 63.37s); not re-measured.

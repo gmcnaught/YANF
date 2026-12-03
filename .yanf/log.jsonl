@@ -352,3 +352,4 @@
 {"ts": "2026-12-03T21:45:30Z", "actor": "Claude", "event": "advance", "ref": "T-031", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
 {"ts": "2026-12-03T21:47:37Z", "actor": "Claude", "event": "review", "ref": "T-030", "result": "FAIL"}
 {"ts": "2026-12-03T21:47:37Z", "actor": "Claude", "event": "advance", "ref": "T-030", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
+{"ts": "2026-12-03T21:48:47Z", "actor": "Claude", "event": "advance", "ref": "T-031", "frm": "in-progress", "to": "in-verify", "why": "review 1 fix: any config problem exits 2 with a one-line message before running tests; 10 tests; ledger 0 findings; check PASS 62.38s"}
