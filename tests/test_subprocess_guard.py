@@ -10,37 +10,44 @@ import importlib
 import importlib.util
 import subprocess
 import sys
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import helpers
-from helpers import SUBPROCESS_ALLOWANCE, SUBPROCESS_LIMIT, subprocesses_started
+from helpers import (
+    SUBPROCESS_ALLOWANCE,
+    SUBPROCESS_LIMIT,
+    ProjectTest,
+    class_template,
+    module_template,
+    subprocesses_started,
+)
 
 TESTS = Path(__file__).resolve().parent
 INNER = "yanf_guard_inner"  # not in sys.modules, so the inner runs skip module fixtures
 
-#: The allowance ids when the guard landed (R9, amended by the owner to at most 20). The table
-#: may only shrink: an id can leave it, but a new one needs a person's approval.
-FROZEN_ALLOWANCE = frozenset({
-    "test_hooks_gitconfig.FailClosedConfigTest.test_push_check_error_denies_config_commands",
-    "test_hooks_push.FailClosedTest.test_hook_runs_no_git",
-    "test_hooks_push.NoBaseBranchTest.test_hook_runs_no_git",
-    "test_hooks_gitconfig.FailClosedConfigTest.test_hook_runs_no_subprocess",
-    "test_hooks_push.AllowListTest.test_denied_pushes_show_the_allowed_form",
-    "test_hooks_gitconfig.ConfigBashTest.test_denied_with_the_rule_and_the_allowed_form",
-    "test_hooks_gitconfig.ConfigBashTest.test_allowed",
-    "test_hooks_push.AllowListTest.test_allowed",
-    "test_hooks_push.NoBaseBranchTest.test_allowed_push_needs_the_base_branch_set",
-    "test_hooks_push.AllowListTest.test_fallback_denies_and_says_how_to_get_around_it",
-    "test_hooks_evidence.EvidenceHookTest.test_shell_writes_denied",
-    "test_forge_restack.RestackMergeOptionsTest.test_merge_options_dont_change_the_merges",
-    "test_forge_restack.RestackChainTest.test_restacks_the_chain",
-    "test_forge_restack.RestackChainTest.test_already_retargeted_makes_no_retarget_call",
-    "test_forge_drivers.StatusTest.test_ci",
-    "test_forge_open.NativeGitHubTest.test_an_ancestor_without_a_verified_commit_proceeds_only_when_on_origin",
-    "test_forge_open.NativeGitHubTest.test_a_host_failure_reading_an_ancestors_origin_keeps_its_code",
-})
+#: The allowance when the guard landed (R9, amended by the owner to at most 20): test id -> limit.
+#: The table may only shrink: an entry can leave it or lower its limit, but a new id or a higher
+#: limit needs a person's approval.
+FROZEN_ALLOWANCE = {
+    "test_hooks_gitconfig.FailClosedConfigTest.test_push_check_error_denies_config_commands": 860,
+    "test_hooks_push.FailClosedTest.test_hook_runs_no_git": 860,
+    "test_hooks_push.NoBaseBranchTest.test_hook_runs_no_git": 860,
+    "test_hooks_gitconfig.FailClosedConfigTest.test_hook_runs_no_subprocess": 680,
+    "test_hooks_push.AllowListTest.test_denied_pushes_show_the_allowed_form": 510,
+    "test_hooks_gitconfig.ConfigBashTest.test_denied_with_the_rule_and_the_allowed_form": 350,
+    "test_hooks_gitconfig.ConfigBashTest.test_allowed": 330,
+    "test_hooks_push.AllowListTest.test_allowed": 210,
+    "test_hooks_push.NoBaseBranchTest.test_allowed_push_needs_the_base_branch_set": 210,
+    "test_hooks_push.AllowListTest.test_fallback_denies_and_says_how_to_get_around_it": 140,
+    "test_hooks_evidence.EvidenceHookTest.test_shell_writes_denied": 210,
+    "test_forge_restack.RestackMergeOptionsTest.test_merge_options_dont_change_the_merges": 300,
+    "test_forge_restack.RestackChainTest.test_restacks_the_chain": 150,
+    "test_forge_drivers.StatusTest.test_ci": 150,
+    "test_forge_open.NativeGitHubTest.test_an_ancestor_without_a_verified_commit_proceeds_only_when_on_origin": 130,
+}
 
 
 def scratch(body):
@@ -149,6 +156,14 @@ class GuardTest(unittest.TestCase):
     def test_installed_once_whatever_the_module_name(self):
         self.assertIs(unittest.TestCase.__dict__["_yanf_subprocess_guard"], helpers._GUARD)
         run, init = unittest.TestCase.run, subprocess.Popen.__init__
+        again = self.load_helpers_again()
+        self.assertIs(again._GUARD, helpers._GUARD)
+        self.assertIs(again.SUBPROCESS_ALLOWANCE, helpers.SUBPROCESS_ALLOWANCE)
+        self.assertIs(unittest.TestCase.run, run)
+        self.assertIs(subprocess.Popen.__init__, init)
+
+
+    def load_helpers_again(self):
         spec = importlib.util.spec_from_file_location("yanf_helpers_again", TESTS / "helpers.py")
         again = importlib.util.module_from_spec(spec)
         path = list(sys.path)
@@ -156,17 +171,92 @@ class GuardTest(unittest.TestCase):
             spec.loader.exec_module(again)
         finally:
             sys.path[:] = path
-        self.assertIs(again._GUARD, helpers._GUARD)
-        self.assertIs(again.SUBPROCESS_ALLOWANCE, helpers.SUBPROCESS_ALLOWANCE)
-        self.assertIs(unittest.TestCase.run, run)
-        self.assertIs(subprocess.Popen.__init__, init)
+        return again
+
+    def test_a_removed_wrapper_makes_the_next_import_fail_loudly(self):
+        guard = helpers._GUARD
+        with mock.patch.object(unittest.TestCase, "run", guard.run.__wrapped__):
+            self.assertFalse(guard.installed())
+            with self.assertRaisesRegex(RuntimeError, "subprocess guard .* was removed"):
+                self.load_helpers_again()
+        with mock.patch.object(subprocess.Popen, "__init__", guard.popen_init.__wrapped__):
+            self.assertFalse(guard.installed())
+            with self.assertRaisesRegex(RuntimeError, "subprocess guard .* was removed"):
+                self.load_helpers_again()
+        self.assertTrue(guard.installed())
+
+    def test_a_template_build_is_shared_not_charged_to_the_test_that_builds_it(self):
+        def build(path):
+            for _ in range(SUBPROCESS_LIMIT + 1):
+                subprocess.run(["true"])
+
+        seen = []
+
+        def body(test):
+            subprocess.run(["true"])
+            class_template(type(test), build)
+            module_template(build)
+            seen.append(subprocesses_started())
+
+        test = scratch(body)
+        other = type(test)("test_it")
+        shared = helpers._GUARD.shared
+        result = unittest.TestResult()
+        unittest.TestSuite([test, other]).run(result)  # the first builds both templates, the second reuses them
+        self.assertEqual((result.testsRun, result.failures, result.errors), (2, [], []))
+        self.assertEqual(seen, [1, 1])
+        self.assertGreaterEqual(helpers._GUARD.shared - shared, 2 * (SUBPROCESS_LIMIT + 1))
+
+    def test_a_file_run_as_main_is_named_and_allowed_by_its_module(self):
+        for name, main in (
+            ("test_scratch_file", types.SimpleNamespace(__spec__=None, __file__="/x/tests/test_scratch_file.py")),
+            ("test_scratch_mod", types.SimpleNamespace(__spec__=types.SimpleNamespace(name="test_scratch_mod"),
+                                                       __file__="/x/tests/test_scratch_mod.py")),
+        ):
+            with self.subTest(main=name):
+                test = scratch(start_true(SUBPROCESS_LIMIT + 1))
+                type(test).__module__ = "__main__"
+                self.assertEqual(test.id(), "__main__.Scratch.test_it")
+                with mock.patch.dict(sys.modules, {"__main__": main}):
+                    self.assertEqual(helpers.guard_test_id(test), f"{name}.Scratch.test_it")
+                    failed = run_inner(test)
+                    with mock.patch.dict(SUBPROCESS_ALLOWANCE, {f"{name}.Scratch.test_it": (150, "scratch")}):
+                        self.assertPassed(run_inner(test))
+                self.assertIn(f"{name}.Scratch.test_it started 101 subprocesses; limit 100", failed.failures[0][1])
+
+    def test_active_in_a_plain_test_case(self):
+        self.assertTrue(helpers._GUARD.installed())
+        self.assertEqual(helpers._GUARD.test, self.id())
+        before = subprocesses_started()
+        subprocess.run(["true"])
+        self.assertEqual(subprocesses_started(), before + 1)
+
+    def test_installed_when_a_plain_module_is_run_alone(self):
+        code = ("import subprocess, sys, unittest; sys.path.insert(0, sys.argv[1]); import test_measure_tools; "
+                "g = unittest.TestCase.__dict__['_yanf_subprocess_guard']; assert g.installed(); "
+                "assert 'helpers' in sys.modules; print('guarded')")
+        p = subprocess.run([sys.executable, "-c", code, str(TESTS)], capture_output=True, text=True)
+        self.assertEqual((p.returncode, p.stdout.strip()), (0, "guarded"), p.stderr)
+
+
+class GuardInProjectTest(ProjectTest):
+    def test_active_in_a_project_test(self):
+        self.assertTrue(helpers._GUARD.installed())
+        self.assertEqual(helpers._GUARD.test, self.id())
+        before = subprocesses_started()
+        self.git("init", "-q")
+        self.assertEqual(subprocesses_started(), before + 1)
 
 
 class AllowanceTableTest(unittest.TestCase):
     def test_table_is_frozen_it_may_only_shrink(self):
-        added = sorted(set(SUBPROCESS_ALLOWANCE) - FROZEN_ALLOWANCE)
+        added = sorted(set(SUBPROCESS_ALLOWANCE) - set(FROZEN_ALLOWANCE))
         self.assertEqual(added, [], "SUBPROCESS_ALLOWANCE is frozen (PRD R9): a new entry needs a person's "
                                     "approval; make the test start fewer subprocesses instead")
+        raised = {tid: (limit, FROZEN_ALLOWANCE[tid]) for tid, (limit, _) in SUBPROCESS_ALLOWANCE.items()
+                  if tid in FROZEN_ALLOWANCE and limit > FROZEN_ALLOWANCE[tid]}
+        self.assertEqual(raised, {}, "SUBPROCESS_ALLOWANCE is frozen (PRD R9): a higher limit needs a "
+                                     "person's approval; make the test start fewer subprocesses instead")
 
     def test_at_most_20_entries_each_with_a_limit_over_100_and_a_one_line_reason(self):
         self.assertLessEqual(len(SUBPROCESS_ALLOWANCE), 20)

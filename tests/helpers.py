@@ -317,7 +317,7 @@ def _template(memo, build, add_cleanup, owner):
     path = Path(tempfile.mkdtemp(prefix="yanf-test-tpl-"))
     add_cleanup(_drop_template, memo, build, path)
     try:
-        with _project_env():
+        with _project_env(), shared_fixture():
             build(path)
     except Exception as e:
         shutil.rmtree(path, ignore_errors=True)
@@ -400,7 +400,8 @@ def fresh_raise(exc_type, *args):
 #
 # Importing this module wraps subprocess.Popen.__init__ to count the subprocesses
 # each test starts (setUp, body, tearDown and cleanups; not class or module
-# fixtures), and unittest.TestCase.run to fail a test that starts more than its
+# fixtures, nor a cached template's build, which are counted as shared), and
+# unittest.TestCase.run to fail a test that starts more than its
 # limit. It only counts: every subprocess starts as it would without it. A test
 # that replaces subprocess.run or subprocess.Popen with a mock starts no real
 # Popen, so its mock calls aren't counted. There is no switch to turn it off.
@@ -409,8 +410,10 @@ SUBPROCESS_LIMIT = 100
 
 #: Tests that may start more than SUBPROCESS_LIMIT subprocesses: test id -> (limit, reason).
 #: Each limit is about 10% over the count measured when the guard landed (the count in the
-#: comment), so real growth still fails. Frozen (R9): ids may be removed, but a new one needs a
-#: person's approval; test_subprocess_guard pins the set.
+#: reason), rounded up to a multiple of 10, so real growth still fails. The counts don't depend
+#: on test order: a test counts the same alone, in reverse or in the full run. Frozen (R9): an
+#: entry may be removed or its limit lowered, but a new id or a higher limit needs a person's
+#: approval; test_subprocess_guard pins both.
 SUBPROCESS_ALLOWANCE = {
     # The hook tables (R11 keeps them whole): hooks.handle runs git for each case.
     "test_hooks_gitconfig.FailClosedConfigTest.test_push_check_error_denies_config_commands": (
@@ -426,7 +429,7 @@ SUBPROCESS_ALLOWANCE = {
     "test_hooks_gitconfig.ConfigBashTest.test_denied_with_the_rule_and_the_allowed_form": (
         350, "every DENIED and DENIED_FILES_NO_GIT case through hooks.handle (318)"),
     "test_hooks_gitconfig.ConfigBashTest.test_allowed": (
-        350, "every ALLOWED config command through hooks.handle, which runs git for each (312)"),
+        330, "every ALLOWED config command through hooks.handle, which runs git for each (300)"),
     "test_hooks_push.AllowListTest.test_allowed": (
         210, "every ALLOWED command through hooks.handle, which runs git for each (189)"),
     "test_hooks_push.NoBaseBranchTest.test_allowed_push_needs_the_base_branch_set": (
@@ -439,25 +442,23 @@ SUBPROCESS_ALLOWANCE = {
     "test_forge_restack.RestackMergeOptionsTest.test_merge_options_dont_change_the_merges": (
         300, "a full restack of a fresh chain for each of four merge options (268)"),
     "test_forge_restack.RestackChainTest.test_restacks_the_chain": (
-        200, "one full restack of the chain on GitHub and again on GitLab (180)"),
-    "test_forge_restack.RestackChainTest.test_already_retargeted_makes_no_retarget_call": (
-        120, "a full restack, and the first test in its class, so it builds the class template (105)"),
+        150, "one full restack of the chain on GitHub and again on GitLab (130)"),
     "test_forge_drivers.StatusTest.test_ci": (
         150, "every CI rollup case through the gh and glab doubles (136)"),
     "test_forge_open.NativeGitHubTest.test_an_ancestor_without_a_verified_commit_proceeds_only_when_on_origin": (
         130, "forge open with real git for each way an ancestor lacks a verified commit (115)"),
-    "test_forge_open.NativeGitHubTest.test_a_host_failure_reading_an_ancestors_origin_keeps_its_code": (
-        120, "forge open with real git, and the first test in its class, so it builds the stack (105)"),
 }
 
 
 class _SubprocessGuard:
-    """The count for the test now running and the limits to check it against."""
+    """The count for the test now running, the shared count, and the limits to check against."""
 
     def __init__(self, allowance):
         self.allowance = allowance
-        self.test = None
-        self.count = 0
+        self.test = None  # the id of the test now running; None in shared fixtures
+        self.count = 0  # subprocesses that test has started
+        self.shared = 0  # subprocesses started outside any test: class, module and template fixtures
+        self.popen_init = self.run = None  # the installed wrappers
 
     def limit(self, test_id):
         entry = self.allowance.get(test_id)
@@ -473,11 +474,39 @@ class _SubprocessGuard:
         except AssertionError:
             result.addFailure(test, sys.exc_info())
 
+    def installed(self):
+        """Whether both wrappers are still in place (TestCase.run may be wrapped again on top)."""
+        run = unittest.TestCase.__dict__.get("run")
+        while run is not None and run is not self.run:
+            run = getattr(run, "__wrapped__", None)
+        return run is not None and subprocess.Popen.__dict__.get("__init__") is self.popen_init
+
+
+def guard_test_id(test):
+    """A test's id, named by its module even when its file was run as __main__."""
+    tid = test.id()
+    if type(test).__module__ != "__main__" or not tid.startswith("__main__."):
+        return tid
+    main = sys.modules.get("__main__")
+    spec = getattr(main, "__spec__", None)
+    if spec is not None and spec.name != "__main__":
+        name = spec.name
+    else:
+        name = Path(getattr(main, "__file__", "__main__")).stem
+    return name + tid[len("__main__"):]
+
 
 def _install_subprocess_guard():
-    """Install the guard once per process, whatever name this module was imported under."""
+    """Install the guard once per process, whatever name this module was imported under.
+
+    If an earlier import installed it and either wrapper has since been removed, this raises:
+    the guard is never silently off.
+    """
     guard = unittest.TestCase.__dict__.get("_yanf_subprocess_guard")
     if guard is not None:
+        if not guard.installed():
+            raise RuntimeError("the subprocess guard (tests/helpers.py, PRD R9) was removed from "
+                               "subprocess.Popen.__init__ or unittest.TestCase.run")
         return guard
     guard = _SubprocessGuard(SUBPROCESS_ALLOWANCE)
     popen_init = subprocess.Popen.__init__
@@ -485,7 +514,10 @@ def _install_subprocess_guard():
 
     @functools.wraps(popen_init)
     def __init__(self, *args, **kwargs):
-        guard.count += 1
+        if guard.test is None:
+            guard.shared += 1
+        else:
+            guard.count += 1
         popen_init(self, *args, **kwargs)
 
     @functools.wraps(test_run)
@@ -500,18 +532,36 @@ def _install_subprocess_guard():
         # A test run inside another test (a scratch test case) is counted on its own, and
         # what it starts isn't charged to the outer test.
         outer = guard.test, guard.count
-        guard.test, guard.count = self.id(), 0
+        guard.test, guard.count = guard_test_id(self), 0
         try:
             return test_run(self, result)
         finally:
-            test_id, count = guard.test, guard.count
+            tid, count = guard.test, guard.count
             guard.test, guard.count = outer
-            guard.check(self, result, test_id, count)
+            guard.check(self, result, tid, count)
 
+    guard.popen_init, guard.run = __init__, run
     subprocess.Popen.__init__ = __init__
     unittest.TestCase.run = run
     unittest.TestCase._yanf_subprocess_guard = guard
+    if not guard.installed():
+        raise RuntimeError("the subprocess guard (tests/helpers.py, PRD R9) failed to install")
     return guard
+
+
+@contextlib.contextmanager
+def shared_fixture():
+    """Count the subprocesses started inside as shared, not the running test's.
+
+    For a fixture built once and shared by later tests (a cached template), so a test's count
+    doesn't depend on whether it happened to be the one that built it.
+    """
+    outer = _GUARD.test, _GUARD.count
+    _GUARD.test = None
+    try:
+        yield
+    finally:
+        _GUARD.test, _GUARD.count = outer
 
 
 def subprocesses_started():
