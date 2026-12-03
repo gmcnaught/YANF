@@ -331,3 +331,11 @@
 {"ts": "2026-12-03T20:14:56Z", "actor": "Claude", "event": "review", "ref": "T-033", "result": "PASS"}
 {"ts": "2026-12-03T20:15:50Z", "actor": "Claude", "event": "review", "ref": "T-027", "result": "PASS"}
 {"ts": "2026-12-03T20:21:58Z", "actor": "Claude", "event": "review", "ref": "T-026", "result": "PASS"}
+{"ts": "2026-12-03T21:04:35Z", "actor": "Claude", "event": "advance", "ref": "T-026", "frm": "in-verify", "to": "in-pr", "why": "merged into claude/pensive-tesla-1bkdrq on the owner's word"}
+{"ts": "2026-12-03T21:04:35Z", "actor": "Claude", "event": "advance", "ref": "T-026", "frm": "in-pr", "to": "done", "why": "merged; full suite passes twice (590 tests, 58-62s)"}
+{"ts": "2026-12-03T21:04:35Z", "actor": "Claude", "event": "advance", "ref": "T-027", "frm": "in-verify", "to": "in-pr", "why": "merged into claude/pensive-tesla-1bkdrq on the owner's word"}
+{"ts": "2026-12-03T21:04:35Z", "actor": "Claude", "event": "advance", "ref": "T-027", "frm": "in-pr", "to": "done", "why": "merged; full suite passes twice (590 tests, 58-62s)"}
+{"ts": "2026-12-03T21:04:36Z", "actor": "Claude", "event": "advance", "ref": "T-033", "frm": "in-verify", "to": "in-pr", "why": "merged into claude/pensive-tesla-1bkdrq on the owner's word"}
+{"ts": "2026-12-03T21:04:36Z", "actor": "Claude", "event": "advance", "ref": "T-033", "frm": "in-pr", "to": "done", "why": "merged; full suite passes twice (590 tests, 58-62s)"}
+{"ts": "2026-12-03T21:04:36Z", "actor": "Claude", "event": "advance", "ref": "I-019", "frm": "new", "to": "triaged", "why": "fixed by T-033"}
+{"ts": "2026-12-03T21:04:36Z", "actor": "Claude", "event": "new", "ref": "I-022", "type": "intake"}
