@@ -346,3 +346,4 @@
 {"ts": "2026-12-03T21:25:01Z", "actor": "Claude", "event": "advance", "ref": "T-030", "frm": "in-progress", "to": "in-verify", "why": "Subprocess guard in tests/helpers.py with 17 frozen allowance entries (~10% margin); guard tests in test_subprocess_guard.py; suite passes under discover and per module; ledger 0 findings; yanf check PASS"}
 {"ts": "2026-12-03T21:31:42Z", "actor": "Claude", "event": "review", "ref": "T-030", "result": "FAIL"}
 {"ts": "2026-12-03T21:31:42Z", "actor": "Claude", "event": "advance", "ref": "T-030", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
+{"ts": "2026-12-03T21:33:12Z", "actor": "Claude", "event": "advance", "ref": "T-031", "frm": "in-progress", "to": "in-verify", "why": "timings.py budget exit (50%), --config, --append done with 16 tests; R1 measured: yanf check median 61.78s (>60s, T-032 needed), serial median 59.3s; coverage 0 lost (plain clone), ledger 0 findings, 606 tests OK on 3.11 and 3.13"}
