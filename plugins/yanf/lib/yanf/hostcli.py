@@ -8,7 +8,8 @@ This is the one place yanf runs a host CLI. It:
   `unreachable`, with the CLI's reason;
 - redacts tokens and URL credentials from everything it returns or raises;
 - guards the only push yanf makes itself. Claude Code's hooks don't see it, so
-  `push` refuses anything but `git push -u origin <the task's branch>`.
+  `push` refuses anything but the task's own branch to origin (from that
+  branch, or from a named commit sha), never forced.
 
 Nothing here writes to `.yanf/`; callers log only redacted text.
 """
@@ -270,24 +271,43 @@ def _push_url_refusal(cwd, clock):
             "a person must check where pushes go (remote.origin.pushurl or url.*.pushInsteadOf)")
 
 
-def push(config, task, cwd, clock=None):
-    """Push the task's own branch:
-    `git -c push.pushOption= push --no-follow-tags --no-recurse-submodules -u origin refs/heads/<b>:refs/heads/<b>`,
-    where <b> is `task.meta["branch"]`.
+# A full commit id: sha-1 (40) or sha-256 (64), lowercase hex as git prints it.
+_SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+
+
+def sha_refusal(sha):
+    """Why `sha` can't be pushed by name, or None. Pure: runs nothing."""
+    if isinstance(sha, str) and _SHA.fullmatch(sha):
+        return None
+    shown = redact(sha) if isinstance(sha, str) else type(sha).__name__
+    return f"{shown!r} is not a full commit sha (40 or 64 lowercase hex characters)"
+
+
+def push(config, task, cwd, clock=None, sha=None):
+    """Push the task's own branch, where <b> is `task.meta["branch"]`:
+
+    - without `sha`: `git -c push.pushOption= push --no-follow-tags --no-recurse-submodules
+      -u origin refs/heads/<b>:refs/heads/<b>`;
+    - with `sha`: `git -c push.pushOption= push --no-follow-tags --no-recurse-submodules
+      origin <sha>:refs/heads/<b>`. It sends that commit, not whatever the branch points to
+      when git runs, and sets no upstream (`-u` needs a local branch as the source).
 
     The refspec names both ends, so no `remote.origin.push` refmap (from
     .git/config or GIT_CONFIG_* variables) can send it anywhere else, and it has
     no `+`, so nothing is forced. Tags, submodules and configured push options
     are turned off. Refuses (YanfFail `unsafe-push`) without running git when
     the branch is missing, protected, or would reach git as a flag or a
-    force/delete refspec; and without pushing when origin's push URL differs
-    from its fetch URL.
+    force/delete refspec, or when `sha` is given but isn't a full commit sha;
+    and without pushing when origin's push URL differs from its fetch URL.
     """
     meta = getattr(task, "meta", None) or {}
     branch = meta.get("branch")
     ref = getattr(task, "ref", None) or meta.get("id")
-    why = push_refusal(config, branch) or _push_url_refusal(cwd, clock)
+    why = push_refusal(config, branch) or (sha_refusal(sha) if sha is not None else None) \
+        or _push_url_refusal(cwd, clock)
     if why:
         raise YanfFail(f"refusing to push: {why}", code="unsafe-push", ref=ref)
     full = "refs/heads/" + branch.removeprefix("refs/heads/")
+    if sha is not None:
+        return run(["git", *_PUSH_CONFIG, "push", *_PUSH_FLAGS, "origin", f"{sha}:{full}"], cwd=cwd, clock=clock)
     return run(["git", *_PUSH_CONFIG, "push", *_PUSH_FLAGS, "-u", "origin", f"{full}:{full}"], cwd=cwd, clock=clock)

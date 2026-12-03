@@ -560,6 +560,77 @@ class PushTest(ProjectTest):
             with self.subTest(name=name):
                 self.refuse(name)
 
+    # -- T-021: pushing a named commit -------------------------------------------
+
+    def test_a_named_sha_is_pushed_without_u(self):
+        verified = self.local_sha(self.BRANCH)
+        self.git("-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "later")
+        self.assertNotEqual(self.local_sha(self.BRANCH), verified)
+        r = hostcli.push(self.config, self.task(self.BRANCH), self.tmp, sha=verified)
+        self.assertEqual(r.code, 0, r.stderr)
+        self.assertEqual(self.pushes(), [["-c", "push.pushOption=", "push", "--no-follow-tags",
+                                          "--no-recurse-submodules", "origin",
+                                          f"{verified}:refs/heads/{self.BRANCH}"]])
+        self.assertEqual(self.remote_refs(), {f"refs/heads/{self.BRANCH}": verified})
+
+    def test_a_named_sha_with_a_refs_heads_branch_pushes_the_same_branch(self):
+        sha = self.local_sha(self.BRANCH)
+        r = hostcli.push(self.config, self.task(f"refs/heads/{self.BRANCH}"), self.tmp, sha=sha)
+        self.assertEqual(r.code, 0, r.stderr)
+        self.assertEqual(self.pushes()[0][-1], f"{sha}:refs/heads/{self.BRANCH}")
+        self.assertEqual(self.remote_refs(), {f"refs/heads/{self.BRANCH}": sha})
+
+    def test_a_sha_that_isnt_a_full_hex_sha_is_refused_without_git(self):
+        sha = self.local_sha(self.BRANCH)
+        bad = ("", " ", sha[:39], sha + "0", sha[:12], "z" * 40, sha.upper(), f" {sha}", f"{sha}\n",
+               "HEAD", "refs/heads/main", f"+{sha}", f"{sha}:refs/heads/main", "-" + sha[1:], "a" * 63, "a" * 65,
+               40, ["a" * 40])
+        before = len(self.hosts.calls("git"))
+        for value in bad:
+            with self.subTest(sha=value), self.assertRaises(YanfFail) as cm:
+                hostcli.push(self.config, self.task(self.BRANCH), self.tmp, sha=value)
+            self.assertEqual(cm.exception.code, "unsafe-push")
+            self.assertEqual(self.hosts.calls("git")[before:], [], f"git ran for {value!r}")
+        self.assertEqual(self.remote_refs(), {})
+
+    def test_a_64_character_sha_passes_the_shape_check(self):
+        # A sha-256 repository's commit id: the shape is accepted, so git runs (and this sha-1 repo rejects it).
+        r = hostcli.push(self.config, self.task(self.BRANCH), self.tmp, sha="a" * 64)
+        self.assertNotEqual(r.code, 0)
+        self.assertEqual(self.pushes()[0][-1], f"{'a' * 64}:refs/heads/{self.BRANCH}")
+        self.assertEqual(self.remote_refs(), {})
+
+    def test_a_named_sha_keeps_every_branch_guard(self):
+        sha = self.local_sha(self.BRANCH)
+        before = len(self.hosts.calls("git"))
+        for name in ("main", "refs/heads/develop", "master", "HEAD", "-f", "+x", f"{self.BRANCH}:main", None, ""):
+            with self.subTest(name=name), self.assertRaises(YanfFail) as cm:
+                hostcli.push(self.config, self.task(name), self.tmp, sha=sha)
+            self.assertEqual(cm.exception.code, "unsafe-push")
+            self.assertEqual(self.hosts.calls("git")[before:], [], f"git ran for {name!r}")
+
+    def test_a_named_sha_keeps_the_push_url_pin(self):
+        other = self.tmp / "elsewhere.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(other)], check=True)
+        self.git("remote", "set-url", "--push", "origin", str(other))
+        with self.assertRaises(YanfFail) as cm:
+            hostcli.push(self.config, self.task(self.BRANCH), self.tmp, sha=self.local_sha(self.BRANCH))
+        self.assertEqual(cm.exception.code, "unsafe-push")
+        self.assertIn("push URL", cm.exception.message)
+        self.assertEqual(self.pushes(), [])
+        self.assertEqual(self.remote_refs(), {})
+
+    def test_a_named_sha_keeps_tags_and_push_options_off(self):
+        main_sha = self.seed_main()
+        self.tag_the_branch()
+        log = self.record_push_options()
+        self.file_config(("push.followTags", "true"), ("push.pushOption", "ci.skip"),
+                         ("remote.origin.push", self.REDIRECT))
+        r = hostcli.push(self.config, self.task(self.BRANCH), self.tmp, sha=self.local_sha(self.BRANCH))
+        self.assertEqual(r.code, 0, r.stderr)
+        self.assertEqual(log.read_text().split(), ["count=0"])
+        self.assert_only_the_branch_moved(main_sha)
+
     def test_protected_set_agrees_with_the_hook(self):
         self.assertEqual(hostcli.protected_branches(self.config), {"main", "master", "develop"})
         for name in sorted(hostcli.protected_branches(self.config)):

@@ -12,10 +12,11 @@ Order, and what each step may run:
    preflight: no push, no write to the host.
 2. A clean worktree (local `git status`) -> `dirty`.
 3. The `in-pr` preconditions (`lifecycle._preconditions`: a local read-only
-   `git diff` -> `risk-raised`, `gated`; the PASS report's `commit` at the
-   local tip -> `not-verified`, `no-branch`, `git`; then origin's branch, read
-   with `git ls-remote`, absent or at that commit -> `not-verified`, `auth`,
-   `unreachable`, `rate-limited`).
+   `git diff` -> `risk-raised`, `gated`; the PASS report's `commit` (V) at the
+   local tip -> `not-verified`, `no-branch`, `git`, before any host call; then
+   origin's branch, read with `git ls-remote` (the first host call), absent,
+   at V or at an ancestor of V -> `not-verified`, `auth`, `unreachable`,
+   `rate-limited`).
 4. Preflight; then look up a pull request for the branch.
    Only one whose head is in this repository counts: the drivers drop a
    fork's pull request with the same branch name, and `_ours` drops any match
@@ -23,20 +24,32 @@ Order, and what each step may run:
    isn't this task's, so YANF opens (and records) the task's own.
 5. Native stacking whose submit rewrites branches -> `needs-person`, before
    any push. (GitLab's only native command, `glab stack sync`, does.)
-6. `hostcli.push`: the task's own branch, never forced. The only push.
+   Otherwise, with native stacking, each ancestor in the stack is checked,
+   nearest first, before anything is pushed (`_check_ancestors`). For
+   ancestor A it reads L (A's local tip), V (the `commit` on A's PASS report)
+   and O (origin's tip for A's branch, from `git ls-remote`, not the
+   remote-tracking ref): L = V sends V; L = O has nothing to send; anything
+   else, or a push guard refusal, is `needs-person` naming A and its shas,
+   and nothing is pushed. `auth`, `unreachable` and `rate-limited` keep
+   their codes, naming A.
+6. `hostcli.push(..., sha=V)`: the verified commit to the task's own branch
+   (`<V>:refs/heads/<branch>`), never forced, whatever the branch points to
+   by now. The only push of the task's branch.
 7. Create the pull request; or, with native stacking, run the driver's
    non-rewriting submit (`gh stack submit`). Submit may push the whole stack
-   from inside `gh`, outside `hostcli.push`, so first every ancestor branch in
-   the stack is pushed through `hostcli.push` (any refusal, such as a
-   diverged branch: `needs-person`, and submit doesn't run). Then the heads
-   and tags of every remote are listed before submit and again afterwards,
-   whether submit succeeded or not; if any ref moved, `needs-person` names
-   them.
+   from inside `gh`, outside `hostcli.push`, so first the ancestors checked
+   at step 5 are sent through `hostcli.push` (`_send_ancestors`; any refusal,
+   such as a diverged branch: `needs-person`, and submit doesn't run). Then
+   the heads and tags of every remote are listed before submit and again
+   afterwards, whether submit succeeded or not; if any ref moved,
+   `needs-person` names them; and origin's branch must still be at V.
 8. Write `pr` and save, then `lifecycle.advance(..., "in-pr")`. `pr` is saved
-   first, so a refused advance still leaves the pull request recorded.
+   first, so a refused advance still leaves the pull request recorded. If the
+   branch moved during the run, that advance refuses `not-verified`: only V
+   was pushed, and the task stays `in-verify`.
 
 A failure after the push leaves the task `in-verify`; a rerun pushes the same
-branch again (a no-op) and finds any pull request already opened.
+verified sha again (a no-op) and finds any pull request already opened.
 """
 
 from .. import hostcli, lifecycle, log, packet, worktree
@@ -100,9 +113,15 @@ def run(repo, driver, task):
                        f"doesn't run it: a person runs `{cmd}` for {ref}, or turns native stacking off",
                        code="needs-person", ref=ref)
 
-    # 6. The one push.
-    sha = _local_sha(cwd, branch, ref)
-    pushed = hostcli.push(repo.config, task, cwd)
+    # Native stacking: check every ancestor (read-only) before anything is pushed.
+    plan = _check_ancestors(repo, task, cwd, drv.native_submit.command) if native else []
+
+    # 6. The one push of the task's branch: the verified commit, not whatever the branch points to now.
+    sha = lifecycle.verified_commit(repo, task)
+    if sha is None:  # step 3 requires it in a git project; anywhere else there is no verified commit to send
+        raise YanfFail(f"{ref}'s verify report records no commit to push; verify it again",
+                       code="not-verified", ref=ref)
+    pushed = hostcli.push(repo.config, task, cwd, sha=sha)
     if pushed.code != 0:
         raise YanfFail(f"pushing {branch} failed: {(pushed.stderr or pushed.stdout).strip()}", code="push-failed",
                        ref=ref)
@@ -112,7 +131,7 @@ def run(repo, driver, task):
     if existing:
         url, created = existing["url"], False
     elif native:
-        _send_ancestors(repo, task, cwd, drv.native_submit.command)
+        _send_ancestors(repo, task, cwd, drv.native_submit.command, plan)
         command = drv.native_submit.command
         before = _remote_refs(cwd, ref)
         try:
@@ -125,8 +144,8 @@ def run(repo, driver, task):
                                f"YANF pushes only through its own guarded push, so a person checks these refs "
                                f"before {ref} goes further", code="needs-person", ref=ref)
         if _remote_refs(cwd, ref).get(("origin", f"refs/heads/{branch}")) != sha:
-            raise YanfFail(f"{branch} on origin is no longer at {sha[:12]}, the commit just pushed; a person checks "
-                           "it", code="needs-person", ref=ref)
+            raise YanfFail(f"{branch} on origin is no longer at {sha[:12]}, the verified commit just pushed; a "
+                           "person checks it", code="needs-person", ref=ref)
         found = _ours(drv.find_pr(branch))
         if not found:
             raise YanfFail(f"`{drv.native_submit.command}` ran but no pull request exists for {branch}",
@@ -200,14 +219,6 @@ def fit(body, ref, max_chars, max_bytes=None):
     return out.rstrip("\n") + note, True
 
 
-def _local_sha(cwd, branch, ref):
-    r = hostcli.run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}^{{commit}}"], cwd=cwd)
-    sha = r.stdout.strip()
-    if r.code != 0 or not sha:
-        raise YanfFail(f"branch {branch} doesn't exist locally", code="no-branch", ref=ref)
-    return sha
-
-
 def _ours(pr):
     """A found pull request, if its head is known to be in this repository; else None."""
     return pr if pr and pr.get("cross_repo") is False else None
@@ -231,14 +242,67 @@ def _stack_ancestors(repo, task):
         cur = parent
 
 
-def _send_ancestors(repo, task, cwd, command):
-    """Push each ancestor's branch through hostcli.push, so submit has nothing of its own to push."""
-    pushed = []
+# Host outages while reading origin keep their own codes: nothing is wrong with the stack; rerun later.
+_HOST_CODES = ("auth", "unreachable", "rate-limited")
+
+
+def _ancestor_sha(repo, anc, cwd):
+    """The commit to send for ancestor `anc`: its verified commit V when its local tip L is V, or None
+    when L is origin's tip O (nothing new to send). Otherwise raises YanfFail naming A, L, V and O. An
+    ancestor with no verified commit (no PASS report, or none recorded) proceeds only when L = O."""
+    branch = anc.meta.get("branch")
+    why = hostcli.push_refusal(repo.config, branch)
+    if why:
+        raise YanfFail(f"refusing to push: {why}", code="unsafe-push", ref=anc.ref)
+    local = worktree.branch_tip(repo.config.root, branch)
+    verified = lifecycle.verified_commit(repo, anc)
+    if local == verified:
+        return verified
+    theirs = lifecycle.origin_tip(repo.config, branch, cwd=cwd)
+    if local == theirs:
+        return None
+    raise YanfFail(f"{anc.ref}'s {branch} is at {local} locally, its verified commit is "
+                   f"{verified or 'none recorded'} and origin's is {theirs or 'absent'}, so it is neither "
+                   "verified nor already on origin", code="needs-person", ref=anc.ref)
+
+
+def _host_failure(e, anc, command):
+    """A host outage while checking or sending ancestor `anc`: the same code, naming the ancestor."""
+    return YanfFail(f"before `{command}`, checking {anc.ref}'s branch {anc.meta.get('branch')} on origin failed: "
+                    f"{e.message}", code=e.code, ref=anc.ref)
+
+
+def _check_ancestors(repo, task, cwd, command):
+    """[(ancestor, sha or None)] for the stack below `task`, nearest first: what `_send_ancestors` will
+    send for each (`_ancestor_sha`). Reads only (local git and `git ls-remote`), and runs before any
+    push, so a refused ancestor leaves every branch, the task's own included, unpushed."""
+    plan = []
     for anc in _stack_ancestors(repo, task):
+        try:
+            plan.append((anc, _ancestor_sha(repo, anc, cwd)))
+        except YanfFail as e:
+            if e.code in _HOST_CODES:
+                raise _host_failure(e, anc, command) from e
+            raise YanfFail(f"before `{command}`, YANF checks the stack below {task.ref}, and {anc.ref}'s branch "
+                           f"{anc.meta.get('branch')} can't be sent ({e.message}); nothing was pushed and "
+                           f"`{command}` did not run. A person brings that branch in line with origin",
+                           code="needs-person", ref=task.ref) from e
+    return plan
+
+
+def _send_ancestors(repo, task, cwd, command, plan):
+    """Send each checked ancestor's commit through hostcli.push, nearest first, so submit has nothing of
+    its own to push; one whose local tip is already on origin (sha None) needs nothing."""
+    pushed = []
+    for anc, sha in plan:
+        if sha is None:
+            continue
         branch = anc.meta.get("branch")
         try:
-            r = hostcli.push(repo.config, anc, cwd)
+            r = hostcli.push(repo.config, anc, cwd, sha=sha)
         except YanfFail as e:
+            if e.code in _HOST_CODES:
+                raise _host_failure(e, anc, command) from e
             why = e.message
         else:
             if r.code == 0:
