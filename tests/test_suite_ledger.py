@@ -528,16 +528,23 @@ class EvasionTest(unittest.TestCase):
                 def test_plain(self):
                     for c in ("a", "b"):
                         pass
+                    payload = {"a": self, "b": 1, "c": 2, "d": 3, "e": 4}  # not a table: not all literal
+                def cases(self):
+                    return [(1, {}), (2, {}), (3, {}), (4, {}), (5, {})]
+                def test_cases(self):
+                    for c in self.cases():
+                        pass
             class U(T):
                 pass
         """))
         (d / "test_other.py").write_text("DENIED = []\nclass V:\n    def test_v(self):\n        DENIED\n")
         defs = {f"test_hooks_x.{c}.{m}": f"test_hooks_x.py::T.{m}" for c in ("T", "U")
-                for m in ("test_table", "test_via_helper", "test_inline", "test_plain")}
+                for m in ("test_table", "test_via_helper", "test_inline", "test_plain", "test_cases")}
         defs["test_other.V.test_v"] = "test_other.py::V.test_v"
         kept = sl.table_tests(d, defs)
         self.assertEqual(sorted(kept), [f"test_hooks_x.{c}.{m}" for c in ("T", "U")
-                                        for m in ("test_inline", "test_table", "test_via_helper")])
+                                        for m in ("test_cases", "test_inline", "test_table", "test_via_helper")])
+        self.assertEqual(kept["test_hooks_x.U.test_via_helper"], "calls expected, which reads DENIED_PUSH")
 
     def test_ev5_normaliser_seconds_and_short_ids(self):
         n = sl.Normaliser()

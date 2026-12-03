@@ -48,7 +48,7 @@ KEPT = ("*.FailClosedTest.*", "*.FailClosedConfigTest.*", "*NoGitTest.*", "*.tes
         "test_e2e_fixture.*")
 #: Module-level case tables in test_hooks*.py (ALLOWED, DENIED_PUSH, DENIED_FILES_NO_GIT, ...).
 TABLE_NAME = re.compile(r"(ALLOWED|DENIED)(_[A-Z_]+)?")
-INLINE_TABLE = 5  # a `for` over a literal of at least this many strings is a case table too
+INLINE_TABLE = 5  # a literal list, tuple, set or dict of at least this many items is a case table too
 #: Hook functions that read the caller (agent_type); a caller-drop line may not drop a case they ran in.
 CALLER_RULES = ("_gate_approve_violation", "_edit", "subagent_stop")
 SKIP_NAMES = ("skip", "skipIf", "skipUnless", "expectedFailure", "SkipTest", "skipTest")
@@ -235,8 +235,8 @@ def live_asserts(tests_dir, sites):
 
 def table_tests(tests_dir, defs):
     """{test id: why} for the tests that run a hook case table: a test_hooks*.py test whose method,
-    or a function it calls by name, reads a module-level ALLOWED*/DENIED* table or loops over a
-    literal of INLINE_TABLE or more strings."""
+    or a function it calls by name, reads a module-level ALLOWED*/DENIED* table or holds a literal
+    list, tuple, set or dict of INLINE_TABLE or more items (an inline case table)."""
     out = {}
     for path in sorted(Path(tests_dir).glob("test_hooks*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
@@ -251,9 +251,11 @@ def table_tests(tests_dir, defs):
             for sub in ast.walk(node):
                 if isinstance(sub, ast.Name) and sub.id in tables:
                     why = why or f"reads {sub.id}"
-                elif isinstance(sub, ast.For) and isinstance(sub.iter, (ast.Tuple, ast.List)) and sum(
-                        isinstance(e, (ast.Constant, ast.JoinedStr)) for e in sub.iter.elts) >= INLINE_TABLE:
-                    why = why or f"loops over {len(sub.iter.elts)} inline cases"
+                elif isinstance(sub, (ast.Tuple, ast.List, ast.Set)) and len(sub.elts) >= INLINE_TABLE:
+                    why = why or f"holds {len(sub.elts)} inline cases"
+                elif isinstance(sub, ast.Dict) and len(sub.keys) >= INLINE_TABLE and all(
+                        isinstance(v, (ast.Constant, ast.Tuple, ast.List, ast.Set)) for v in sub.values):
+                    why = why or f"holds {len(sub.keys)} inline cases"
                 elif isinstance(sub, ast.Call):
                     f = sub.func
                     calls.add(f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else "")
