@@ -339,3 +339,5 @@
 {"ts": "2026-12-03T21:04:36Z", "actor": "Claude", "event": "advance", "ref": "T-033", "frm": "in-pr", "to": "done", "why": "merged; full suite passes twice (590 tests, 58-62s)"}
 {"ts": "2026-12-03T21:04:36Z", "actor": "Claude", "event": "advance", "ref": "I-019", "frm": "new", "to": "triaged", "why": "fixed by T-033"}
 {"ts": "2026-12-03T21:04:36Z", "actor": "Claude", "event": "new", "ref": "I-022", "type": "intake"}
+{"ts": "2026-12-03T21:04:42Z", "actor": "Claude", "event": "advance", "ref": "T-030", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-03T21:04:42Z", "actor": "Claude", "event": "advance", "ref": "T-031", "frm": "open", "to": "in-progress", "why": null}
