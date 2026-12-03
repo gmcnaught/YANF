@@ -27,9 +27,49 @@ yanf inbox --json
 
 If `yanf` isn't found or there's no `yanf.toml`, stop and suggest `/yanf:init`.
 Tell the user in one or two lines what's waiting on them (inbox) before you
-start; they may want to clear it first.
+start; they may want to clear it first. Note `data.tracker` from status; §6
+uses it.
 
-## 2. Loop
+## 2. Open pull requests
+
+Do this before the loop: a merged pull request moves its task to `done`,
+which can unblock builds. With a ref argument, check only that ref; with
+`stage:<name>`, only for `stage:ship`.
+
+1. For each `review-pr` item in `yanf inbox --json`, prerequisites first:
+   `yanf forge status <ref> --json`. Read `data.state`.
+   - `open`: nothing to do; it waits on the person's review.
+   - `merged`: `yanf forge restack <ref> --json` (below).
+   - `closed`: closed without merging. Tell the person; they decide.
+   - `ok: false` with `auth`, `rate-limited` or `unreachable`: skip the
+     remaining status checks this run and report the error once.
+2. Restack brings the merged task's dependents up to date: it moves `<ref>`
+   to `done`, merges the new base into each dependent's branch (a merge,
+   never a rebase), pushes those branches, and retargets their pull
+   requests. Each row of `data.children` has a `status`.
+3. If restack returns `ok: false`, stop on that stack: don't rerun restack
+   and don't touch its branches. Hand it to the person (§4):
+   - `restack-conflict`: the conflicted files, the branch, and the inbox
+     item's action (resolve the merge on the branch, commit, then
+     `yanf forge restack <parent>`).
+   - `needs-person`: the message as is. It names the command (for example
+     `gh stack sync`, which rewrites branches) or what to check. Don't run
+     it yourself.
+   - anything else (`not-merged`, `dirty`, `push-rejected`, `git`…): the
+     message.
+4. `restack-conflict` items already in `yanf inbox` wait on the person the
+   same way; show their action, don't restack for them.
+
+**Push reach.** Your `Bash(yanf *)` permission lets `yanf forge open` and
+`yanf forge restack` push without a prompt, and restack pushes merge commits
+to other tasks' branches (the dependents of the merged task). Run restack
+only after `yanf forge status` reports that task's pull request `merged`.
+Every push goes through hostcli's guard: a task's own branch, to `origin`'s
+single URL, never forced, never the base branch or a protected branch.
+Restack only merges, and aborts without pushing on a conflict. You never run
+`git push` yourself.
+
+## 3. Loop
 
 Repeat until `yanf next --json` returns nothing you can run:
 
@@ -37,7 +77,8 @@ Repeat until `yanf next --json` returns nothing you can run:
    `{stage, ref, why, component, base?}`; `component` holds the `skill`,
    `script`, `steps`, `role` and resolved `agent` from `yanf.toml`.
 2. Run the action's component, by kind:
-   - **script**: run it (for example `yanf tracker sync`).
+   - **script**: run it with `--json` (for example `yanf tracker sync`; with
+     Jira, perform its operations as in §6).
    - **skill**: invoke the skill with the ref as its argument, e.g. skill
      `yanf-sdlc:build` with args `T-004`. Tell it which agent the role resolves
      to (`component.agent`); the skill dispatches that agent.
@@ -60,7 +101,7 @@ together: no unfinished dependencies, no conflicts, no serial task alongside
 another. Each build gets its own worktree, so dispatch up to three implementer
 agents at once and wait for all of them before the next `yanf next`.
 
-## 3. Gates: stop and hand over
+## 4. Gates: stop and hand over
 
 You never approve, merge or skip checks. The hooks deny these, and you must
 not look for a way around them:
@@ -69,6 +110,10 @@ not look for a way around them:
 - merging a pull request
 - pushing to the base branch
 - editing `approved_by` or `status: approved`
+
+Nor do you rebase, force-push, or run a native stack command (`gh stack …`,
+`glab stack …`) yourself. When `yanf forge` names one in a `needs-person`
+error, it is the person's to run.
 
 When an action waits on a person (a PRD in review, a high-risk plan, an open
 pull request), show the packet and move on to other refs:
@@ -79,7 +124,16 @@ yanf packet <ref>
 
 Print the packet as it is. Then tell the user the exact command to run in
 their own terminal (`yanf gate approve <ref>`), or that the PR is ready to
-merge.
+merge (the next run restacks after it merges).
+
+**Restack conflicts and `needs-person`.** No packet: say what stopped, where,
+and the person's command, in two or three lines. For example:
+
+```
+T-012 needs you: restack conflict in src/a.py
+On yanf/login/T-012: resolve the merge, commit, then
+yanf forge restack T-010
+```
 
 **Chat approvals.** The packet says "or reply in chat" when the project allows
 it (`[gates] chat_approvals = true`). The user may then approve in the
@@ -98,7 +152,7 @@ yanf gate approve <ref> --via chat --as "<their name>" --quote "<their message>"
 The user may be reading on a phone. Keep the summary you give alongside a
 packet to a few short lines, and put the decision first.
 
-## 4. When something fails
+## 5. When something fails
 
 - A component can't finish: it should leave the task `blocked` with a reason
   (`yanf advance <ref> blocked --why "…"`). Report the reason; don't retry
@@ -109,7 +163,24 @@ packet to a few short lines, and put the decision first.
 - Verify fails three times on one task: it shows in `yanf inbox`. Stop on that
   task; it needs a person's eyes.
 
-## 5. Report
+## 6. Report
+
+**Sync the tracker first.** If `tracker` (from `yanf status --json`) isn't
+`markdown` and anything moved this run, run `yanf tracker sync --json` before
+`yanf commit`. With `github` it updates the issues itself; report the counts
+and any `warnings`. With `jira`, it only lists `data.operations` for you:
+
+1. Perform them in order with the Atlassian MCP connector. The first is a
+   `search` (`jql`) for issues labelled `yanf-ref`.
+2. Before a `create`, check the search results: if an issue already has the
+   label `yanf-ref:<ref>`, record its key instead of creating another.
+3. After each `create`, record the key at once:
+   `yanf tracker record <ref> <key>`. For a task, use the epic's key
+   (`parent_key`, or the one just recorded for `parent_ref`).
+4. `transition`: move issue `key` with the named `transition`. `comment`:
+   skip it if the issue already has a comment containing `marker`.
+5. Follow the result's `next`. If the connector isn't available, stop and
+   tell the person; record only keys Jira returned.
 
 End with a short summary:
 - what moved, as `ref: from → to` lines
