@@ -445,12 +445,38 @@ def cmd_review(args):
                        code="bad-state", ref=task.ref)
     verdict = args.verdict.upper()
     evidence = task.path.parent / "updates" / task.ref / "check.json"
-    check_ok = None
+    check_ok, saved = None, {}
     if evidence.is_file():
         try:
-            check_ok = bool(json.loads(evidence.read_text()).get("ok"))
-        except ValueError:
-            check_ok = None
+            saved = json.loads(evidence.read_text())
+            check_ok = bool(saved.get("ok"))
+        except (ValueError, AttributeError):
+            check_ok, saved = None, {}
+    # In a git project the report binds the commit it reviewed: the tip of the
+    # task's branch in the control checkout, always read from git (PRD R12).
+    git = worktree_mod.is_git_project(repo.config)
+    commit, bound = None, check_ok is True
+    if git and verdict == "PASS":
+        commit = worktree_mod.branch_tip(repo.config.root, task.meta.get("branch"))  # no-branch / git
+        wt = repo.config.worktree_for(task.ref)
+        if wt.exists() and not worktree_mod.is_clean_strict(wt):
+            raise YanfFail(f"{task.ref}'s worktree {wt} has uncommitted changes; commit or remove them, "
+                           f"then run `yanf check --task {task.ref}` again", code="dirty", ref=task.ref)
+        head = saved.get("head")
+        bound = check_ok is True and saved.get("clean") is True and isinstance(head, str) and head == commit
+        if check_ok is True and not bound and not args.allow_unchecked:
+            why = ("was run with uncommitted changes" if head == commit
+                   else f"is for {head or 'no commit'}")
+            raise YanfFail(
+                f"PASS needs check evidence for the branch tip: the check {why}, and "
+                f"{task.meta.get('branch')} is at {commit}. Run `yanf check --task {task.ref}` again",
+                code="not-checked", ref=task.ref,
+            )
+    elif git:
+        try:
+            commit = worktree_mod.branch_tip(repo.config.root, task.meta.get("branch"))
+        except YanfFail:
+            commit = None  # a FAIL is never refused for a missing commit
     if verdict == "PASS" and check_ok is not True and not args.allow_unchecked:
         raise YanfFail(
             f"PASS needs passing check evidence: run `yanf check --task {task.ref}` first "
@@ -463,7 +489,8 @@ def cmd_review(args):
     findings = "\n".join(f"- {f}" for f in (args.finding or [])) or "None."
     meta = {"task": task.ref, "result": verdict, "created": now_iso(), "reviewer": actor(),
             "check_evidence": _rel(repo, evidence) if evidence.is_file() else None,
-            "checks_passed": check_ok, "unchecked": bool(args.allow_unchecked and check_ok is not True)}
+            "checks_passed": check_ok, "unchecked": bool(args.allow_unchecked and not bound),
+            "commit": commit}
     body = TEMPLATES["verify"].format(task=task.ref, result=verdict, summary=args.summary or "", findings=findings)
     if args.guide:
         body = body.rstrip("\n") + "\n\n## Review Guide\n\n" + "\n".join(f"- {g}" for g in args.guide) + "\n"

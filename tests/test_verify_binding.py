@@ -1,0 +1,329 @@
+"""`yanf review record` binds a PASS to the commit it verified (PRD R12, R16).
+
+In a git project a PASS reads the tip of the task's branch, refuses a dirty
+worktree, refuses check evidence that isn't for that tip or wasn't clean, and
+writes the tip's full sha to the report's `commit`. A FAIL records `commit`
+when it can and is never refused for it. Outside git nothing new refuses.
+"""
+
+import argparse
+import json
+import subprocess
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from helpers import ProjectTest
+
+from yanf import cli, frontmatter, validate, worktree
+from yanf.errors import YanfFail
+
+GIT_ID = ["-c", "user.name=T", "-c", "user.email=t@example.com"]
+BRANCH = "yanf/login/T-001"
+REF = f"refs/heads/{BRANCH}"
+
+
+def _git_failing(match, result):
+    """Wrap subprocess.run so a git call whose argv contains `match` gets `result` (or raises it)."""
+    real = subprocess.run
+
+    def run(argv, *a, **kw):
+        if argv and argv[0] == "git" and any(match in str(x) for x in argv):
+            if isinstance(result, BaseException):
+                raise result
+            return subprocess.CompletedProcess(argv, *result)
+        return real(argv, *a, **kw)
+
+    return run
+
+
+class VerifyBindingTest(ProjectTest):
+    def setUp(self):
+        super().setUp()
+        self.set_feedback('test = "true"')
+        self.approved_prd()
+        self.ok("new", "epic", "login")
+        self.ok("new", "task", "login", "Model")
+        self.fill_task("T-001", "login")
+        self.g("init", "-q", "-b", "main")
+        self.g("add", "-A")
+        self.g("commit", "-q", "-m", "start")
+        self.wt = Path(self.ok("start", "T-001")["worktree"])
+        self.updates = self.tmp / ".yanf/epics/login/updates/T-001"
+        self.evidence = self.updates / "check.json"
+        self.checked = self.ok("check", "--task", "T-001")["head"]
+        self.ok("advance", "T-001", "in-verify")
+
+    def g(self, *args, cwd=None):
+        return subprocess.run(["git", *GIT_ID, *args], cwd=cwd or self.tmp, check=True,
+                              capture_output=True, text=True).stdout
+
+    def tip(self):
+        return self.g("rev-parse", REF).strip()
+
+    def commit_in_worktree(self, name="later.txt"):
+        (self.wt / name).write_text("x\n")
+        self.g("add", name, cwd=self.wt)
+        self.g("commit", "-q", "-m", "later", cwd=self.wt)
+        return self.tip()
+
+    def record(self, *extra, verdict="PASS"):
+        return self.ok("review", "record", "T-001", "--verdict", verdict, *extra)
+
+    def refused(self, code, *extra, verdict="PASS"):
+        res = self.fails("review", "record", "T-001", "--verdict", verdict, *extra, error=code)
+        self.assertFalse((self.updates / "verify.md").exists(), "a refused review writes no report")
+        return " ".join(e["message"] for e in res["errors"])
+
+    def report(self):
+        meta, _ = frontmatter.parse((self.updates / "verify.md").read_text())
+        return meta
+
+    # -- PASS ---------------------------------------------------------------
+
+    def test_pass_records_the_branch_tip(self):
+        self.assertEqual(self.checked, self.tip())
+        self.record()
+        meta = self.report()
+        self.assertEqual(meta["commit"], self.tip())
+        self.assertEqual(len(meta["commit"]), 40)
+        self.assertIs(meta["unchecked"], False)
+        self.assertIs(meta["checks_passed"], True)
+
+    def test_commit_after_check_is_not_checked_until_checked_again(self):
+        old = self.checked
+        new = self.commit_in_worktree()
+        msg = self.refused("not-checked")
+        self.assertIn(old, msg)
+        self.assertIn(new, msg)
+        self.assertIn("yanf check --task T-001", msg)
+        self.assertEqual(self.ok("check", "--task", "T-001")["head"], new)
+        self.record()
+        self.assertEqual(self.report()["commit"], self.g("rev-parse", REF).strip())
+        self.assertEqual(self.report()["commit"], new)
+
+    def test_unclean_check_is_not_checked(self):
+        (self.wt / "scratch.txt").write_text("x")
+        self.assertIs(self.ok("check", "--task", "T-001")["clean"], False)
+        (self.wt / "scratch.txt").unlink()
+        saved = json.loads(self.evidence.read_text())
+        self.assertEqual(saved["head"], self.tip())
+        self.refused("not-checked")
+
+    def test_null_or_missing_head_is_not_checked(self):
+        for head in (None, "", self.tip()[:12], self.tip().upper()):
+            with self.subTest(head=head):
+                saved = json.loads(self.evidence.read_text())
+                saved.update(head=head, clean=True, ok=True)
+                self.evidence.write_text(json.dumps(saved))
+                self.refused("not-checked")
+        saved.pop("head")
+        self.evidence.write_text(json.dumps(saved))
+        self.refused("not-checked")
+
+    def test_failing_check_is_still_not_checked(self):
+        saved = json.loads(self.evidence.read_text())
+        saved["ok"] = False
+        self.evidence.write_text(json.dumps(saved))
+        self.refused("not-checked")
+
+    def test_dirty_worktree_refuses_with_and_without_allow_unchecked(self):
+        (self.wt / "yanf.toml").write_text((self.wt / "yanf.toml").read_text() + "\n# edit\n")
+        self.refused("dirty")
+        self.refused("dirty", "--allow-unchecked")
+
+    def test_untracked_file_is_dirty(self):
+        (self.wt / "scratch.txt").write_text("x")
+        self.refused("dirty")
+
+    def test_dirty_is_checked_before_not_checked(self):
+        self.commit_in_worktree()
+        (self.wt / "scratch.txt").write_text("x")
+        self.refused("dirty")
+
+    def test_worktree_git_failure_is_git_not_clean(self):
+        with mock.patch("yanf.worktree.subprocess.run",
+                        _git_failing("status", (128, "", "fatal: broken"))):
+            self.refused("git")
+
+    def test_no_worktree_is_not_dirty(self):
+        self.g("worktree", "remove", str(self.wt))
+        self.record()
+        self.assertEqual(self.report()["commit"], self.tip())
+
+    def test_allow_unchecked_without_evidence_records_commit(self):
+        self.evidence.unlink()
+        self.refused("not-checked")
+        self.record("--allow-unchecked")
+        meta = self.report()
+        self.assertEqual(meta["commit"], self.tip())
+        self.assertIs(meta["unchecked"], True)
+        self.assertIsNone(meta["check_evidence"])
+
+    def test_allow_unchecked_on_a_stale_check_is_recorded(self):
+        new = self.commit_in_worktree()
+        self.record("--allow-unchecked")
+        meta = self.report()
+        self.assertEqual(meta["commit"], new)
+        self.assertIs(meta["unchecked"], True)
+
+    def test_missing_branch_is_no_branch(self):
+        self.g("update-ref", "-d", REF)
+        self.refused("no-branch")
+        self.refused("no-branch", "--allow-unchecked")
+        (self.wt / "scratch.txt").write_text("x")
+        self.refused("no-branch")  # checked before dirty
+
+    def test_git_failing_rev_parse_is_git(self):
+        failures = [(128, "", "fatal: bad object"), OSError("no git"),
+                    subprocess.TimeoutExpired(["git"], 120)]
+        for failure in failures:
+            with self.subTest(failure=failure):
+                with mock.patch("yanf.worktree.subprocess.run", _git_failing(REF, failure)):
+                    self.refused("git")
+                    self.refused("git", "--allow-unchecked")
+
+    def test_existing_report_is_still_exists(self):
+        self.record()
+        self.fails("review", "record", "T-001", "--verdict", "PASS", error="exists")
+
+    # -- FAIL ---------------------------------------------------------------
+
+    def test_fail_on_a_stale_check_records_commit(self):
+        new = self.commit_in_worktree()
+        self.record(verdict="FAIL")
+        self.assertEqual(self.report()["commit"], new)
+        self.assertEqual(self.report()["result"], "FAIL")
+        self.assertEqual(self.ok("show", "T-001")["status"], "in-progress")
+
+    def test_fail_on_a_dirty_worktree_records(self):
+        (self.wt / "scratch.txt").write_text("x")
+        self.record(verdict="FAIL")
+        self.assertEqual(self.report()["commit"], self.tip())
+
+    def test_fail_without_a_branch_records_null(self):
+        self.g("update-ref", "-d", REF)
+        self.record(verdict="FAIL")
+        self.assertIn("commit", self.report())
+        self.assertIsNone(self.report()["commit"])
+
+    def test_fail_when_git_fails_records_null(self):
+        with mock.patch("yanf.worktree.subprocess.run", _git_failing(REF, OSError("no git"))):
+            self.record(verdict="FAIL")
+        self.assertIsNone(self.report()["commit"])
+
+
+class VerifyBindingNoGitTest(ProjectTest):
+    def setUp(self):
+        super().setUp()
+        self.set_feedback('test = "true"')
+        self.approved_prd()
+        self.ok("new", "epic", "login")
+        self.ok("new", "task", "login", "Model")
+        self.fill_task("T-001", "login")
+        self.ok("advance", "T-001", "in-progress")
+        self.ok("check", "--task", "T-001")
+        self.ok("advance", "T-001", "in-verify")
+        self.updates = self.tmp / ".yanf/epics/login/updates/T-001"
+
+    def report(self):
+        meta, _ = frontmatter.parse((self.updates / "verify.md").read_text())
+        return meta
+
+    def test_pass_records_null_commit(self):
+        self.assertFalse((self.tmp / ".git").exists())
+        self.ok("review", "record", "T-001", "--verdict", "PASS")
+        meta = self.report()
+        self.assertIn("commit", meta)
+        self.assertIsNone(meta["commit"])
+        self.assertIs(meta["unchecked"], False)
+
+    def test_fail_records_null_commit(self):
+        self.ok("review", "record", "T-001", "--verdict", "FAIL")
+        self.assertIsNone(self.report()["commit"])
+
+    def test_allow_unchecked_still_works_without_evidence(self):
+        (self.updates / "check.json").unlink()
+        self.fails("review", "record", "T-001", "--verdict", "PASS", error="not-checked")
+        self.ok("review", "record", "T-001", "--verdict", "PASS", "--allow-unchecked")
+        self.assertIs(self.report()["unchecked"], True)
+        self.assertIsNone(self.report()["commit"])
+
+
+class ParserTest(unittest.TestCase):
+    def test_review_record_has_no_option_that_sets_the_commit(self):
+        def sub(p, name):
+            action = next(a for a in p._actions if isinstance(a, argparse._SubParsersAction))
+            return action.choices[name]
+
+        record = sub(sub(cli.build_parser(), "review"), "record")
+        opts = [o for a in record._actions for o in a.option_strings]
+        self.assertIn("--allow-unchecked", opts)
+        for opt in opts:
+            for word in ("commit", "sha", "head", "rev", "tip"):
+                self.assertNotIn(word, opt.lower(), opt)
+        dests = {a.dest for a in record._actions}
+        self.assertEqual(dests, {"help", "json", "root", "task", "verdict", "summary", "finding",
+                                 "allow_unchecked", "guide"})
+
+
+class BranchTipTest(ProjectTest):
+    def setUp(self):
+        super().setUp()
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=self.tmp, check=True)
+        subprocess.run(["git", *GIT_ID, "commit", "-q", "--allow-empty", "-m", "x"], cwd=self.tmp, check=True)
+        self.head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.tmp, check=True,
+                                   capture_output=True, text=True).stdout.strip()
+
+    def code(self, fn):
+        with self.assertRaises(YanfFail) as cm:
+            fn()
+        return cm.exception.code
+
+    def test_returns_the_full_sha(self):
+        self.assertEqual(worktree.branch_tip(self.tmp, "main"), self.head)
+
+    def test_missing_branch(self):
+        self.assertEqual(self.code(lambda: worktree.branch_tip(self.tmp, "nope")), "no-branch")
+        self.assertEqual(self.code(lambda: worktree.branch_tip(self.tmp, "")), "no-branch")
+        self.assertEqual(self.code(lambda: worktree.branch_tip(self.tmp, None)), "no-branch")
+
+    def test_only_branches_resolve(self):
+        subprocess.run(["git", "tag", "v1"], cwd=self.tmp, check=True)
+        self.assertEqual(self.code(lambda: worktree.branch_tip(self.tmp, "v1")), "no-branch")
+        self.assertEqual(self.code(lambda: worktree.branch_tip(self.tmp, "HEAD")), "no-branch")
+
+    def test_git_failures(self):
+        outside = self.tmp / "not-a-repo"
+        outside.mkdir()
+        (self.tmp / "not-a-repo" / ".git").write_text("gitdir: /nonexistent\n")
+        self.assertEqual(self.code(lambda: worktree.branch_tip(outside, "main")), "git")
+        for failure in (OSError("no git"), subprocess.TimeoutExpired(["git"], 120), (128, "", "fatal: x")):
+            with self.subTest(failure=failure):
+                with mock.patch("yanf.worktree.subprocess.run", _git_failing("rev-parse", failure)):
+                    self.assertEqual(self.code(lambda: worktree.branch_tip(self.tmp, "main")), "git")
+
+    def test_output_that_is_not_a_sha_is_git(self):
+        for out in ("", "abc\n", "x" * 40 + "\n"):
+            with self.subTest(out=out):
+                with mock.patch("yanf.worktree.subprocess.run", _git_failing("rev-parse", (0, out, ""))):
+                    self.assertEqual(self.code(lambda: worktree.branch_tip(self.tmp, "main")), "git")
+
+
+class ShaTypeTest(unittest.TestCase):
+    def test_sha_is_40_or_64_lowercase_hex(self):
+        for good in ("a" * 40, "0123456789abcdef" * 4, "f" * 64):
+            with self.subTest(good=good):
+                self.assertTrue(validate._is_sha(good))
+        for bad in ("A" * 40, "a" * 39, "a" * 41, "a" * 63, "a" * 65, "g" * 40, " " + "a" * 40,
+                    "a" * 40 + "\n", 1234, None, ["a" * 40], "HEAD", "main"):
+            with self.subTest(bad=bad):
+                self.assertFalse(validate._is_sha(bad))
+
+    def test_sha_type_is_registered(self):
+        self.assertIn("sha", validate._FIELD_TYPES)
+        self.assertIn("sha", validate._FIELD_DESC)
+
+
+if __name__ == "__main__":
+    unittest.main()

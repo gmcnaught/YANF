@@ -84,9 +84,17 @@ def _is_url(v):
         return False
 
 
+_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def _is_sha(v):
+    """A full git object name: 40 (SHA-1) or 64 (SHA-256) lowercase hex digits."""
+    return isinstance(v, str) and _SHA.fullmatch(v) is not None
+
+
 # Checks and descriptions for the types a schema's "fields" map may use.
-_FIELD_TYPES = {"url": _is_url}
-_FIELD_DESC = {"url": "an http:// or https:// URL"}
+_FIELD_TYPES = {"url": _is_url, "sha": _is_sha}
+_FIELD_DESC = {"url": "an http:// or https:// URL", "sha": "a full commit sha (40 or 64 lowercase hex digits)"}
 
 
 def _references(art, repo):
