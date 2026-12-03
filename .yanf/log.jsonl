@@ -313,3 +313,5 @@
 {"ts": "2026-12-03T19:49:17Z", "actor": "Claude", "event": "new", "ref": "I-019", "type": "intake"}
 {"ts": "2026-12-03T19:50:48Z", "actor": "Claude", "event": "review", "ref": "T-028", "result": "PASS"}
 {"ts": "2026-12-03T19:56:12Z", "actor": "Claude", "event": "advance", "ref": "T-027", "frm": "in-progress", "to": "in-verify", "why": "Forge and hostcli tests condensed: 64 ids merged into subTests (252 -> 211 tests), mapped in tests/condensed/forge.txt. Ledger check: 0 findings. Coverage vs baseline (py3.13, main checkout): 0 lost, 7 gained. Mutations: 15 of 17 caught by merged tests; the other 2 are not caught in base either (redundant guards), and their rules are caught elsewhere. Restack/open pass alone, reversed and single-id; no temp dirs left. Paired timings: the four files 32.4 -> 28.0s (drivers 6.2 -> 2.8); open/restack are bound by the product's own git calls and ledger-pinned setup checks (see progress.md). yanf check passed (92.2s under load)."}
+{"ts": "2026-12-03T19:56:53Z", "actor": "Claude", "event": "review", "ref": "T-029", "result": "PASS"}
+{"ts": "2026-12-03T19:57:06Z", "actor": "Claude", "event": "new", "ref": "I-020", "type": "intake"}
