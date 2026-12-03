@@ -1,15 +1,13 @@
 """hostcli: running gh, glab and git with backoff, redaction and a push guard."""
 
 import os
-import shutil
 import subprocess
-import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
 import doubles
-from helpers import ProjectTest
+from helpers import ProjectTest, init_project, template_project, template_steps
 
 from yanf import hooks, hostcli
 from yanf.config import Config
@@ -22,6 +20,24 @@ class RecordingClock:
 
     def sleep(self, seconds):
         self.sleeps.append(seconds)
+
+
+def push_repo(path):
+    """The push fixture: base `develop`, a bare `remote.git` inside the project as origin, and the task branch
+    checked out on one empty commit."""
+    root = template_project(path)
+    with open(root / "yanf.toml", "a", encoding="utf-8") as f:
+        f.write('\n[git]\nbase = "develop"\n')
+    git = lambda *a: subprocess.run(["git", *a], cwd=root, check=True, capture_output=True)  # noqa: E731
+    git("init", "-q", "--bare", str(root / "remote.git"))
+    git("init", "-q", "-b", "develop")
+    with open(root / ".git" / "config", "a", encoding="utf-8") as f:
+        f.write(f'[remote "origin"]\n\turl = {root / "remote.git"}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n')
+    git("-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "base")
+    git("checkout", "-q", "-b", PushTest.BRANCH)
+
+
+PUSH_TEMPLATE = template_steps(init_project, push_repo)
 
 
 class FailingClock:
@@ -110,25 +126,22 @@ class RunTest(unittest.TestCase):
 
     # -- auth and reachability ----------------------------------------------
 
-    def test_auth_status_failure(self):
-        self.hosts.script("gh", ["auth", "status"], stderr="You are not logged into any GitHub hosts.\n", code=1)
-        with self.assertRaises(YanfFail) as cm:
-            hostcli.run(["gh", "auth", "status"], clock=FailingClock())
-        self.assertEqual(cm.exception.code, "auth")
-        self.assertIn("not logged into any GitHub hosts", cm.exception.message)
-
-    def test_http_401(self):
-        self.hosts.script("gh", ["api"], stderr="gh: Bad credentials (HTTP 401)\n", code=1)
-        with self.assertRaises(YanfFail) as cm:
-            hostcli.run(["gh", "api", "user"], clock=FailingClock())
-        self.assertEqual(cm.exception.code, "auth")
-        self.assertIn("Bad credentials", cm.exception.message)
-
-    def test_not_logged_in(self):
-        self.hosts.script("glab", ["mr"], stderr="glab: not logged in to gitlab.com\n", code=1)
-        with self.assertRaises(YanfFail) as cm:
-            hostcli.run(["glab", "mr", "list"], clock=FailingClock())
-        self.assertEqual(cm.exception.code, "auth")
+    def test_auth_failures(self):
+        # (old test, cli, scripted prefix, stderr, argv, text the message keeps)
+        cases = (
+            ("auth_status_failure", "gh", ["auth", "status"], "You are not logged into any GitHub hosts.\n",
+             ["gh", "auth", "status"], "not logged into any GitHub hosts"),
+            ("http_401", "gh", ["api"], "gh: Bad credentials (HTTP 401)\n", ["gh", "api", "user"], "Bad credentials"),
+            ("not_logged_in", "glab", ["mr"], "glab: not logged in to gitlab.com\n", ["glab", "mr", "list"], None),
+        )
+        for case, cli, prefix, stderr, argv, kept in cases:
+            with self.subTest(case=case):
+                self.hosts.script(cli, prefix, stderr=stderr, code=1)
+                with self.assertRaises(YanfFail) as cm:
+                    hostcli.run(argv, clock=FailingClock())
+                self.assertEqual(cm.exception.code, "auth")
+                if kept is not None:
+                    self.assertIn(kept, cm.exception.message)
 
     def test_auth_status_success_returns(self):
         r = hostcli.run(["gh", "auth", "status"], clock=FailingClock())
@@ -275,39 +288,20 @@ class StripUrlCredentialsTest(unittest.TestCase):
 class PushTest(ProjectTest):
     BRANCH = "yanf/login/A"
 
-    init = False  # the project and its bare remote come from a fixture built once per class (see _build)
-    _fixture = None
-
-    @classmethod
-    def tearDownClass(cls):
-        if PushTest._fixture is not None:
-            shutil.rmtree(PushTest._fixture, ignore_errors=True)
-            PushTest._fixture = None
-        super().tearDownClass()
+    init = False  # the project and its bare remote come from PUSH_TEMPLATE, built once per class
 
     def setUp(self):
         super().setUp()
-        self.bare = self.tmp / "remote.git"
-        if PushTest._fixture is None:
-            self._build()
-            keep = Path(tempfile.mkdtemp(prefix="yanf-push-fixture-"))
-            shutil.copytree(self.tmp, keep / "project", symlinks=True)
-            PushTest._fixture = keep
-        else:
-            shutil.copytree(PushTest._fixture / "project", self.tmp, symlinks=True, dirs_exist_ok=True)
-            self.git("remote", "set-url", "origin", str(self.bare))
-        self.config = Config.load(self.tmp)
-        self.hosts = doubles.install(self)
+        self.fresh_project()
 
-    def _build(self):
-        self.ok("init")
-        with open(self.tmp / "yanf.toml", "a", encoding="utf-8") as f:
-            f.write('\n[git]\nbase = "develop"\n')
-        subprocess.run(["git", "init", "-q", "--bare", str(self.bare)], check=True)
-        self.git("init", "-q", "-b", "develop")
-        self.git("-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "base")
-        self.git("remote", "add", "origin", str(self.bare))
-        self.git("checkout", "-q", "-b", self.BRANCH)
+    def fresh_project(self):
+        """This test's own copy of the template (origin repointed at its copy of remote.git), and fresh doubles."""
+        self.use_template(PUSH_TEMPLATE)
+        self.bare = self.tmp / "remote.git"
+        self.config = Config.load(self.tmp)
+        if getattr(self, "hosts", None) is not None:
+            self.hosts.cleanup()  # a new git double would otherwise run the old one, which logs too
+        self.hosts = doubles.install(self)
 
     def task(self, branch):
         meta = {"id": "A"}
@@ -376,19 +370,23 @@ class PushTest(ProjectTest):
 
     REDIRECT = f"+refs/heads/{BRANCH}:refs/heads/main"
 
-    def test_a_push_refmap_in_git_config_cannot_redirect_the_push(self):
+    def each_config(self, check):
+        """Run `check(configure)` with the config in .git/config, then, on a fresh copy, in the environment."""
+        for where, configure in (("git config", self.file_config), ("environment", self.env_config)):
+            with self.subTest(where=where):
+                if where == "environment":
+                    self.fresh_project()
+                check(configure)
+
+    def check_refmap(self, configure):
         main_sha = self.seed_main()
-        self.git("config", "remote.origin.push", self.REDIRECT)
+        configure(("remote.origin.push", self.REDIRECT))
         r = hostcli.push(self.config, self.task(self.BRANCH), self.tmp)
         self.assertEqual(r.code, 0, r.stderr)
         self.assert_only_the_branch_moved(main_sha)
 
-    def test_a_push_refmap_in_the_environment_cannot_redirect_the_push(self):
-        main_sha = self.seed_main()
-        self.env_config(("remote.origin.push", self.REDIRECT))
-        r = hostcli.push(self.config, self.task(self.BRANCH), self.tmp)
-        self.assertEqual(r.code, 0, r.stderr)
-        self.assert_only_the_branch_moved(main_sha)
+    def test_a_push_refmap_cannot_redirect_the_push(self):
+        self.each_config(self.check_refmap)
 
     def test_a_mirror_remote_cannot_turn_the_push_into_a_mirror(self):
         main_sha = self.seed_main()
@@ -412,11 +410,8 @@ class PushTest(ProjectTest):
         self.assertEqual(r.code, 0, r.stderr)
         self.assert_only_the_branch_moved(main_sha)
 
-    def test_follow_tags_in_git_config_pushes_no_tags(self):
-        self.check_follow_tags(self.file_config)
-
-    def test_follow_tags_in_the_environment_pushes_no_tags(self):
-        self.check_follow_tags(self.env_config)
+    def test_follow_tags_pushes_no_tags(self):
+        self.each_config(self.check_follow_tags)
 
     def record_push_options(self):
         """A pre-receive hook on the remote that records the push options it gets."""
@@ -444,11 +439,8 @@ class PushTest(ProjectTest):
         self.assertEqual(log.read_text().split(), ["count=0"])
         self.assert_only_the_branch_moved(main_sha)
 
-    def test_push_options_in_git_config_never_reach_the_remote(self):
-        self.check_push_options(self.file_config)
-
-    def test_push_options_in_the_environment_never_reach_the_remote(self):
-        self.check_push_options(self.env_config)
+    def test_push_options_never_reach_the_remote(self):
+        self.each_config(self.check_push_options)
 
     def refuse_url(self):
         with self.assertRaises(YanfFail) as cm:
@@ -508,57 +500,27 @@ class PushTest(ProjectTest):
         self.git("remote", "remove", "origin")
         self.refuse_url()
 
-    def test_push_refuses_a_task_with_no_branch(self):
-        self.refuse(...)
-        self.refuse(None)
-        self.refuse("")
-        self.refuse("   ")
-
-    def test_push_refuses_head(self):
-        self.refuse("HEAD")
-        self.refuse("refs/heads/HEAD")
-        self.refuse("@")
-
-    def test_push_refuses_main(self):
-        self.refuse("main")
-        self.refuse("refs/heads/main")
-        self.refuse("heads/main")
-
-    def test_push_refuses_master(self):
-        self.refuse("master")
-        self.refuse("refs/heads/master")
-
-    def test_push_refuses_the_configured_base(self):
-        self.refuse("develop")
-        self.refuse("refs/heads/develop")
-
-    def test_push_refuses_force(self):
-        self.refuse("-f")
-        self.refuse("--force")
-        self.refuse("--force-with-lease")
-        self.refuse("--force-if-includes")
-
-    def test_push_refuses_mirror(self):
-        self.refuse("--mirror")
-
-    def test_push_refuses_all(self):
-        self.refuse("--all")
-
-    def test_push_refuses_delete(self):
-        self.refuse("--delete")
-        self.refuse("-d")
-
-    def test_push_refuses_a_plus_refspec(self):
-        self.refuse("+" + self.BRANCH)
-
-    def test_push_refuses_a_colon_refspec(self):
-        self.refuse(f"{self.BRANCH}:main")
-        self.refuse(f":{self.BRANCH}")
-
-    def test_push_refuses_other_unsafe_names(self):
-        for name in ("a b", "x\nmain", "a..b", "a@{1}", "a~1", "a^", "a*", "a?", "a[1]", "a\\b", "/x", 42):
-            with self.subTest(name=name):
-                self.refuse(name)
+    def test_push_refuses_unsafe_branches(self):
+        # Each case is an old test; its names are refused before git runs.
+        cases = (
+            ("a_task_with_no_branch", (..., None, "", "   ")),
+            ("head", ("HEAD", "refs/heads/HEAD", "@")),
+            ("main", ("main", "refs/heads/main", "heads/main")),
+            ("master", ("master", "refs/heads/master")),
+            ("the_configured_base", ("develop", "refs/heads/develop")),
+            ("force", ("-f", "--force", "--force-with-lease", "--force-if-includes")),
+            ("mirror", ("--mirror",)),
+            ("all", ("--all",)),
+            ("delete", ("--delete", "-d")),
+            ("a_plus_refspec", ("+" + self.BRANCH,)),
+            ("a_colon_refspec", (f"{self.BRANCH}:main", f":{self.BRANCH}")),
+            ("other_unsafe_names", ("a b", "x\nmain", "a..b", "a@{1}", "a~1", "a^", "a*", "a?", "a[1]", "a\\b", "/x",
+                                    42)),
+        )
+        for case, names in cases:
+            for name in names:
+                with self.subTest(case=case, name=name):
+                    self.refuse(name)
 
     # -- T-021: pushing a named commit -------------------------------------------
 

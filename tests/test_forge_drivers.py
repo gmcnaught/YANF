@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 import doubles
-from helpers import LIB, ProjectTest, cli
+from helpers import LIB, ProjectTest, cli, module_template, template_project
 from yanf import components, forge, hostcli
 from yanf.artifacts import Repo
 from yanf.config import Config
@@ -77,26 +77,70 @@ def gl_approvals(approved=True, left=0):
     return json.dumps({"approved": approved, "approvals_left": left, "approved_by": []})
 
 
+FORGES = ("github", "gitlab")
+CLI = {"github": "gh", "gitlab": "glab"}
+OTHER_CLI = {"github": "glab", "gitlab": "gh"}
+PR = {"github": GH_PR, "gitlab": GL_MR}
+VIEW = {"github": ["pr", "view"], "gitlab": ["mr", "view"]}  # the status read
+
+
+class AsTest:
+    """A template build that runs `method(test)` as the test that first needs the template, with the
+    template's project in place of the test's own, so the build's checks are that test's setup checks.
+    `data` keeps what the build returned (the task refs)."""
+
+    def __init__(self, method):
+        self.method, self.test, self.data = method, None, None
+        self.__name__ = method.__name__
+
+    def __call__(self, path):
+        test, root = self.test, template_project(path)
+        root.mkdir()
+        saved, test.tmp = test.tmp, root
+        try:
+            self.data = self.method(test)
+        finally:
+            test.tmp = saved
+
+
 class ForgeProject(ProjectTest):
-    """A project with tasks A <- B <- C; B has a pull request."""
+    """A project with tasks A <- B <- C; B has a pull request. One template, copied per test."""
 
     host = "github"
+    init = False  # the project comes from BUILD's template
 
     def setUp(self):
         super().setUp()
+        self.use_forge(self.host)
+
+    def use_forge(self, host):
+        """Make this test's project a fresh copy of the template, with fresh doubles and clock. Another host's
+        project is the template moved to that host: B's pull request and the forge in yanf.toml."""
+        self.host = host
+        BUILD.test = self
+        self.use_template(module_template(BUILD))
+        self.A, self.B, self.C = BUILD.data
+        if host != "github":
+            self.set_pr(self.B, PR[host])
+            self.set_forge(host)
+        if getattr(self, "hosts", None) is not None:
+            self.hosts.cleanup()  # a new git double would otherwise run the old one, which logs too
         self.hosts = doubles.install(self)
         self.clock = RecordingClock()
         patcher = mock.patch.object(hostcli, "CLOCK", self.clock)
         patcher.start()
         self.addCleanup(patcher.stop)
+
+    def build_project(self):
+        """The GitHub project, built once per module as a template."""
+        self.ok("init")
         self.approved_prd()
         self.ok("new", "epic", "login")
-        self.A = self.ok("new", "task", "login", "A")["ref"]
-        self.B = self.ok("new", "task", "login", "B", "--depends", self.A)["ref"]
-        self.C = self.ok("new", "task", "login", "C", "--depends", self.B)["ref"]
-        self.set_pr(self.B, GH_PR if self.host == "github" else GL_MR)
-        if self.host != "github":
-            self.set_forge(self.host)
+        a = self.ok("new", "task", "login", "A")["ref"]
+        b = self.ok("new", "task", "login", "B", "--depends", a)["ref"]
+        c = self.ok("new", "task", "login", "C", "--depends", b)["ref"]
+        self.set_pr(b, GH_PR)
+        return a, b, c
 
     def set_pr(self, ref, url):
         repo = Repo(Config.load(self.tmp))
@@ -140,45 +184,107 @@ class ForgeProject(ProjectTest):
         return out
 
 
+BUILD = AsTest(ForgeProject.build_project)
+
+
 # ---------------------------------------------------------------------------
 # preflight
 
 
-class PreflightGitHubTest(ForgeProject):
+class PreflightTest(ForgeProject):
+    """Preflight on each host. Each test was a GitHub test and a GitLab twin; the subTest names the forge."""
+
     def test_reports_forge_authenticated_and_stacking(self):
-        data = self.ok("forge", "preflight")
-        self.assertEqual(data["forge"], "github")
-        self.assertIs(data["authenticated"], True)
-        self.assertEqual(data["stacking"], "chained")
-        self.assertEqual(self.hosts.calls("gh")[0], ["auth", "status"])
-        self.assertNotIn(SENTINEL, json.dumps(data))
-        self.assert_no_sentinel()
+        for host in FORGES:
+            with self.subTest(forge=host):
+                self.use_forge(host)
+                data = self.ok("forge", "preflight")
+                self.assertEqual(data["forge"], host)
+                self.assertIs(data["authenticated"], True)
+                self.assertEqual(data["stacking"], "chained")
+                self.assertEqual((data["forge"], data["authenticated"], data["stacking"]), (host, True, "chained"))
+                self.assertEqual(self.hosts.calls(CLI[host])[0], ["auth", "status"])
+                self.assertEqual(self.hosts.calls(CLI[host])[:2], [["auth", "status"], ["stack", "--help"]])
+                self.assertEqual(self.hosts.calls(OTHER_CLI[host]), [])
+                self.assertNotIn(SENTINEL, json.dumps(data))
+                self.assert_no_sentinel()
 
     def test_auth_failure_exits_1_with_reason(self):
-        self.hosts.script("gh", ["auth", "status"], code=1,
-                          stderr=f"You are not logged into any GitHub hosts. Token {SENTINEL} is invalid\n")
-        res = self.fails("forge", "preflight", code=1, error="auth")
-        self.assertIn("not logged into any GitHub hosts", res["errors"][0]["message"])
-        self.assertNotIn(SENTINEL, json.dumps(res))
-        self.assertEqual(res["data"]["forge"], "github")
-        self.assertIs(res["data"]["authenticated"], False)
-        self.assert_no_sentinel()
+        for host, stderr, kept in (
+                ("github", f"You are not logged into any GitHub hosts. Token {SENTINEL} is invalid\n",
+                 "not logged into any GitHub hosts"),
+                ("gitlab", "gitlab.com: not logged in\n", "not logged in")):
+            with self.subTest(forge=host):
+                self.use_forge(host)
+                self.hosts.script(CLI[host], ["auth", "status"], code=1, stderr=stderr)
+                res = self.fails("forge", "preflight", code=1, error="auth")
+                self.assertIn(kept, res["errors"][0]["message"])
+                self.assertNotIn(SENTINEL, json.dumps(res))
+                self.assertEqual(res["data"]["forge"], host)
+                self.assertIs(res["data"]["authenticated"], False)
+                self.assert_no_sentinel()
 
     def test_unreachable_host_exits_1_with_reason(self):
-        for stderr in ("error connecting to api.github.com\ncheck your internet connection\n",
-                       "dial tcp: lookup api.github.com: no such host\n"):
-            with self.subTest(stderr=stderr):
-                self.hosts.script("gh", ["auth", "status"], code=1, stderr=stderr)
+        for host, stderr, kept in (
+                ("github", "error connecting to api.github.com\ncheck your internet connection\n", "api.github.com"),
+                ("github", "dial tcp: lookup api.github.com: no such host\n", "api.github.com"),
+                ("gitlab", "dial tcp: lookup gitlab.com: no such host\n", "gitlab.com")):
+            with self.subTest(forge=host, stderr=stderr):
+                if self.host != host:
+                    self.use_forge(host)
+                self.hosts.script(CLI[host], ["auth", "status"], code=1, stderr=stderr)
                 res = self.fails("forge", "preflight", code=1, error="unreachable")
-                self.assertIn("api.github.com", res["errors"][0]["message"])
+                self.assertIn(kept, res["errors"][0]["message"])
 
-    def test_native_when_stack_help_succeeds_and_no_extension(self):
-        self.stack_native()
-        data = self.ok("forge", "preflight")
-        self.assertEqual(data["stacking"], "native")
-        self.assertIsNone(data["extension"])
-        self.assertIn(["extension", "list"], self.hosts.calls("gh"))
+    def test_native_when_stack_help_succeeds(self):
+        for host in FORGES:
+            with self.subTest(forge=host):
+                self.use_forge(host)
+                self.stack_native()
+                data = self.ok("forge", "preflight")
+                self.assertEqual(data["stacking"], "native")
+                self.assertIsNone(data["extension"])
+                if host == "github":
+                    self.assertIn(["extension", "list"], self.hosts.calls("gh"))
+                else:
+                    self.assertNotIn(["extension", "list"], self.hosts.calls("glab"))
 
+    def test_preflight_declares_native_commands(self):
+        declared = {
+            "github": {
+                "submit": {"command": "gh stack submit", "argv": ["gh", "stack", "submit"], "rewrites": False},
+                "restack": {"command": "gh stack sync", "argv": ["gh", "stack", "sync"], "rewrites": True},
+            },
+            "gitlab": {
+                "submit": {"command": "glab stack sync", "argv": ["glab", "stack", "sync"], "rewrites": True},
+                "restack": {"command": "glab stack sync", "argv": ["glab", "stack", "sync"], "rewrites": True},
+            },
+        }
+        for host in FORGES:
+            with self.subTest(forge=host):
+                self.use_forge(host)
+                self.assertEqual(self.ok("forge", "preflight")["native"], declared[host])
+
+    def test_every_call_rechecks(self):
+        for host in FORGES:
+            with self.subTest(forge=host):
+                self.use_forge(host)
+                cli = CLI[host]
+                if host == "github":
+                    self.hosts.script("gh", ["stack", "--help"], [{"stdout": "Usage\n"}, {"code": 1, "stderr": "gone\n"}])
+                    self.hosts.script("gh", ["extension", "list"], stdout="")
+                    self.hosts.script("gh", GH_VIEW_ARGS[:3], stdout=gh_view())
+                else:
+                    self.hosts.script("glab", ["stack", "--help"], [{"stdout": "Usage\n"}, {"code": 1, "stderr": "no\n"}])
+                    self.hosts.script("glab", ["mr", "view"], stdout=gl_view())
+                    self.hosts.script("glab", ["api"], stdout=gl_approvals())
+                self.assertEqual(self.ok("forge", "preflight")["stacking"], "native")
+                self.assertEqual(self.ok("forge", "status", self.B)["stacking"], "chained")
+                self.assertEqual(self.hosts.calls(cli).count(["auth", "status"]), 2)
+                self.assertEqual(self.hosts.calls(cli).count(["stack", "--help"]), 2)
+
+
+class PreflightGitHubTest(ForgeProject):
     def test_third_party_stack_extension_is_not_native(self):
         self.stack_native()
         for listing in ("gh stack\tsomeone/gh-stack\tv0.4.1\n",
@@ -214,25 +320,9 @@ class PreflightGitHubTest(ForgeProject):
         self.assertIn("unknown command", data["stacking_reason"])
         self.assertNotIn(["extension", "list"], self.hosts.calls("gh"))
 
-    def test_preflight_declares_native_commands(self):
-        data = self.ok("forge", "preflight")
-        self.assertEqual(data["native"], {
-            "submit": {"command": "gh stack submit", "argv": ["gh", "stack", "submit"], "rewrites": False},
-            "restack": {"command": "gh stack sync", "argv": ["gh", "stack", "sync"], "rewrites": True},
-        })
-
     def test_preflight_takes_no_task(self):
         self.fails("forge", "preflight", self.B, code=2, error="usage")
         self.assertEqual(self.hosts.calls("gh"), [])
-
-    def test_every_call_rechecks(self):
-        self.hosts.script("gh", ["stack", "--help"], [{"stdout": "Usage\n"}, {"code": 1, "stderr": "gone\n"}])
-        self.hosts.script("gh", ["extension", "list"], stdout="")
-        self.hosts.script("gh", GH_VIEW_ARGS[:3], stdout=gh_view())
-        self.assertEqual(self.ok("forge", "preflight")["stacking"], "native")
-        self.assertEqual(self.ok("forge", "status", self.B)["stacking"], "chained")
-        self.assertEqual(self.hosts.calls("gh").count(["auth", "status"]), 2)
-        self.assertEqual(self.hosts.calls("gh").count(["stack", "--help"]), 2)
 
     def test_preflight_and_status_write_nothing(self):
         self.stack_native()
@@ -247,75 +337,61 @@ class PreflightGitHubTest(ForgeProject):
         self.assert_no_sentinel()
 
 
-class PreflightGitLabTest(ForgeProject):
-    host = "gitlab"
-
-    def test_reports_and_uses_glab(self):
-        data = self.ok("forge", "preflight")
-        self.assertEqual((data["forge"], data["authenticated"], data["stacking"]), ("gitlab", True, "chained"))
-        self.assertEqual(self.hosts.calls("glab")[:2], [["auth", "status"], ["stack", "--help"]])
-        self.assertEqual(self.hosts.calls("gh"), [])
-        self.assert_no_sentinel()
-
-    def test_native_when_glab_stack_help_succeeds(self):
-        self.stack_native()
-        self.assertEqual(self.ok("forge", "preflight")["stacking"], "native")
-
-    def test_auth_failure(self):
-        self.hosts.script("glab", ["auth", "status"], code=1, stderr="gitlab.com: not logged in\n")
-        res = self.fails("forge", "preflight", code=1, error="auth")
-        self.assertIn("not logged in", res["errors"][0]["message"])
-
-    def test_unreachable(self):
-        self.hosts.script("glab", ["auth", "status"], code=1,
-                          stderr="dial tcp: lookup gitlab.com: no such host\n")
-        self.fails("forge", "preflight", code=1, error="unreachable")
-
-    def test_every_call_rechecks(self):
-        self.hosts.script("glab", ["stack", "--help"], [{"stdout": "Usage\n"}, {"code": 1, "stderr": "no\n"}])
-        self.hosts.script("glab", ["mr", "view"], stdout=gl_view())
-        self.hosts.script("glab", ["api"], stdout=gl_approvals())
-        self.assertEqual(self.ok("forge", "preflight")["stacking"], "native")
-        self.assertEqual(self.ok("forge", "status", self.B)["stacking"], "chained")
-
-    def test_preflight_declares_native_commands(self):
-        data = self.ok("forge", "preflight")
-        self.assertEqual(data["native"], {
-            "submit": {"command": "glab stack sync", "argv": ["glab", "stack", "sync"], "rewrites": True},
-            "restack": {"command": "glab stack sync", "argv": ["glab", "stack", "sync"], "rewrites": True},
-        })
-
-
 # ---------------------------------------------------------------------------
 # status
 
 
-class StatusGitHubTest(ForgeProject):
-    def status(self, view):
-        self.hosts.script("gh", GH_VIEW_ARGS[:3], stdout=view)
+class StatusTest(ForgeProject):
+    """Status on each host. Each test was a GitHub test and a GitLab twin; the subTest names the forge."""
+
+    def status(self, view, approvals=None):
+        if self.host == "github":
+            self.hosts.script("gh", GH_VIEW_ARGS[:3], stdout=view)
+        else:
+            self.hosts.script("glab", ["mr", "view"], stdout=view)
+            self.hosts.script("glab", ["api"], stdout=approvals or gl_approvals())
         return self.ok("forge", "status", self.B)
 
     def test_state_review_ci_and_base(self):
-        data = self.status(gh_view(rollup=[check_run(), status_context()]))
-        self.assertEqual((data["state"], data["review_decision"], data["ci"], data["base"]),
-                         ("open", "approved", "success", "yanf/login/T-001"))
-        self.assertEqual(data["task"], self.B)
-        self.assertEqual(data["pr"], GH_PR)
-        self.assertIn(GH_VIEW_ARGS, self.hosts.calls("gh"))
-        self.assert_no_sentinel()
+        reads = {"github": [GH_VIEW_ARGS],
+                 "gitlab": [["mr", "view", "12", "-F", "json"], ["api", "projects/:id/merge_requests/12/approvals"]]}
+        for host, view in (("github", gh_view(rollup=[check_run(), status_context()])), ("gitlab", gl_view())):
+            with self.subTest(forge=host):
+                self.use_forge(host)
+                data = self.status(view)
+                self.assertEqual((data["state"], data["review_decision"], data["ci"], data["base"]),
+                                 ("open", "approved", "success", "yanf/login/T-001"))
+                self.assertEqual(data["task"], self.B)
+                self.assertEqual(data["pr"], PR[host])
+                for argv in reads[host]:
+                    self.assertIn(argv, self.hosts.calls(CLI[host]))
+                self.assertEqual(self.hosts.calls(OTHER_CLI[host]), [])
+                self.assert_no_sentinel()
 
     def test_states(self):
-        for host, ours in (("OPEN", "open"), ("MERGED", "merged"), ("CLOSED", "closed")):
-            with self.subTest(host=host):
-                self.assertEqual(self.status(gh_view(state=host))["state"], ours)
+        for forge_name, view, states in (
+                ("github", gh_view, (("OPEN", "open"), ("MERGED", "merged"), ("CLOSED", "closed"))),
+                ("gitlab", gl_view, (("opened", "open"), ("merged", "merged"), ("closed", "closed"),
+                                     ("locked", "open")))):
+            self.use_forge(forge_name)
+            for host, ours in states:
+                with self.subTest(forge=forge_name, host=host):
+                    self.assertEqual(self.status(view(state=host))["state"], ours)
 
     def test_review_decisions(self):
+        self.use_forge("github")
         for host, ours in (("APPROVED", "approved"), ("CHANGES_REQUESTED", "changes_requested"),
                            ("REVIEW_REQUIRED", "review_required"), ("", None), (None, None)):
-            with self.subTest(host=host):
+            with self.subTest(forge="github", host=host):
                 self.assertEqual(self.status(gh_view(review=host))["review_decision"], ours)
+        self.use_forge("gitlab")
+        for approvals, ours in ((gl_approvals(True, 0), "approved"), (gl_approvals(False, 1), "review_required"),
+                                (gl_approvals(False, 0), None)):
+            with self.subTest(forge="gitlab", approvals=approvals):
+                self.assertEqual(self.status(gl_view(), approvals)["review_decision"], ours)
 
-    def test_ci_from_check_runs_and_commit_statuses(self):
+    def test_ci(self):
+        self.use_forge("github")
         cases = [
             ([], "none"),
             ([check_run()], "success"),
@@ -334,16 +410,37 @@ class StatusGitHubTest(ForgeProject):
             ([check_run(), status_context("PENDING")], "pending"),
         ]
         for rollup, ci in cases:
-            with self.subTest(rollup=rollup):
+            with self.subTest(forge="github", rollup=rollup):
                 self.assertEqual(self.status(gh_view(rollup=rollup))["ci"], ci)
-        self.assertEqual(self.status(gh_view().replace('"statusCheckRollup": []',
-                                                       '"statusCheckRollup": null'))["ci"], "none")
+        with self.subTest(forge="github", rollup=None):
+            self.assertEqual(self.status(gh_view().replace('"statusCheckRollup": []',
+                                                           '"statusCheckRollup": null'))["ci"], "none")
+        self.use_forge("gitlab")
+        for pipeline, ci in ((None, "none"), ("success", "success"), ("failed", "failure"),
+                             ("canceled", "failure"), ("running", "pending"), ("pending", "pending"),
+                             ("created", "pending"), ("manual", "pending"), ("skipped", "none")):
+            with self.subTest(forge="gitlab", pipeline=pipeline):
+                self.assertEqual(self.status(gl_view(pipeline=pipeline))["ci"], ci)
 
     def test_no_pr_exits_1(self):
-        res = self.fails("forge", "status", self.A, code=1, error="no-pr")
-        self.assertEqual(res["errors"][0]["ref"], self.A)
-        self.assertFalse([c for c in self.hosts.calls("gh") if c[:1] == ["pr"]])
+        for host in FORGES:
+            with self.subTest(forge=host):
+                self.use_forge(host)
+                res = self.fails("forge", "status", self.A, code=1, error="no-pr")
+                self.assertEqual(res["errors"][0]["ref"], self.A)
+                self.assertFalse([c for c in self.hosts.calls(CLI[host]) if c[:1] == [VIEW[host][0]]])
 
+    def test_rate_limited(self):
+        for host, stderr in (("github", "HTTP 403: API rate limit exceeded\n"), ("gitlab", "429 Too Many Requests\n")):
+            with self.subTest(forge=host):
+                self.use_forge(host)
+                self.hosts.script(CLI[host], VIEW[host], code=1, stderr=stderr)
+                self.fails("forge", "status", self.B, code=1, error="rate-limited")
+                self.assertEqual(self.clock.sleeps, [2, 4, 8])
+                self.assertEqual(sum(1 for c in self.hosts.calls(CLI[host]) if c[:2] == VIEW[host]), 4)
+
+
+class StatusGitHubTest(ForgeProject):
     def test_status_needs_a_task(self):
         self.fails("forge", "status", code=2, error="usage")
 
@@ -352,60 +449,10 @@ class StatusGitHubTest(ForgeProject):
         res = self.fails("forge", "status", self.B, code=1, error="host-error")
         self.assertIn("Could not resolve to a PullRequest", res["errors"][0]["message"])
 
-    def test_rate_limited(self):
-        self.hosts.script("gh", GH_VIEW_ARGS[:3], code=1, stderr="HTTP 403: API rate limit exceeded\n")
-        self.fails("forge", "status", self.B, code=1, error="rate-limited")
-        self.assertEqual(self.clock.sleeps, [2, 4, 8])
-        self.assertEqual(sum(1 for c in self.hosts.calls("gh") if c[:2] == ["pr", "view"]), 4)
-
     def test_rate_limit_then_success(self):
         self.hosts.script("gh", GH_VIEW_ARGS[:3], [{"code": 1, "stderr": "HTTP 429\n"}, {"stdout": gh_view()}])
         self.assertEqual(self.ok("forge", "status", self.B)["state"], "open")
         self.assertEqual(self.clock.sleeps, [2])
-
-
-class StatusGitLabTest(ForgeProject):
-    host = "gitlab"
-
-    def status(self, view, approvals=None):
-        self.hosts.script("glab", ["mr", "view"], stdout=view)
-        self.hosts.script("glab", ["api"], stdout=approvals or gl_approvals())
-        return self.ok("forge", "status", self.B)
-
-    def test_state_review_ci_and_base(self):
-        data = self.status(gl_view())
-        self.assertEqual((data["state"], data["review_decision"], data["ci"], data["base"]),
-                         ("open", "approved", "success", "yanf/login/T-001"))
-        self.assertIn(["mr", "view", "12", "-F", "json"], self.hosts.calls("glab"))
-        self.assertIn(["api", "projects/:id/merge_requests/12/approvals"], self.hosts.calls("glab"))
-        self.assertEqual(self.hosts.calls("gh"), [])
-        self.assert_no_sentinel()
-
-    def test_states(self):
-        for host, ours in (("opened", "open"), ("merged", "merged"), ("closed", "closed"), ("locked", "open")):
-            with self.subTest(host=host):
-                self.assertEqual(self.status(gl_view(state=host))["state"], ours)
-
-    def test_review_decisions(self):
-        for approvals, ours in ((gl_approvals(True, 0), "approved"), (gl_approvals(False, 1), "review_required"),
-                                (gl_approvals(False, 0), None)):
-            with self.subTest(approvals=approvals):
-                self.assertEqual(self.status(gl_view(), approvals)["review_decision"], ours)
-
-    def test_ci_from_head_pipeline(self):
-        for pipeline, ci in ((None, "none"), ("success", "success"), ("failed", "failure"),
-                             ("canceled", "failure"), ("running", "pending"), ("pending", "pending"),
-                             ("created", "pending"), ("manual", "pending"), ("skipped", "none")):
-            with self.subTest(pipeline=pipeline):
-                self.assertEqual(self.status(gl_view(pipeline=pipeline))["ci"], ci)
-
-    def test_no_pr(self):
-        self.fails("forge", "status", self.A, code=1, error="no-pr")
-
-    def test_rate_limited(self):
-        self.hosts.script("glab", ["mr", "view"], code=1, stderr="429 Too Many Requests\n")
-        self.fails("forge", "status", self.B, code=1, error="rate-limited")
-        self.assertEqual(self.clock.sleeps, [2, 4, 8])
 
 
 # ---------------------------------------------------------------------------
@@ -420,16 +467,15 @@ class ConfigAndLoaderTest(ForgeProject):
         self.assertEqual(self.hosts.calls("gh"), [])
 
     def test_missing_cli_is_no_cli(self):
-        (self.hosts.bin / "gh").unlink()
-        with mock.patch.dict(os.environ, {"PATH": str(self.hosts.bin)}):
-            self.fails("forge", "preflight", code=2, error="no-cli")
-            self.fails("forge", "status", self.B, code=2, error="no-cli")
-
-    def test_missing_glab_is_no_cli(self):
-        self.set_forge("gitlab")
-        (self.hosts.bin / "glab").unlink()
-        with mock.patch.dict(os.environ, {"PATH": str(self.hosts.bin)}):
-            self.fails("forge", "preflight", code=2, error="no-cli")
+        for host in FORGES:
+            with self.subTest(forge=host):
+                if host == "gitlab":
+                    self.use_forge("github")
+                    self.set_forge("gitlab")
+                (self.hosts.bin / CLI[host]).unlink()
+                with mock.patch.dict(os.environ, {"PATH": str(self.hosts.bin)}):
+                    self.fails("forge", "preflight", code=2, error="no-cli")
+                    self.fails("forge", "status", self.B, code=2, error="no-cli")
 
     def test_missing_action_module_is_not_implemented(self):
         with self.assertRaises(YanfError) as cm:

@@ -5,19 +5,18 @@ with a PASS verify report and one commit in its worktree. Host CLIs are the
 doubles; `origin` is a local bare repository reached through the `git` double.
 
 Building that project takes a dozen yanf and git commands, so it is built once
-for the module and copied for each test (`git worktree repair` and
-`git remote set-url` point the copy at itself and its own remote).
+for the module (a helpers template) and copied for each test; the copy's
+worktree links and origin URL are repointed at the copy without running git.
 """
 
 import json
 import shutil
 import subprocess
-import tempfile
 from pathlib import Path
 from unittest import mock
 
 import doubles
-from helpers import ProjectTest
+from helpers import TEMPLATE_ORIGIN, ProjectTest, module_template, template_project
 from yanf import forge, hostcli, lifecycle
 from yanf.errors import YanfFail
 from yanf.artifacts import Repo
@@ -62,50 +61,87 @@ def setup_git(*args, cwd):
                           cwd=cwd, check=True, capture_output=True, text=True).stdout
 
 
-_TEMPLATE = {}
+FORGES = ("github", "gitlab")
+CLI = {"github": "gh", "gitlab": "glab"}
+OTHER_CLI = {"github": "glab", "gitlab": "gh"}
+PR = {"github": GH_PR, "gitlab": GL_MR}
+CREATE = {"github": ["pr", "create"], "gitlab": ["mr", "create"]}
 
 
-def tearDownModule():
-    if _TEMPLATE:
-        shutil.rmtree(_TEMPLATE["dir"], ignore_errors=True)
+def read_ref(git_dir, ref):
+    """The sha `ref` names in a repository's files (loose, then packed), or None when the files don't have it."""
+    git_dir = Path(git_dir)
+    try:
+        return (git_dir / ref).read_text().strip()
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+        pass
+    try:
+        packed = (git_dir / "packed-refs").read_text()
+    except FileNotFoundError:
+        return None
+    for line in packed.splitlines():
+        sha, _, name = line.partition(" ")
+        if name == ref and not line.startswith(("#", "^")):
+            return sha
+    return None
+
+
+class AsTest:
+    """A template build that runs `method(test)` as the test that first needs the template, with the
+    template's project in place of the test's own, so the build's checks are that test's setup checks."""
+
+    def __init__(self, method):
+        self.method, self.test, self.data = method, None, None
+        self.__name__ = method.__name__
+
+    def __call__(self, path):
+        test, root = self.test, template_project(path)
+        root.mkdir()
+        saved, test.tmp = test.tmp, root
+        try:
+            self.data = self.method(test, Path(path) / TEMPLATE_ORIGIN)
+        finally:
+            test.tmp = saved
 
 
 class OpenProject(ProjectTest):
     host = "github"
+    init = False  # the project and its origin come from BUILD's template, built once per module
 
     def setUp(self):
         super().setUp()
-        self.bare = self.tmp.parent / (self.tmp.name + "-remote.git")
-        self.addCleanup(shutil.rmtree, self.bare, True)
-        if not _TEMPLATE:
-            self.build_project()
-            tpl = Path(tempfile.mkdtemp(prefix="yanf-open-template-"))
-            shutil.copytree(self.tmp, tpl / "project", symlinks=True)
-            shutil.copytree(self.bare, tpl / "remote.git", symlinks=True)
-            _TEMPLATE.update(dir=tpl, A=self.A, B=self.B)
-        else:
-            shutil.rmtree(self.tmp)
-            shutil.copytree(_TEMPLATE["dir"] / "project", self.tmp, symlinks=True)
-            shutil.copytree(_TEMPLATE["dir"] / "remote.git", self.bare, symlinks=True)
-            self.A, self.B = _TEMPLATE["A"], _TEMPLATE["B"]
-            wts = self.tmp / ".yanf" / "worktrees"
-            run_git("worktree", "repair", *(str(p) for p in sorted(wts.iterdir())), cwd=self.tmp)
-            run_git("remote", "set-url", "origin", str(self.bare), cwd=self.tmp)
+        self.use_forge(self.host)
+
+    def use_forge(self, host):
+        """Make this test's project a fresh copy of the template for `host`, with fresh doubles and clock.
+
+        The copy's worktree links and origin URL point at the copy (use_template repoints them), so no git
+        command runs to repair them."""
+        self.host = host
+        BUILD.test = self
+        self.use_template(module_template(BUILD))
+        self.bare = self.origin
+        self.A, self.B = BUILD.data
         if self.host != "github":
             cfg = self.tmp / "yanf.toml"
             cfg.write_text(cfg.read_text().replace('forge = "github"', f'forge = "{self.host}"', 1))
-        self.branch = self.task(self.B).meta["branch"]
-        self.a_branch = self.task(self.A).meta["branch"]
+        repo = self.repo()
+        self.branch = repo.get(self.B).meta["branch"]
+        self.a_branch = repo.get(self.A).meta["branch"]
         self.wt = self.tmp / ".yanf" / "worktrees" / self.B
         self.assertEqual(run_git("rev-parse", "--show-toplevel", cwd=self.wt).strip(), str(self.wt.resolve()))
 
+        if getattr(self, "hosts", None) is not None:
+            self.hosts.cleanup()  # a new git double would otherwise run the old one, which logs too
         self.hosts = doubles.install(self)
         self.clock = RecordingClock()
         patcher = mock.patch.object(hostcli, "CLOCK", self.clock)
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def build_project(self):
+    def build_project(self, bare):
+        self.ok("init")
+        self.bare = bare
         self.set_feedback('test = "true"')
         self.approved_prd()
         self.ok("new", "epic", "login")
@@ -123,6 +159,7 @@ class OpenProject(ProjectTest):
         self.build(self.A, "a.txt")
         self.ok("advance", self.A, "in-pr")
         self.build(self.B, "b.txt")
+        return self.A, self.B
 
     def build(self, ref, name):
         wt = Path(self.ok("start", ref)["worktree"])
@@ -135,8 +172,13 @@ class OpenProject(ProjectTest):
 
     # -- helpers
 
+    def repo(self):
+        """A Repo on this test's project. Loading the config runs git through the double, and some tests check
+        every git call made, so it is loaded afresh each time, as yanf does."""
+        return Repo(Config.load(self.tmp))
+
     def task(self, ref):
-        return Repo(Config.load(self.tmp)).get(ref)
+        return self.repo().get(ref)
 
     def all_calls(self):
         return self.hosts.all_calls()
@@ -159,16 +201,21 @@ class OpenProject(ProjectTest):
         return out
 
     def local_sha(self, branch):
-        return run_git("rev-parse", f"refs/heads/{branch}", cwd=self.tmp).strip()
+        """The branch's sha, read from the ref files (git only when they don't have it)."""
+        return read_ref(self.tmp / ".git", f"refs/heads/{branch}") or run_git(
+            "rev-parse", f"refs/heads/{branch}", cwd=self.tmp).strip()
 
     def remote_sha(self, branch):
+        sha = read_ref(self.bare, f"refs/heads/{branch}")
+        if sha:
+            return sha
         out = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], cwd=self.bare,
                              capture_output=True, text=True)
         return out.stdout.strip() or None
 
     def verified(self, ref):
         """The `commit` on the task's PASS verify report (T-019)."""
-        repo = Repo(Config.load(self.tmp))
+        repo = self.repo()
         return lifecycle.verified_commit(repo, repo.get(ref))
 
     def bare_fetch(self, src, branch):
@@ -234,35 +281,75 @@ class OpenProject(ProjectTest):
         return res
 
 
+BUILD = AsTest(OpenProject.build_project)
+
+
 # ---------------------------------------------------------------------------
 
 
-class OpenGitHubTest(OpenProject):
+class OpenTest(OpenProject):
+    """forge open on each host. Each test was a GitHub test and a GitLab twin; the subTest names the forge."""
+
+    def created(self, host):
+        """No pull request yet, and `create` answers with the new one's URL."""
+        if host == "github":
+            self.gh_created()
+        else:
+            self.hosts.script("glab", ["mr", "list"], stdout="[]")
+            self.hosts.script("glab", ["mr", "create"], stdout=f"Creating merge request\n{GL_MR}\n")
+
     def test_opens_a_stacked_pull_request(self):
-        self.gh_created()
-        bodies = self.capture_body()
-        data = self.ok("forge", "open", self.B)
-        self.assertEqual(data["pr"], GH_PR)
-        self.assertEqual((data["created"], data["reused"]), (True, False))
-        self.assertEqual(data["base"], self.a_branch)
-        self.assertEqual(data["stacking"], "chained")
+        flags = {"github": ("--base", "--head"), "gitlab": ("--target-branch", "--source-branch")}
+        for host in FORGES:
+            with self.subTest(forge=host):
+                self.use_forge(host)
+                self.created(host)
+                bodies = self.capture_body()
+                data = self.ok("forge", "open", self.B)
+                self.assertEqual(data["pr"], PR[host])
+                self.assertEqual((data["created"], data["reused"]), (True, False))
+                self.assertEqual(data["base"], self.a_branch)
+                self.assertEqual((data["pr"], data["created"], data["base"]), (PR[host], True, self.a_branch))
+                self.assertEqual(data["stacking"], "chained")
 
-        create = next(c for c in self.hosts.calls("gh") if c[:2] == ["pr", "create"])
-        self.assertEqual(create[:7], ["pr", "create", "--base", self.a_branch, "--head", self.branch,
-                                      f"--title={self.B}: B"])
-        packet = self.ok("packet", self.B)
-        self.assertEqual(packet["kind"], "pull-request")
-        self.assertEqual(bodies, [packet["markdown"]])
+                create = next(c for c in self.hosts.calls(CLI[host]) if c[:2] == CREATE[host])
+                base_flag, head_flag = flags[host]
+                self.assertEqual(create[:7], [*CREATE[host], base_flag, self.a_branch, head_flag, self.branch,
+                                              f"--title={self.B}: B"])
+                self.assertEqual(self.hosts.calls(OTHER_CLI[host]), [])
+                packet = self.ok("packet", self.B)
+                self.assertEqual(packet["kind"], "pull-request")
+                if host == "github":
+                    self.assertEqual(bodies, [packet["markdown"]])
+                else:
+                    self.assertIn(f"--description={packet['markdown']}", create)
 
-        task = self.task(self.B)
-        self.assertEqual((task.meta["pr"], task.status), (GH_PR, "in-pr"))
-        self.assertTrue(_is_url(task.meta["pr"]))
-        self.assert_one_safe_push()
-        self.assertEqual([i for i in self.ok("validate")["issues"] if i["severity"] == "error"], [])
-        dry = self.ok("commit", "--dry-run")
-        self.assertIn(str(task.path.relative_to(self.tmp)), dry["files"])
-        self.assert_no_sentinel()
+                task = self.task(self.B)
+                self.assertEqual((task.meta["pr"], task.status), (PR[host], "in-pr"))
+                self.assertTrue(_is_url(task.meta["pr"]))
+                self.assert_one_safe_push()
+                self.assertEqual([i for i in self.ok("validate")["issues"] if i["severity"] == "error"], [])
+                dry = self.ok("commit", "--dry-run")
+                self.assertIn(str(task.path.relative_to(self.tmp)), dry["files"])
+                self.assert_no_sentinel()
 
+    def test_a_forks_pull_request_is_never_reused(self):
+        forks = {"github": gh_pr("OPEN", url=FORK_PR, number=40, cross=True, owner="stranger"),
+                 "gitlab": {"iid": 40, "web_url": GL_MR.replace("/12", "/40"), "state": "opened",
+                            "source_project_id": 99, "target_project_id": 7}}
+        lists = {"github": ["pr", "list"], "gitlab": ["mr", "list"]}
+        for host in FORGES:
+            with self.subTest(forge=host):
+                self.use_forge(host)
+                self.hosts.script(CLI[host], lists[host], stdout=json.dumps([forks[host]]))
+                self.hosts.script(CLI[host], CREATE[host], stdout=f"{PR[host]}\n")
+                data = self.ok("forge", "open", self.B)
+                self.assertEqual((data["pr"], data["created"]), (PR[host], True))
+                self.assertEqual(self.task(self.B).meta["pr"], PR[host])
+                self.assertTrue([c for c in self.hosts.calls(CLI[host]) if c[:2] == CREATE[host]])
+
+
+class OpenGitHubTest(OpenProject):
     def test_order_preflight_lookup_push_create(self):
         self.gh_created()
         self.ok("forge", "open", self.B)
@@ -326,15 +413,6 @@ class OpenGitHubTest(OpenProject):
         self.assertFalse([c for c in self.hosts.calls("gh") if c[:2] == ["pr", "create"]])
         self.assertEqual(self.task(self.B).status, "in-pr")
         self.assert_one_safe_push()
-
-    def test_a_forks_pull_request_is_never_reused(self):
-        fork = gh_pr("OPEN", url=FORK_PR, number=40, cross=True, owner="stranger")
-        self.hosts.script("gh", ["pr", "list"], stdout=json.dumps([fork]))
-        self.hosts.script("gh", ["pr", "create"], stdout=f"{GH_PR}\n")
-        data = self.ok("forge", "open", self.B)
-        self.assertEqual((data["pr"], data["created"]), (GH_PR, True))
-        self.assertEqual(self.task(self.B).meta["pr"], GH_PR)
-        self.assertTrue([c for c in self.hosts.calls("gh") if c[:2] == ["pr", "create"]])
 
     def test_a_cross_repo_match_from_the_driver_is_ignored(self):
         fork = {"url": FORK_PR, "number": 40, "state": "open", "cross_repo": True, "head_repo": "stranger/app"}
@@ -800,28 +878,6 @@ class StackAncestorsTest(OpenProject):
 
 class OpenGitLabTest(OpenProject):
     host = "gitlab"
-
-    def test_chained_flow(self):
-        self.hosts.script("glab", ["mr", "list"], stdout="[]")
-        self.hosts.script("glab", ["mr", "create"], stdout=f"Creating merge request\n{GL_MR}\n")
-        data = self.ok("forge", "open", self.B)
-        self.assertEqual((data["pr"], data["created"], data["base"]), (GL_MR, True, self.a_branch))
-        create = next(c for c in self.hosts.calls("glab") if c[:2] == ["mr", "create"])
-        self.assertEqual(create[:7], ["mr", "create", "--target-branch", self.a_branch, "--source-branch",
-                                      self.branch, f"--title={self.B}: B"])
-        self.assertEqual(self.hosts.calls("gh"), [])
-        self.assertEqual((self.task(self.B).meta["pr"], self.task(self.B).status), (GL_MR, "in-pr"))
-        self.assert_one_safe_push()
-        self.assert_no_sentinel()
-
-    def test_a_forks_merge_request_is_never_reused(self):
-        fork = {"iid": 40, "web_url": GL_MR.replace("/12", "/40"), "state": "opened",
-                "source_project_id": 99, "target_project_id": 7}
-        self.hosts.script("glab", ["mr", "list"], stdout=json.dumps([fork]))
-        self.hosts.script("glab", ["mr", "create"], stdout=f"{GL_MR}\n")
-        data = self.ok("forge", "open", self.B)
-        self.assertEqual((data["pr"], data["created"]), (GL_MR, True))
-        self.assertEqual(self.task(self.B).meta["pr"], GL_MR)
 
     def test_native_stacking_needs_a_person_before_any_push(self):
         self.hosts.script("glab", ["stack", "--help"], stdout="Usage: glab stack\n")
