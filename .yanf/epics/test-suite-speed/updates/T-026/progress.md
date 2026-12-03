@@ -114,3 +114,6 @@
     No temp dirs left after the four files run (TMPDIR check: 0 left).
   - git diff base -- plugins/ yanf.toml: empty.
 - Open: fresh_raise for FailClosedConfigTest (needs a ledger change or owner call).
+- yanf check --task T-026: first run failed on test_helpers_templates.PrdCopyTest.test_copy_answers_like_a_fresh_build
+  (T-025's file, not in scope: approved_at differs by one second across a clock tick, a flaky comparison);
+  the rerun passed (112.7s under load). Worth a look by T-025's owner.
