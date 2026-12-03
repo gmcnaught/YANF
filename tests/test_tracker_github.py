@@ -216,13 +216,26 @@ class GitHubTest(ProjectTest):
 
 
 class PreflightTest(GitHubTest):
-    def test_ok_when_authenticated(self):
-        self.hosts.script("gh", ["repo", "view"], stdout='{"visibility":"PRIVATE"}')
-        d = self.ok("tracker", "preflight")
-        self.assertTrue(d["ok"])
-        self.assertEqual(d["repository"], "o/r")
-        self.assertEqual(d["warnings"], [])
-        self.assertIn(["auth", "status", "--hostname", "github.com"], self.hosts.calls("gh"))
+    def test_visibility(self):
+        # Merged from three tests (tests/condensed/rest.txt). Preflight only reads, and each case
+        # scripts its own `gh repo view` answer, so the cases share one project.
+        with self.subTest(case="ok_when_authenticated"):
+            self.hosts.script("gh", ["repo", "view"], stdout='{"visibility":"PRIVATE"}')
+            d = self.ok("tracker", "preflight")
+            self.assertTrue(d["ok"])
+            self.assertEqual(d["repository"], "o/r")
+            self.assertEqual(d["warnings"], [])
+            self.assertIn(["auth", "status", "--hostname", "github.com"], self.hosts.calls("gh"))
+        with self.subTest(case="warns_when_public"):
+            self.hosts.script("gh", ["repo", "view"], stdout='{"visibility":"PUBLIC"}')
+            d = self.ok("tracker", "preflight")
+            self.assertEqual(d["visibility"], "public")
+            self.assertTrue(any("public" in w for w in d["warnings"]), d["warnings"])
+            self.assertIn("public", d["detail"])
+        with self.subTest(case="unknown_visibility_warns"):
+            self.hosts.script("gh", ["repo", "view"], code=1, stderr="GraphQL: something")
+            d = self.ok("tracker", "preflight")
+            self.assertTrue(any("couldn't tell" in w for w in d["warnings"]))
 
     def test_auth_failure_is_exit_1_with_reason(self):
         self.hosts.script("gh", ["auth", "status"], code=1,
@@ -230,18 +243,6 @@ class PreflightTest(GitHubTest):
         res = self.fails("tracker", "preflight", code=1, error="auth")
         self.assertIn("not logged into", res["errors"][0]["message"])
         self.assertNotIn("ghp_TESTSENTINEL", json.dumps(res))
-
-    def test_warns_when_public(self):
-        self.hosts.script("gh", ["repo", "view"], stdout='{"visibility":"PUBLIC"}')
-        d = self.ok("tracker", "preflight")
-        self.assertEqual(d["visibility"], "public")
-        self.assertTrue(any("public" in w for w in d["warnings"]), d["warnings"])
-        self.assertIn("public", d["detail"])
-
-    def test_unknown_visibility_warns(self):
-        self.hosts.script("gh", ["repo", "view"], code=1, stderr="GraphQL: something")
-        d = self.ok("tracker", "preflight")
-        self.assertTrue(any("couldn't tell" in w for w in d["warnings"]))
 
     def test_no_origin_remote(self):
         self.git("remote", "remove", "origin")

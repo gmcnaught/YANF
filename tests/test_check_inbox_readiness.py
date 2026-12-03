@@ -107,36 +107,37 @@ class ReadinessTest(TemplateTest):
 
 
 class ComponentsTest(TemplateTest):
-    def test_default_template_has_no_errors(self):
-        rep = self.ok("components")
-        self.assertEqual([i for i in rep["issues"] if i["severity"] == "error"], [])
-        sync = next(s for s in rep["stages"] if s["stage"] == "sync")
-        self.assertEqual(sync["components"][0]["status"], "ok")
-
-    def test_bad_bindings(self):
+    def test_bindings(self):
+        # Merged from three tests (tests/condensed/rest.txt). Each case checks the components
+        # report for its own yanf.toml, written from the template's, so the cases share a project.
         cfg = self.tmp / "yanf.toml"
-        s = cfg.read_text()
-        s = s.replace('script = "yanf tracker sync"', 'script = "yanf frobnicate"')
-        s = s.replace('role     = "architect"', 'role     = "nobody"')
-        s += '\n[stage.extra]\nskill = "local:missing"\n'
-        cfg.write_text(s)
-        rep = self.fails("components")["data"]
-        msgs = " ".join(i["message"] for i in rep["issues"])
-        self.assertIn("frobnicate", msgs)
-        self.assertIn("'nobody' isn't bound", msgs)
-        self.assertIn("not in [lifecycle].stages", msgs)
-
-    def test_local_and_builtin_agents_resolve(self):
-        (self.tmp / ".claude" / "agents").mkdir(parents=True)
-        (self.tmp / ".claude" / "agents" / "sec.md").write_text("---\nname: sec\n---\n")
-        cfg = self.tmp / "yanf.toml"
-        s = cfg.read_text().replace('architect       = "yanf-sdlc:software-architect"',
-                                    'architect       = "Plan"\nsecurity = "local:sec"')
-        cfg.write_text(s.replace('role     = "architect"', 'role     = "security"'))
-        rep = self.ok("components")
-        plan = next(s for s in rep["stages"] if s["stage"] == "plan")
-        self.assertEqual(plan["components"][-1]["status"], "ok")
-        self.assertIn("architect", rep["unused_roles"])
+        default = cfg.read_text()
+        with self.subTest(case="default_template_has_no_errors"):
+            rep = self.ok("components")
+            self.assertEqual([i for i in rep["issues"] if i["severity"] == "error"], [])
+            sync = next(s for s in rep["stages"] if s["stage"] == "sync")
+            self.assertEqual(sync["components"][0]["status"], "ok")
+        with self.subTest(case="bad_bindings"):
+            s = default
+            s = s.replace('script = "yanf tracker sync"', 'script = "yanf frobnicate"')
+            s = s.replace('role     = "architect"', 'role     = "nobody"')
+            s += '\n[stage.extra]\nskill = "local:missing"\n'
+            cfg.write_text(s)
+            rep = self.fails("components")["data"]
+            msgs = " ".join(i["message"] for i in rep["issues"])
+            self.assertIn("frobnicate", msgs)
+            self.assertIn("'nobody' isn't bound", msgs)
+            self.assertIn("not in [lifecycle].stages", msgs)
+        with self.subTest(case="local_and_builtin_agents_resolve"):
+            (self.tmp / ".claude" / "agents").mkdir(parents=True)
+            (self.tmp / ".claude" / "agents" / "sec.md").write_text("---\nname: sec\n---\n")
+            s = default.replace('architect       = "yanf-sdlc:software-architect"',
+                                'architect       = "Plan"\nsecurity = "local:sec"')
+            cfg.write_text(s.replace('role     = "architect"', 'role     = "security"'))
+            rep = self.ok("components")
+            plan = next(s for s in rep["stages"] if s["stage"] == "plan")
+            self.assertEqual(plan["components"][-1]["status"], "ok")
+            self.assertIn("architect", rep["unused_roles"])
 
     def test_known_scripts_match_cli(self):
         self.assertEqual(set(cli.COMMANDS), components.KNOWN_SCRIPTS)
