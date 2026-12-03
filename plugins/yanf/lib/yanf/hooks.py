@@ -36,7 +36,8 @@ from pathlib import Path
 
 from .artifacts import Repo
 from .config import Config, find_root
-from .errors import YanfError
+from . import frontmatter
+from .errors import YanfError, YanfFail
 from .util import glob_match, now_iso
 
 PLANNING_SLOTS = {"product-manager", "architect", "reviewer", "qa"}
@@ -57,12 +58,16 @@ SHELL_WRITE = re.compile(r"\bsed\s+(-\w*\s+)*-\w*i|\bperl\s+-\w*i|\btee\b|>|\bwr
 
 # Verify evidence: what binds a verify to the commit it checked. Only yanf writes it.
 EVIDENCE_REASON = ("check.json and a verify report's `commit:` are written only by `yanf check --task` and "
-                   "`yanf review record`. Run those instead of editing the evidence.")
+                   "`yanf review record`. Run those instead of writing the evidence by hand.")
 COMMIT_LINE = re.compile(r"^[ \t]*commit[ \t]*:(.*)$", re.M)
 COMMIT_MENTION = re.compile(r"\bcommit\s*:")
-# In-place writers: SHELL_WRITE without its bare `>` (redirects are found by _redirect_targets).
+# In-place writers: SHELL_WRITE without its bare `>` (redirects are found by _redirect_targets),
+# and with open() only in a write mode, so reading the evidence stays allowed.
+_WRITE_MODE = r"""(mode\s*=\s*)?['"][rwxabt+]*[wax+][rwxabt+]*['"]"""
 SHELL_EDITOR = re.compile(r"\bsed\b[^;&|\n]*\s(-\w*i|--in-place)|\bperl\b[^;&|\n]*\s-\w*i|\btee\b"
-                          r"|\bwrite_text\b|\bopen\(")
+                          r"|\bwrite_(text|bytes)\b"
+                          r"|\bopen\([^)]*,\s*" + _WRITE_MODE + r"|\.open\(\s*" + _WRITE_MODE +
+                          r"|\bO_(WRONLY|RDWR|CREAT|TRUNC|APPEND)\b")
 _WORD_STOP = "\\s'\"`;&|()<>"
 EVIDENCE_MENTION = re.compile(r"[^\s'\"`;&|()<>=,]*?(?:check\.json|verify[^\s'\"`;&|()<>=,/]*\.md)", re.I)
 
@@ -407,25 +412,35 @@ def _evidence_kind(config, path):
     return _evidence_name(parts[-1])
 
 
+def _frontmatter_commits(text):
+    """The `commit:` values in a document's frontmatter. An unclosed block counts as all frontmatter."""
+    try:
+        fm, _ = frontmatter.split(text or "")
+    except YanfFail:
+        fm = text
+    return commits(fm)
+
+
 def _changes_commit(path, tool, tin):
-    """Whether an edit adds, removes or changes a `commit:` value. Each edit's old and new text are
-    compared, and so are the file before and after the edit, so changing only the value counts."""
+    """Whether an edit adds, removes or changes the frontmatter's `commit:` value. The file is compared
+    before and after the edit, so changing only the value counts. An edit whose old text isn't in
+    the file can't be replayed; its own old and new text are compared instead, anywhere."""
     before = _read(path)
     if tool == "Write":
-        return commits(before) != commits(tin.get("content", ""))
+        return _frontmatter_commits(before) != _frontmatter_commits(tin.get("content", ""))
     if tool == "NotebookEdit":
         return bool(commits(tin.get("new_source", "")))
     edits = tin.get("edits", []) if tool == "MultiEdit" else [tin]
     after = before
     for e in edits:
         old, new = e.get("old_string", ""), e.get("new_string", "")
-        if commits(old) != commits(new):
-            return True
         if old and old in after:
             after = after.replace(old, new) if e.get("replace_all") else after.replace(old, new, 1)
         elif not old and not after:
             after = new
-    return commits(before) != commits(after)
+        elif commits(old) != commits(new):
+            return True
+    return _frontmatter_commits(before) != _frontmatter_commits(after)
 
 
 RATING_LINE = re.compile(r"^[ \t]*(impact|likelihood|risk)[ \t]*:[ \t]*['\"]?(low|medium|high)\b", re.M)
