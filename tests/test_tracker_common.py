@@ -15,7 +15,7 @@ import types
 import unittest
 from unittest import mock
 
-from helpers import ProjectTest
+from helpers import PROJECT_TEMPLATE, ProjectTest, module_template
 from yanf import trackers
 from yanf.artifacts import Repo
 from yanf.config import Config
@@ -55,6 +55,13 @@ def fake_module(cls=FakeTracker):
 
 
 class TrackerTest(ProjectTest):
+    init = False  # the template is an initialized project
+
+    def setUp(self):
+        template = module_template(PROJECT_TEMPLATE)  # before super().setUp(): a failed build leaves no dirs
+        super().setUp()
+        self.use_template(template)
+
     def set_tracker(self, toml):
         """Replace the tracker setting: a top-level line in place, a table at the end."""
         cfg = self.tmp / "yanf.toml"
@@ -96,33 +103,32 @@ class TrackerTest(ProjectTest):
 
 
 class ConfigFormsTest(TrackerTest):
-    def test_string_form(self):
-        self.set_tracker('tracker = "github"')
-        cfg = self.config()
-        self.assertEqual(cfg.tracker, "github")
-        self.assertEqual(cfg.tracker_settings, {})
-
-    def test_table_form(self):
-        self.set_tracker('[tracker]\ntype = "jira"\nsync_bodies = true\n\n'
-                         '[tracker.status_map]\nin-verify = "QA"\n\n'
-                         '[tracker.jira]\nproject = "PROJ"\n')
-        cfg = self.config()
-        self.assertEqual(cfg.tracker, "jira")
-        self.assertEqual(cfg.tracker_settings, {
-            "type": "jira", "sync_bodies": True, "status_map": {"in-verify": "QA"}, "jira": {"project": "PROJ"}})
-
-    def test_table_without_type_is_markdown(self):
-        self.set_tracker("[tracker]\nsync_bodies = true")
-        self.assertEqual(self.config().tracker, "markdown")
-
-    def test_missing_key_is_markdown(self):
-        self.set_tracker("")
-        self.assertEqual(self.config().tracker, "markdown")
-        self.assertEqual(self.config().tracker_settings, {})
-
-    def test_not_a_string_or_table_is_bad_config(self):
-        self.set_tracker("tracker = 3")
-        self.fails("tracker", "sync", code=2, error="bad-config")
+    def test_forms(self):
+        # Merged from five tests (tests/condensed/rest.txt). set_tracker writes the whole file from
+        # the copy it first read, so each case starts from the template's yanf.toml.
+        with self.subTest(case="string_form"):
+            self.set_tracker('tracker = "github"')
+            cfg = self.config()
+            self.assertEqual(cfg.tracker, "github")
+            self.assertEqual(cfg.tracker_settings, {})
+        with self.subTest(case="table_form"):
+            self.set_tracker('[tracker]\ntype = "jira"\nsync_bodies = true\n\n'
+                             '[tracker.status_map]\nin-verify = "QA"\n\n'
+                             '[tracker.jira]\nproject = "PROJ"\n')
+            cfg = self.config()
+            self.assertEqual(cfg.tracker, "jira")
+            self.assertEqual(cfg.tracker_settings, {
+                "type": "jira", "sync_bodies": True, "status_map": {"in-verify": "QA"}, "jira": {"project": "PROJ"}})
+        with self.subTest(case="table_without_type_is_markdown"):
+            self.set_tracker("[tracker]\nsync_bodies = true")
+            self.assertEqual(self.config().tracker, "markdown")
+        with self.subTest(case="missing_key_is_markdown"):
+            self.set_tracker("")
+            self.assertEqual(self.config().tracker, "markdown")
+            self.assertEqual(self.config().tracker_settings, {})
+        with self.subTest(case="not_a_string_or_table_is_bad_config"):
+            self.set_tracker("tracker = 3")
+            self.fails("tracker", "sync", code=2, error="bad-config")
 
     def test_init_with_tracker_github(self):
         cfg = self.tmp / "yanf.toml"

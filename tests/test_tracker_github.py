@@ -8,17 +8,29 @@ under the epic `login`.
 
 import json
 import re
+import subprocess
 import unittest
 from unittest import mock
 
 import doubles
-from helpers import ProjectTest
+from helpers import (
+    ProjectTest,
+    approve_prd,
+    fill_sections_in,
+    init_project,
+    module_template,
+    run_yanf,
+    template_project,
+    template_steps,
+)
 from yanf import hostcli
 from yanf.artifacts import Repo
 from yanf.config import Config
 from yanf.trackers import github
 
+GITHUB_REMOTE = "https://github.com/o/r.git"
 TOKEN_REMOTE = "https://x-access-token:ghs_TESTSENTINEL@github.com/o/r.git"
+BODY_SECRET = "UNIQUE-PRIVATE-DESCRIPTION-4004"
 WRITES = {("issue", "create"), ("issue", "edit"), ("issue", "close"), ("issue", "reopen"), ("label", "create")}
 
 
@@ -99,21 +111,50 @@ def ok_create(n):
     return {"stdout": f"https://github.com/o/r/issues/{n}\n"}
 
 
+# -- cached projects -------------------------------------------------------------
+# Built once per module and copied into each test (helpers.module_template). The
+# tracker line stays "markdown" in the template: setUp sets it, as set_tracker
+# rewrites the copy's yanf.toml from what it first reads.
+
+
+def _git_repo(remote):
+    def git_repo_with_origin(path):
+        root = template_project(path)
+        for args in (("init", "-q", "-b", "main"), ("config", "user.email", "test@example.com"),
+                     ("config", "user.name", "Test"), ("remote", "add", "origin", remote)):
+            subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+    return git_repo_with_origin
+
+
+def epic_with_task_a(path):
+    """BodyTest's project: the epic `login` with task A, whose description is BODY_SECRET."""
+    root = template_project(path)
+    run_yanf(root, "new", "epic", "login")
+    run_yanf(root, "new", "task", "login", "A")
+    fill_sections_in(root / ".yanf/epics/login/T-001.md", {"Description": BODY_SECRET})
+
+
+TEMPLATES = {remote: template_steps(init_project, _git_repo(remote)) for remote in (GITHUB_REMOTE, TOKEN_REMOTE)}
+BODY_TEMPLATE = template_steps(init_project, _git_repo(GITHUB_REMOTE), approve_prd, epic_with_task_a)
+
+
 class GitHubTest(ProjectTest):
-    remote = "https://github.com/o/r.git"
+    remote = GITHUB_REMOTE
+    init = False  # the template is an initialized project
+
+    def template(self):
+        return TEMPLATES[self.remote]
 
     def setUp(self):
+        template = module_template(self.template())  # before super().setUp(): a failed build leaves no dirs
         super().setUp()
+        self.use_template(template)
         self.hosts = doubles.install(self, git=False)  # no test asserts on git calls
         self.gh = FakeGitHub(self.hosts)
         self.clock = RecordingClock()
         p = mock.patch.object(hostcli, "CLOCK", self.clock)
         p.start()
         self.addCleanup(p.stop)
-        self.git("init", "-q", "-b", "main")
-        self.git("config", "user.email", "test@example.com")
-        self.git("config", "user.name", "Test")
-        self.git("remote", "add", "origin", self.remote)
         self.set_tracker('tracker = "github"')
         self.hosts.script("gh", ["api"], stdout="4242\n")  # child id, then the sub-issue link
         for cmd in (["label", "create"], ["issue", "edit"], ["issue", "close"], ["issue", "reopen"]):
@@ -175,13 +216,26 @@ class GitHubTest(ProjectTest):
 
 
 class PreflightTest(GitHubTest):
-    def test_ok_when_authenticated(self):
-        self.hosts.script("gh", ["repo", "view"], stdout='{"visibility":"PRIVATE"}')
-        d = self.ok("tracker", "preflight")
-        self.assertTrue(d["ok"])
-        self.assertEqual(d["repository"], "o/r")
-        self.assertEqual(d["warnings"], [])
-        self.assertIn(["auth", "status", "--hostname", "github.com"], self.hosts.calls("gh"))
+    def test_visibility(self):
+        # Merged from three tests (tests/condensed/rest.txt). Preflight only reads, and each case
+        # scripts its own `gh repo view` answer, so the cases share one project.
+        with self.subTest(case="ok_when_authenticated"):
+            self.hosts.script("gh", ["repo", "view"], stdout='{"visibility":"PRIVATE"}')
+            d = self.ok("tracker", "preflight")
+            self.assertTrue(d["ok"])
+            self.assertEqual(d["repository"], "o/r")
+            self.assertEqual(d["warnings"], [])
+            self.assertIn(["auth", "status", "--hostname", "github.com"], self.hosts.calls("gh"))
+        with self.subTest(case="warns_when_public"):
+            self.hosts.script("gh", ["repo", "view"], stdout='{"visibility":"PUBLIC"}')
+            d = self.ok("tracker", "preflight")
+            self.assertEqual(d["visibility"], "public")
+            self.assertTrue(any("public" in w for w in d["warnings"]), d["warnings"])
+            self.assertIn("public", d["detail"])
+        with self.subTest(case="unknown_visibility_warns"):
+            self.hosts.script("gh", ["repo", "view"], code=1, stderr="GraphQL: something")
+            d = self.ok("tracker", "preflight")
+            self.assertTrue(any("couldn't tell" in w for w in d["warnings"]))
 
     def test_auth_failure_is_exit_1_with_reason(self):
         self.hosts.script("gh", ["auth", "status"], code=1,
@@ -189,18 +243,6 @@ class PreflightTest(GitHubTest):
         res = self.fails("tracker", "preflight", code=1, error="auth")
         self.assertIn("not logged into", res["errors"][0]["message"])
         self.assertNotIn("ghp_TESTSENTINEL", json.dumps(res))
-
-    def test_warns_when_public(self):
-        self.hosts.script("gh", ["repo", "view"], stdout='{"visibility":"PUBLIC"}')
-        d = self.ok("tracker", "preflight")
-        self.assertEqual(d["visibility"], "public")
-        self.assertTrue(any("public" in w for w in d["warnings"]), d["warnings"])
-        self.assertIn("public", d["detail"])
-
-    def test_unknown_visibility_warns(self):
-        self.hosts.script("gh", ["repo", "view"], code=1, stderr="GraphQL: something")
-        d = self.ok("tracker", "preflight")
-        self.assertTrue(any("couldn't tell" in w for w in d["warnings"]))
 
     def test_no_origin_remote(self):
         self.git("remote", "remove", "origin")
@@ -456,12 +498,10 @@ class StatusTest(GitHubTest):
 
 
 class BodyTest(GitHubTest):
-    SECRET = "UNIQUE-PRIVATE-DESCRIPTION-4004"
+    SECRET = BODY_SECRET
 
-    def setUp(self):
-        super().setUp()
-        self.epic_with_tasks("A")
-        self.fill_sections(".yanf/epics/login/T-001.md", {"Description": self.SECRET})
+    def template(self):
+        return BODY_TEMPLATE  # the epic with task A, filled with SECRET, as epic_with_tasks("A") makes it
 
     def test_minimal_body_by_default(self):
         _, calls = self.synced()

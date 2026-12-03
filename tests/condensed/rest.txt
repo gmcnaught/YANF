@@ -13,3 +13,16 @@
 # case of the id. A value is a Python literal or bare text, e.g. [agent=None] or
 # [command='git push origin a:a # main']. A caller-drop <agent> is the dropped caller: IMPL,
 # PM or a full agent_type, and it must be a baseline caller of every case the line selects.
+
+# T-029: near-identical tests that share one project merged into subTests named after the old test.
+test_tracker_github.PreflightTest.test_ok_when_authenticated -> test_tracker_github.PreflightTest.test_visibility [case=ok_when_authenticated]  # merged: preflight visibility case
+test_tracker_github.PreflightTest.test_warns_when_public -> test_tracker_github.PreflightTest.test_visibility [case=warns_when_public]  # merged: preflight visibility case
+test_tracker_github.PreflightTest.test_unknown_visibility_warns -> test_tracker_github.PreflightTest.test_visibility [case=unknown_visibility_warns]  # merged: preflight visibility case
+test_tracker_common.ConfigFormsTest.test_string_form -> test_tracker_common.ConfigFormsTest.test_forms [case=string_form]  # merged: tracker setting form
+test_tracker_common.ConfigFormsTest.test_table_form -> test_tracker_common.ConfigFormsTest.test_forms [case=table_form]  # merged: tracker setting form
+test_tracker_common.ConfigFormsTest.test_table_without_type_is_markdown -> test_tracker_common.ConfigFormsTest.test_forms [case=table_without_type_is_markdown]  # merged: tracker setting form
+test_tracker_common.ConfigFormsTest.test_missing_key_is_markdown -> test_tracker_common.ConfigFormsTest.test_forms [case=missing_key_is_markdown]  # merged: tracker setting form
+test_tracker_common.ConfigFormsTest.test_not_a_string_or_table_is_bad_config -> test_tracker_common.ConfigFormsTest.test_forms [case=not_a_string_or_table_is_bad_config]  # merged: tracker setting form
+test_check_inbox_readiness.ComponentsTest.test_default_template_has_no_errors -> test_check_inbox_readiness.ComponentsTest.test_bindings [case=default_template_has_no_errors]  # merged: components report for a yanf.toml
+test_check_inbox_readiness.ComponentsTest.test_bad_bindings -> test_check_inbox_readiness.ComponentsTest.test_bindings [case=bad_bindings]  # merged: components report for a yanf.toml
+test_check_inbox_readiness.ComponentsTest.test_local_and_builtin_agents_resolve -> test_check_inbox_readiness.ComponentsTest.test_bindings [case=local_and_builtin_agents_resolve]  # merged: components report for a yanf.toml
