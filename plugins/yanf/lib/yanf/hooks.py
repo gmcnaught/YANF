@@ -59,6 +59,9 @@ SHELL_WRITE = re.compile(r"\bsed\s+(-\w*\s+)*-\w*i|\bperl\s+-\w*i|\btee\b|>|\bwr
 # Verify evidence: what binds a verify to the commit it checked. Only yanf writes it.
 EVIDENCE_REASON = ("check.json and a verify report's `commit:` are written only by `yanf check --task` and "
                    "`yanf review record`. Run those instead of writing the evidence by hand.")
+SHELL_EVIDENCE_REASON = ("This looks like a write to the check evidence (check.json, a verify report's `commit:`), "
+                         "which only `yanf check --task` and `yanf review record` write. To read it, use the "
+                         "Read or Grep tool, or `jq`/`cat`.")
 COMMIT_LINE = re.compile(r"^[ \t]*commit[ \t]*:(.*)$", re.M)
 COMMIT_MENTION = re.compile(r"\bcommit\s*:")
 # In-place writers: SHELL_WRITE without its bare `>` (redirects are found by _redirect_targets).
@@ -161,7 +164,7 @@ def _bash(config, command, agent_type=None, cwd=None):
     if reason:
         return deny(reason)
     if _shell_writes_evidence(config, command, cwd or config.root):
-        return deny(EVIDENCE_REASON)
+        return deny(SHELL_EVIDENCE_REASON)
     return None
 
 
