@@ -148,3 +148,16 @@
 {"ts": "2026-12-03T02:13:24Z", "actor": "Claude", "event": "advance", "ref": "I-003", "frm": "new", "to": "triaged", "why": "Milestone M5 (design \u00a712). Valuable but depends on M4 (PM loop proposes roles, maintenance/discovery profiles). Effort L. Define after M4."}
 {"ts": "2026-12-03T02:19:32Z", "actor": "Claude", "event": "advance", "ref": "prd/guardrails-push-verify", "frm": "draft", "to": "in-review", "why": null}
 {"ts": "2026-12-03T02:27:38Z", "actor": "Claude", "event": "gate-approve", "ref": "prd/guardrails-push-verify", "by": "gmcnaught", "via": "chat", "quote": "approve prd/guardrails-push-verify"}
+{"ts": "2026-12-03T02:30:11Z", "actor": "Claude", "event": "new", "ref": "epic/guardrails-push-verify", "type": "epic"}
+{"ts": "2026-12-03T02:30:19Z", "actor": "Claude", "event": "new", "ref": "T-013", "type": "task"}
+{"ts": "2026-12-03T02:30:19Z", "actor": "Claude", "event": "new", "ref": "T-014", "type": "task"}
+{"ts": "2026-12-03T02:30:19Z", "actor": "Claude", "event": "new", "ref": "T-015", "type": "task"}
+{"ts": "2026-12-03T02:30:19Z", "actor": "Claude", "event": "new", "ref": "T-016", "type": "task"}
+{"ts": "2026-12-03T02:30:45Z", "actor": "Claude", "event": "advance", "ref": "T-014", "frm": "open", "to": "discarded", "why": "created with depends_on T-001 (another epic's task) by mistake; replaced by a corrected task"}
+{"ts": "2026-12-03T02:30:45Z", "actor": "Claude", "event": "advance", "ref": "T-015", "frm": "open", "to": "discarded", "why": "created with conflicts_with T-001,T-002 (another epic's tasks) by mistake; replaced by a corrected task"}
+{"ts": "2026-12-03T02:30:45Z", "actor": "Claude", "event": "new", "ref": "T-017", "type": "task"}
+{"ts": "2026-12-03T02:30:54Z", "actor": "Claude", "event": "new", "ref": "T-018", "type": "task"}
+{"ts": "2026-12-03T02:30:54Z", "actor": "Claude", "event": "new", "ref": "T-019", "type": "task"}
+{"ts": "2026-12-03T02:30:54Z", "actor": "Claude", "event": "new", "ref": "T-020", "type": "task"}
+{"ts": "2026-12-03T02:30:54Z", "actor": "Claude", "event": "new", "ref": "T-021", "type": "task"}
+{"ts": "2026-12-03T02:30:54Z", "actor": "Claude", "event": "new", "ref": "T-022", "type": "task"}
