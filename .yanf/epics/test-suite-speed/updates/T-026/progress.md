@@ -117,3 +117,54 @@
 - yanf check --task T-026: first run failed on test_helpers_templates.PrdCopyTest.test_copy_answers_like_a_fresh_build
   (T-025's file, not in scope: approved_at differs by one second across a clock tick, a flaky comparison);
   the rerun passed (112.7s under load). Worth a look by T-025's owner.
+
+## 2026-12-03 (harness finding: evidence caller coverage)
+- Did: b9d2d4d. test_hooks_evidence runs every assertBash case as both callers again (main_caller_only
+  removed, its two caller-drop lines removed); added an allowed read after a cd
+  (`cd <updates>/T-001 && cat check.json`) so a deny-only-for-subagents mutation on the cd path has a case.
+- Rechecked push and config per path: every row of ALLOWED, DENIED_PUSH, DENIED_FALLBACK, DENIED_CONFIG,
+  DENIED_FILES, DENIED_NOT_BUILTIN and DENIED_FILES_NO_GIT still runs as both callers, with
+  decide()'s reason check, in the patched pass of test_hook_runs_no_git / test_hook_runs_no_subprocess.
+  The hooks.txt comment and the AGREE comments now say so.
+- Per-path caller mutations (suite_ledger.py mutate, clone of b9d2d4d), all caught:
+    ## caller: fallback path allows IMPL: exit 0; 5 of 34 tests failed under the mutation (caught)
+       test_hooks_push.AllowListTest.test_fallback_denies_and_says_how_to_get_around_it
+       test_hooks_push.AllowListTest.test_fallback_reason_quotes_what_looks_like_a_push
+       test_hooks_push.AllowListTest.test_git_as_an_argument_isnt_a_push_denial
+       test_hooks_push.FailClosedTest.test_hook_runs_no_git
+       test_hooks_push.NoBaseBranchTest.test_hook_runs_no_git
+    ## caller: allowed pipe into a filter denied for IMPL only: exit 0; 2 of 34 tests failed under the mutation (caught)
+       test_hooks_push.FailClosedTest.test_hook_runs_no_git
+       test_hooks_push.NoBaseBranchTest.test_hook_runs_no_git
+    ## caller: substitution path allows IMPL: exit 0; 4 of 34 tests failed under the mutation (caught)
+       test_hooks_push.AllowListTest.test_denied_pushes_show_the_allowed_form
+       test_hooks_push.AllowListTest.test_substitution_reason_names_the_target
+       test_hooks_push.FailClosedTest.test_hook_runs_no_git
+       test_hooks_push.NoBaseBranchTest.test_hook_runs_no_git
+    ## caller: git config write path allows IMPL: exit 0; 4 of 12 tests failed under the mutation (caught)
+       test_hooks_gitconfig.ConfigBashTest.test_each_rule_is_named
+       test_hooks_gitconfig.ConfigBashTest.test_git_as_an_argument_denies_only_a_protected_key
+       test_hooks_gitconfig.ConfigBashTest.test_reads_and_removals_are_named_in_the_write_reason
+       test_hooks_gitconfig.FailClosedConfigTest.test_hook_runs_no_subprocess
+    ## caller: unknown global option path allows IMPL: exit 0; 2 of 12 tests failed under the mutation (caught)
+       test_hooks_gitconfig.ConfigBashTest.test_each_rule_is_named
+       test_hooks_gitconfig.FailClosedConfigTest.test_hook_runs_no_subprocess
+    ## caller: allowed `git config list` denied for IMPL only: exit 0; 1 of 12 tests failed under the mutation (caught)
+       test_hooks_gitconfig.FailClosedConfigTest.test_hook_runs_no_subprocess
+    ## caller: config-file glob path (no git) allows IMPL: exit 0; 1 of 12 tests failed under the mutation (caught)
+       test_hooks_gitconfig.FailClosedConfigTest.test_hook_runs_no_subprocess
+    ## caller: evidence non-redirect paths (sed -i, perl -i, python -c) allow IMPL: exit 0; 1 of 12 tests failed under the mutation (caught)
+       test_hooks_evidence.EvidenceHookTest.test_shell_writes_denied
+    ## caller: evidence `>>` path allows IMPL: exit 0; 1 of 12 tests failed under the mutation (caught)
+       test_hooks_evidence.EvidenceHookTest.test_shell_writes_denied
+    ## caller: evidence non-redirect read (python3 -c) denied for IMPL only: exit 0; 1 of 12 tests failed under the mutation (caught)
+       test_hooks_evidence.EvidenceHookTest.test_shell_reads_allowed
+    ## caller: evidence non-redirect read (sed -i on a report) denied for IMPL only: exit 0; 1 of 12 tests failed under the mutation (caught)
+       test_hooks_evidence.EvidenceHookTest.test_shell_reads_allowed
+    ## caller: evidence `cd` path allows IMPL: exit 0; 1 of 12 tests failed under the mutation (caught)
+       test_hooks_evidence.EvidenceHookTest.test_shell_writes_denied
+    ## caller: evidence `cd` path denied for IMPL only: exit 0; 1 of 12 tests failed under the mutation (caught)
+       test_hooks_evidence.EvidenceHookTest.test_shell_reads_allowed
+    caller: option path (`--tags`) allows IMPL: caught by FailClosedTest/NoBaseBranchTest.test_hook_runs_no_git
+    (A first try keyed on a `--force` reason was a no-op: no push-table case gives that reason.)
+- Proofs: ledger check 0 findings; coverage compare lost 0 (8682 -> 8689); yanf check --task T-026 PASS (77.0s).
