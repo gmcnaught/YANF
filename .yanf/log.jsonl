@@ -110,3 +110,4 @@
 {"ts": "2026-12-03T00:48:40Z", "actor": "Claude", "event": "new", "ref": "I-012", "type": "intake"}
 {"ts": "2026-12-03T00:48:45Z", "actor": "Claude", "event": "advance", "ref": "T-009", "frm": "open", "to": "in-progress", "why": null}
 {"ts": "2026-12-03T00:48:45Z", "actor": "Claude", "event": "advance", "ref": "T-012", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-03T00:53:39Z", "actor": "Claude", "event": "advance", "ref": "T-009", "frm": "in-progress", "to": "in-verify", "why": null}
