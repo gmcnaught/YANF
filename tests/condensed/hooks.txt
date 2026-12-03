@@ -511,3 +511,10 @@ test_hooks_gitconfig.ConfigBashTest.test_denied_with_the_rule_and_the_allowed_fo
 test_hooks_gitconfig.ConfigBashTest.test_denied_with_the_rule_and_the_allowed_form [command='tee .git/config.work* < x'] -> test_hooks_gitconfig.ConfigBashTest.test_denied_with_the_rule_and_the_allowed_form [command='tee .git/config.work* < x']  # caller-drop IMPL: config rules, DENIED and DENIED_FILES_NO_GIT
 test_hooks_gitconfig.ConfigBashTest.test_denied_with_the_rule_and_the_allowed_form [command='tee .git/{config,x} < x'] -> test_hooks_gitconfig.ConfigBashTest.test_denied_with_the_rule_and_the_allowed_form [command='tee .git/{config,x} < x']  # caller-drop IMPL: config rules, DENIED and DENIED_FILES_NO_GIT
 test_hooks_gitconfig.ConfigBashTest.test_denied_with_the_rule_and_the_allowed_form [command='tee ~/.{gitconfig,x} < x'] -> test_hooks_gitconfig.ConfigBashTest.test_denied_with_the_rule_and_the_allowed_form [command='tee ~/.{gitconfig,x} < x']  # caller-drop IMPL: config rules, DENIED and DENIED_FILES_NO_GIT
+
+# --- T-026: removals not made ---------------------------------------------------------------------
+# NoBaseBranchTest's copies of test_push_check_error_denies_git_commands_only, test_other_rules_still_fail_open
+# and test_evidence_rules_still_apply stay: they're defined in FailClosedTest, which R11 keeps explicit, so
+# the ledger refuses an id-level line for them. test_hooks.HookTest.test_git_push_rules stays: its target
+# would be a case-table test (R11, refused), and new ALLOWED or DENIED_PUSH rows change the recorded
+# arguments of test_hook_runs_no_git's checks (its expected dict and its running call counts).
