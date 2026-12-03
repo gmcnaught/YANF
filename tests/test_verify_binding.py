@@ -8,13 +8,14 @@ when it can and is never refused for it. Outside git nothing new refuses.
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import ProjectTest
+from helpers import ProjectTest, template_project
 
 from yanf import cli, frontmatter, schemas, validate, worktree
 from yanf.artifacts import Repo
@@ -41,9 +42,41 @@ def _git_failing(match, result):
     return run
 
 
-class VerifyBindingTest(ProjectTest):
+_BUILDING = []  # the test whose setUp is building its class's fixture
+
+
+def build_class_fixture(path):
+    """Build the class's starting state once, in the template dir `path`, with the yanf commands
+    and checks its setUp ran per test before (`build_fixture`), as the test that asked for it."""
+    test = _BUILDING[-1]
+    own, test.tmp = test.tmp, template_project(path)
+    test.tmp.mkdir()
+    try:
+        test.build_fixture(path)
+    finally:
+        test.tmp = own
+
+
+class CachedFixtureTest(ProjectTest):
+    """Each test gets its own copy of a starting state built once for its class (PRD R6)."""
+
+    init = False  # the copy brings its own initialized project
+
     def setUp(self):
         super().setUp()
+        _BUILDING.append(self)
+        try:
+            self.use_template(build_class_fixture)
+        finally:
+            _BUILDING.pop()
+
+    def build_fixture(self, path):
+        raise NotImplementedError
+
+
+class VerifyBindingTest(CachedFixtureTest):
+    def build_fixture(self, path):
+        self.ok("init")
         self.set_feedback('test = "true"')
         self.approved_prd()
         self.ok("new", "epic", "login")
@@ -52,11 +85,16 @@ class VerifyBindingTest(ProjectTest):
         self.g("init", "-q", "-b", "main")
         self.g("add", "-A")
         self.g("commit", "-q", "-m", "start")
-        self.wt = Path(self.ok("start", "T-001")["worktree"])
+        wt = Path(self.ok("start", "T-001")["worktree"])
+        type(self).wt_rel = os.path.relpath(wt.resolve(), self.tmp.resolve())
+        type(self).checked = self.ok("check", "--task", "T-001")["head"]
+        self.ok("advance", "T-001", "in-verify")
+
+    def setUp(self):
+        super().setUp()
+        self.wt = self.tmp / self.wt_rel
         self.updates = self.tmp / ".yanf/epics/login/updates/T-001"
         self.evidence = self.updates / "check.json"
-        self.checked = self.ok("check", "--task", "T-001")["head"]
-        self.ok("advance", "T-001", "in-verify")
 
     def g(self, *args, cwd=None):
         return subprocess.run(["git", *GIT_ID, *args], cwd=cwd or self.tmp, check=True,
@@ -278,9 +316,9 @@ class VerifyBindingTest(ProjectTest):
         self.assertIsNone(self.report()["commit"])
 
 
-class VerifyBindingNoGitTest(ProjectTest):
-    def setUp(self):
-        super().setUp()
+class VerifyBindingNoGitTest(CachedFixtureTest):
+    def build_fixture(self, path):
+        self.ok("init")
         self.set_feedback('test = "true"')
         self.approved_prd()
         self.ok("new", "epic", "login")
@@ -289,6 +327,9 @@ class VerifyBindingNoGitTest(ProjectTest):
         self.ok("advance", "T-001", "in-progress")
         self.ok("check", "--task", "T-001")
         self.ok("advance", "T-001", "in-verify")
+
+    def setUp(self):
+        super().setUp()
         self.updates = self.tmp / ".yanf/epics/login/updates/T-001"
 
     def report(self):
@@ -332,11 +373,14 @@ class ParserTest(unittest.TestCase):
                                  "allow_unchecked", "guide"})
 
 
-class BranchTipTest(ProjectTest):
-    def setUp(self):
-        super().setUp()
+class BranchTipTest(CachedFixtureTest):
+    def build_fixture(self, path):
+        self.ok("init")
         subprocess.run(["git", "init", "-q", "-b", "main"], cwd=self.tmp, check=True)
         subprocess.run(["git", *GIT_ID, "commit", "-q", "--allow-empty", "-m", "x"], cwd=self.tmp, check=True)
+
+    def setUp(self):
+        super().setUp()
         self.head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.tmp, check=True,
                                    capture_output=True, text=True).stdout.strip()
 
@@ -394,9 +438,9 @@ class BranchTipTest(ProjectTest):
                     self.assertEqual(self.code(lambda: worktree.branch_tip(self.tmp, "main")), "git")
 
 
-class IsCleanStrictTest(ProjectTest):
-    def setUp(self):
-        super().setUp()
+class IsCleanStrictTest(CachedFixtureTest):
+    def build_fixture(self, path):
+        self.ok("init")
         subprocess.run(["git", "init", "-q", "-b", "main"], cwd=self.tmp, check=True)
         subprocess.run(["git", *GIT_ID, "add", "-A"], cwd=self.tmp, check=True)
         subprocess.run(["git", *GIT_ID, "commit", "-q", "-m", "x"], cwd=self.tmp, check=True)
@@ -430,11 +474,11 @@ class ShaTypeTest(unittest.TestCase):
         self.assertIn("sha", validate._FIELD_DESC)
 
 
-class VerifySchemaTest(ProjectTest):
+class VerifySchemaTest(CachedFixtureTest):
     """The verify contract's optional `commit` field (PRD R16)."""
 
-    def setUp(self):
-        super().setUp()
+    def build_fixture(self, path):
+        self.ok("init")
         self.set_feedback('test = "true"')
         self.approved_prd()
         self.ok("new", "epic", "login")
@@ -444,6 +488,9 @@ class VerifySchemaTest(ProjectTest):
         self.ok("check", "--task", "T-001")
         self.ok("advance", "T-001", "in-verify")
         self.ok("review", "record", "T-001", "--verdict", "PASS")
+
+    def setUp(self):
+        super().setUp()
         self.path = self.tmp / ".yanf/epics/login/updates/T-001/verify.md"
 
     def test_commit_declared_optional_sha(self):
