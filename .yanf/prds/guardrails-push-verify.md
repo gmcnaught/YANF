@@ -238,8 +238,13 @@ no commit to bind and nothing for yanf to push.
       `no-branch`; git failing → `git`.
     - **Origin:** after the local check passes, `origin`'s branch, read with
       `git ls-remote origin refs/heads/<branch>` through `hostcli.run`, is
-      absent or equal to V. A different sha → `not-verified`, naming it. A
-      project with no `origin` remote counts as absent. `auth`,
+      absent, equal to V, or an ancestor of V (an earlier verified push of
+      the same branch, e.g. the first `forge open` before review fixes),
+      checked locally with `git merge-base --is-ancestor O V`. Any other sha,
+      including one not present locally, → `not-verified`, naming it. A
+      project with no `origin` remote counts as absent. (Amended by the
+      owner in chat, 2026-12-03: "amend R14"; strict equality deadlocked a
+      PR after its first round of review fixes.) `auth`,
       `unreachable` and `rate-limited` refuse with those codes and change
       nothing.
 
@@ -305,7 +310,7 @@ Hook cases run through `hooks.handle` in a test project with
 - [ ] With the task's branch deleted, PASS fails with `no-branch`, and so does `yanf advance T-001 in-pr` on an existing PASS. With a `git` double failing `rev-parse`, both fail with `git`.
 - [ ] A commit added after PASS makes `yanf advance T-001 in-pr` fail with `not-verified`, naming the verified sha and the tip, before any `ls-remote`. After in-progress, check, in-verify and a new PASS, the same advance succeeds.
 - [ ] A PASS report with no `commit` field fails `in-pr` with `not-verified` and "none recorded" in a git project.
-- [ ] With the local tip equal to the verified sha but origin's branch holding an extra commit (pushed directly), `in-pr` fails with `not-verified`, naming origin's sha. It succeeds when origin has no such branch, when origin equals the verified sha, and when there's no `origin` remote.
+- [ ] With the local tip equal to the verified sha but origin's branch holding an extra commit (pushed directly), `in-pr` fails with `not-verified`, naming origin's sha. It succeeds when origin has no such branch, when origin equals the verified sha, when origin is an ancestor of the verified sha (re-entering in-pr after review fixes), and when there's no `origin` remote. Origin at a sha not present locally fails with `not-verified`.
 - [ ] With an `ls-remote` double failing as unreachable, `in-pr` fails with `unreachable` and the task stays `in-verify`.
 - [ ] In a project that isn't a git repository, PASS records `commit: null` and `in-pr` behaves as today. The existing non-git tests in test_task_contract_m3, test_tracker_common and test_packet_role pass unchanged.
 - [ ] `yanf forge open` on a task with a commit after PASS fails with `not-verified`, with no push and no host call (preflight not run).
