@@ -91,6 +91,7 @@ ALLOWED = [
     "wc -l $(git ls-files)",
     "printf '%s\\n' `git rev-parse HEAD`",
     "diff <(git show a:x) <(git show b:x)",
+    "python3 -c 'print(\"$(git log)\")'",
 ]
 
 DENIED_PUSH = {
@@ -534,6 +535,15 @@ class AllowListTest(PushHookCase):
         self.assertEqual(decision, "deny")
         self.assertIn(".yanf/cache/hook-errors.log", reason)
         self.assertIn("NUL", self.errors_log.read_text())
+
+    def test_substitution_reason_names_the_target(self):
+        cases = {"x=$(git log -1 --format=%B)": "a variable", 'perl -e "$(git log -1)"': "`perl`",
+                 '"$(git log -1 --format=%B)"': "the command itself"}
+        for command, target in cases.items():
+            with self.subTest(command=command):
+                _, reason = self.decide(command)
+                self.assertIn(f"substituted into {target}", reason)
+                self.assertIn("on its own first", reason)
 
     def test_fallback_reason_quotes_what_looks_like_a_push(self):
         _, reason = self.decide('grep -n "git push" docs/cli.md')
