@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 import doubles
-from helpers import ProjectTest
+from helpers import ProjectTest, module_template, template_project
 from yanf import hostcli, inbox
 from yanf.forge import restack as restack_mod
 from yanf.forge.github import VIEW_FIELDS
@@ -30,12 +30,27 @@ GH_STATES = {"open": "OPEN", "merged": "MERGED", "closed": "CLOSED"}
 GL_STATES = {"open": "opened", "merged": "merged", "closed": "closed"}
 
 
-_FIXTURE_DIRS = []
+FORGES = ("github", "gitlab")
+REMOTE = "remote.git"  # the template's bare remote, beside its project/
 
 
-def tearDownModule():
-    for d in _FIXTURE_DIRS:
-        shutil.rmtree(d, ignore_errors=True)
+class AsTest:
+    """A template build that runs `method(test)` as the test that first needs the template, with the
+    template's project in place of the test's own, so the build's checks are that test's setup checks.
+    `data` keeps what the build returned."""
+
+    def __init__(self, method):
+        self.method, self.test, self.data = method, None, None
+        self.__name__ = method.__name__
+
+    def __call__(self, path):
+        test, root = self.test, template_project(path)
+        root.mkdir()
+        saved, test.tmp = test.tmp, root
+        try:
+            self.data = self.method(test, Path(path) / REMOTE)
+        finally:
+            test.tmp = saved
 
 
 class RecordingClock:
@@ -51,26 +66,37 @@ class RestackProject(ProjectTest):
 
     host = "github"
 
-    init = False  # the project comes from a fixture built once per host (see _build)
-    _fixtures = {}
+    init = False  # the project comes from a template built once per host (see build_project)
 
     def setUp(self):
         super().setUp()
         self.real_git = shutil.which("git")
+        self.use_forge(self.host)
+
+    def use_forge(self, host):
+        """Make this test's project and remote fresh copies of `host`'s template, with fresh doubles and clock."""
+        self.host = host
+        build = BUILDS[host]
+        build.test = self
+        template = module_template(build)
+        for child in list(self.tmp.iterdir()):
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
         self.remote = Path(tempfile.mkdtemp(prefix="yanf-remote-")) / "remote.git"
         self.addCleanup(shutil.rmtree, self.remote.parent, ignore_errors=True)
-        fixture = RestackProject._fixtures.get(self.host)
-        if fixture is None:
-            fixture = RestackProject._fixtures[self.host] = self._build()
-        shutil.copytree(fixture["project"], self.tmp, symlinks=True, dirs_exist_ok=True)
-        shutil.copytree(fixture["remote"], self.remote, symlinks=True)
+        shutil.copytree(template_project(template), self.tmp, symlinks=True, dirs_exist_ok=True)
+        shutil.copytree(template / REMOTE, self.remote, symlinks=True)
         self.rgit(self.tmp, "remote", "set-url", "origin", str(self.remote))
-        self.ref = dict(fixture["ref"])
+        self.ref = dict(build.data["ref"])
         self.branch = {k: f"yanf/login/{v}" for k, v in self.ref.items()}
         # B has its worktree; C's was removed (restack recreates it).
         self.rgit(self.tmp, "worktree", "add", "-q", str(self.worktree("B")), self.branch["B"])
-        self.old = {k: self.remote_sha(k) for k in "BC"}
+        self.old = dict(build.data["old"])  # the remote's B and C, read once when the template was built
 
+        if getattr(self, "hosts", None) is not None:
+            self.hosts.cleanup()  # a new git double would otherwise run the old one, which logs too
         self.hosts = doubles.install(self)
         self.clock = RecordingClock()
         patcher = mock.patch.object(hostcli, "CLOCK", self.clock)
@@ -84,8 +110,10 @@ class RestackProject(ProjectTest):
         else:
             self.hosts.script("glab", ["mr", "update"], stdout="https://gitlab.com/acme/app/-/merge_requests/2\n")
 
-    def _build(self):
-        """Build the project and remote once per host and keep a copy for later tests."""
+    def build_project(self, remote):
+        """Build the host's project and remote once, as a template; returns the task refs and B's and C's
+        remote shas."""
+        self.remote = remote
         self.ok("init")
         with open(self.tmp / "yanf.toml", "a", encoding="utf-8") as f:
             f.write('\n[git]\nbase = "main"\n')
@@ -123,27 +151,29 @@ class RestackProject(ProjectTest):
         self.commit_file(self.tmp, "m.txt", "m\n", "main moves on")
         self.commit_file(self.tmp, "a.txt", "a\n", "A (squashed)")
         self.rgit(self.tmp, "push", "-q", "origin", "main")
-
-        keep = Path(tempfile.mkdtemp(prefix=f"yanf-restack-fixture-{self.host}-"))
-        _FIXTURE_DIRS.append(keep)
-        shutil.copytree(self.tmp, keep / "project", symlinks=True)
-        shutil.copytree(self.remote, keep / "remote", symlinks=True)
-        shutil.rmtree(self.remote)
-        return {"project": keep / "project", "remote": keep / "remote", "ref": dict(self.ref)}
+        return {"ref": dict(self.ref), "old": {k: self.remote_sha(k) for k in "BC"}}
 
     # -- project helpers ------------------------------------------------------
 
     def pr(self, k):
         return (GH if self.host == "github" else GL).format(NUMBERS[k])
 
+    def repo(self):
+        """A Repo on this test's project. The Config is loaded once per yanf.toml text (loading it runs git)."""
+        text = (self.tmp / "yanf.toml").read_bytes()
+        key = (str(self.tmp), text)
+        cached = getattr(self, "_config", None)
+        if cached is None or cached[0] != key:
+            self._config = cached = (key, Config.load(self.tmp))
+        return Repo(cached[1])
+
     def set_meta(self, k, **fields):
-        repo = Repo(Config.load(self.tmp))
-        task = repo.get(self.ref[k])
+        task = self.repo().get(self.ref[k])
         task.meta.update(fields)
         task.save()
 
     def task(self, k):
-        return Repo(Config.load(self.tmp)).get(self.ref[k])
+        return self.repo().get(self.ref[k])
 
     def status(self, k):
         return self.task(k).status
@@ -322,63 +352,69 @@ class RestackProject(ProjectTest):
         return p.returncode == 0
 
 
+BUILDS = {host: AsTest(RestackProject.build_project) for host in FORGES}
+
+
 class RestackChainTest(RestackProject):
-    def test_moves_parent_to_done_and_restacks_the_chain(self):
-        code, res = self.restack()
-        self.assertEqual(code, 0, res)
-        self.assertEqual(self.status("A"), "done")
-        self.assertEqual((self.status("B"), self.status("C")), ("in-pr", "in-pr"))
-        self.assertEqual(res["data"]["base"], "main")
-        self.assertIs(res["data"]["advanced"], True)
-        rows = {r["task"]: r for r in res["data"]["children"]}
-        self.assertEqual(rows[self.ref["B"]]["status"], "restacked")
-        self.assertEqual(rows[self.ref["C"]]["status"], "restacked")
-        # B retargeted to the base branch; C keeps B as its base.
-        self.assertEqual(self.retargets(), [["pr", "edit", self.pr("B"), "--base", "main"]])
-        # origin/main merged into B, then origin/B (after B's push) into C.
-        self.assertTrue(self.on_remote("main", "B"))
-        self.assertTrue(self.on_remote("B", "C"))
-        calls = self.hosts.calls("git")
-        merge_b = calls.index(next(a for a in calls if "merge" in a and "refs/remotes/origin/main" in a))
-        spec_b = f"refs/heads/{self.branch['B']}:"
-        push_b = calls.index(next(a for a in calls if "push" in a and a[-1].startswith(spec_b)))
-        merge_c = calls.index(next(a for a in calls if "merge" in a and f"refs/remotes/origin/{self.branch['B']}" in a
-                                   and "--no-edit" in a))
-        self.assertLess(merge_b, push_b)
-        self.assertLess(push_b, merge_c)
-        # Only merges: the old tips are still on the branches.
-        self.assertTrue(self.on_remote(self.old["B"], "B"))
-        self.assertTrue(self.on_remote(self.old["C"], "C"))
-        self.assertEqual(self.local_sha("B"), self.remote_sha("B"))
-        self.assertEqual(self.local_sha("C"), self.remote_sha("C"))
-
-    def test_pushes_both_branches_through_hostcli_push_without_force(self):
-        code, res = self.restack()
-        self.assertEqual(code, 0, res)
-        expect = []
-        for k in "BC":
-            spec = f"refs/heads/{self.branch[k]}:refs/heads/{self.branch[k]}"
-            expect.append(["-c", "push.pushOption=", "push", "--no-follow-tags", "--no-recurse-submodules",
-                           "-u", "origin", spec])
-        self.assertEqual(self.pushes(), expect)
-        for argv in self.pushes():
-            self.assertFalse(any(a.startswith("--force") or a.startswith("+") for a in argv), argv)
-            self.assertNotIn("refs/heads/main", argv[-1])
-        self.assertEqual(self.git_calls("rebase"), [])
-        self.assert_no_sentinel()
-
-    def test_remote_diffs_touch_only_each_tasks_files(self):
-        code, res = self.restack()
-        self.assertEqual(code, 0, res)
-        self.assertEqual(self.remote_diff("main", "B"), ["b.txt"])
-        self.assertEqual(self.remote_diff("B", "C"), ["c.txt"])
-
-    def test_missing_worktree_is_created_on_the_existing_branch(self):
-        self.assertFalse(self.worktree("C").exists())
-        code, res = self.restack()
-        self.assertEqual(code, 0, res)
-        self.assertTrue(self.worktree("C").exists())
-        self.assertEqual(self.rgit(self.worktree("C"), "branch", "--show-current"), self.branch["C"])
+    def test_restacks_the_chain(self):
+        """One restack of the chain on each host. On GitHub it was four tests that each ran the same restack and
+        checked one side of it; the GitLab one was their twin through glab."""
+        with self.subTest(forge="github"):
+            self.assertFalse(self.worktree("C").exists())
+            code, res = self.restack()
+            self.assertEqual(code, 0, res)
+            self.assertEqual(self.status("A"), "done")
+            self.assertEqual((self.status("B"), self.status("C")), ("in-pr", "in-pr"))
+            self.assertEqual(res["data"]["base"], "main")
+            self.assertIs(res["data"]["advanced"], True)
+            rows = {r["task"]: r for r in res["data"]["children"]}
+            self.assertEqual(rows[self.ref["B"]]["status"], "restacked")
+            self.assertEqual(rows[self.ref["C"]]["status"], "restacked")
+            # B retargeted to the base branch; C keeps B as its base.
+            self.assertEqual(self.retargets(), [["pr", "edit", self.pr("B"), "--base", "main"]])
+            # origin/main merged into B, then origin/B (after B's push) into C.
+            self.assertTrue(self.on_remote("main", "B"))
+            self.assertTrue(self.on_remote("B", "C"))
+            calls = self.hosts.calls("git")
+            merge_b = calls.index(next(a for a in calls if "merge" in a and "refs/remotes/origin/main" in a))
+            spec_b = f"refs/heads/{self.branch['B']}:"
+            push_b = calls.index(next(a for a in calls if "push" in a and a[-1].startswith(spec_b)))
+            merge_c = calls.index(next(a for a in calls if "merge" in a
+                                       and f"refs/remotes/origin/{self.branch['B']}" in a and "--no-edit" in a))
+            self.assertLess(merge_b, push_b)
+            self.assertLess(push_b, merge_c)
+            # Only merges: the old tips are still on the branches.
+            self.assertTrue(self.on_remote(self.old["B"], "B"))
+            self.assertTrue(self.on_remote(self.old["C"], "C"))
+            self.assertEqual(self.local_sha("B"), self.remote_sha("B"))
+            self.assertEqual(self.local_sha("C"), self.remote_sha("C"))
+            # Both branches go through hostcli.push, without force.
+            expect = []
+            for k in "BC":
+                spec = f"refs/heads/{self.branch[k]}:refs/heads/{self.branch[k]}"
+                expect.append(["-c", "push.pushOption=", "push", "--no-follow-tags", "--no-recurse-submodules",
+                               "-u", "origin", spec])
+            self.assertEqual(self.pushes(), expect)
+            for argv in self.pushes():
+                self.assertFalse(any(a.startswith("--force") or a.startswith("+") for a in argv), argv)
+                self.assertNotIn("refs/heads/main", argv[-1])
+            self.assertEqual(self.git_calls("rebase"), [])
+            self.assert_no_sentinel()
+            # The remote diffs touch only each task's files.
+            self.assertEqual(self.remote_diff("main", "B"), ["b.txt"])
+            self.assertEqual(self.remote_diff("B", "C"), ["c.txt"])
+            # C's missing worktree was created on its existing branch.
+            self.assertTrue(self.worktree("C").exists())
+            self.assertEqual(self.rgit(self.worktree("C"), "branch", "--show-current"), self.branch["C"])
+        with self.subTest(forge="gitlab"):
+            self.use_forge("gitlab")
+            code, res = self.restack()
+            self.assertEqual(code, 0, res)
+            self.assertEqual(self.status("A"), "done")
+            self.assertEqual(self.retargets(), [["mr", "update", "2", "--target-branch", "main"]])
+            self.assertEqual(self.remote_diff("main", "B"), ["b.txt"])
+            self.assertEqual(self.remote_diff("B", "C"), ["c.txt"])
+            self.assert_no_sentinel()
 
     def test_missing_local_branch_starts_from_the_remote(self):
         self.rgit(self.tmp, "branch", "-D", self.branch["C"])
@@ -476,25 +512,30 @@ class RestackRefusalTest(RestackProject):
         self.assertEqual(self.errors(res), [("needs-person", self.ref["B"])])
         self.assert_untouched()
 
-    def test_merged_pr_from_a_fork_needs_a_person(self):
-        for cross in (True, "absent"):
-            with self.subTest(cross=cross):
-                self.view("A", "merged", base="main", cross=cross)
-                code, res = self.restack()
-                self.assertEqual(code, 1, res)
-                self.assertEqual(self.errors(res), [("needs-person", self.ref["A"])])
-                self.assertIn("fork" if cross is True else "didn't report", res["errors"][0]["message"])
-                self.assertEqual(self.status("A"), "in-pr")
-                self.assert_untouched()
-
-    def test_child_pr_from_a_fork_needs_a_person(self):
-        for cross in (True, "absent"):
-            with self.subTest(cross=cross):
-                self.view("B", "open", base=self.branch["A"], cross=cross)
-                code, res = self.restack()
-                self.assertEqual(code, 1, res)
-                self.assertEqual(self.errors(res), [("needs-person", self.ref["B"])])
-                self.assert_untouched()
+    def test_prs_from_forks_need_a_person(self):
+        """A merged pull request (A's) or a child's (B's) from a fork, or whose host doesn't say, needs a person.
+        On GitHub these were two tests; GitLab's twin checked a fork's merged request and a child's that doesn't say."""
+        cases = {"github": (("merged", True), ("merged", "absent"), ("child", True), ("child", "absent")),
+                 "gitlab": (("merged", True), ("child", "absent"))}
+        for host in FORGES:
+            if host != self.host:
+                self.use_forge(host)
+            for pr, cross in cases[host]:
+                with self.subTest(forge=host, pr=pr, cross=cross):
+                    self.view("A", "merged", base="main")
+                    self.view("B", "open", base=self.branch["A"])
+                    k = "A" if pr == "merged" else "B"
+                    if pr == "merged":
+                        self.view("A", "merged", base="main", cross=cross)
+                    else:
+                        self.view("B", "open", base=self.branch["A"], cross=cross)
+                    code, res = self.restack()
+                    self.assertEqual(code, 1, res)
+                    self.assertEqual(self.errors(res), [("needs-person", self.ref[k])])
+                    if pr == "merged":
+                        self.assertIn("fork" if cross is True else "didn't report", res["errors"][0]["message"])
+                        self.assertEqual(self.status("A"), "in-pr")
+                    self.assert_untouched()
 
     def test_closed_child_needs_a_person_and_nothing_is_pushed(self):
         self.view("B", "closed", base=self.branch["A"])
@@ -513,18 +554,25 @@ class RestackRefusalTest(RestackProject):
         self.assertIn("needs-person", self.codes(res))
         self.assert_untouched()
 
-    def test_native_stacking_needs_a_person_and_runs_nothing(self):
-        self.native_stacking()
-        code, res = self.restack()
-        self.assertEqual(code, 1, res)
-        self.assertIn("needs-person", self.codes(res))
-        self.assertIn("gh stack sync", res["errors"][0]["message"])
-        self.assertEqual(res["data"]["native"]["command"], "gh stack sync")
-        self.assertTrue(res["data"]["native"]["rewrites"])
-        self.assertEqual([a for a in self.hosts.calls("gh") if a[:2] in (["stack", "sync"], ["pr", "view"])], [])
-        self.assertEqual(self.git_writes(), [])
-        self.assertEqual(self.status("A"), "in-pr")
-        self.assert_untouched()
+    def test_native_stacking_needs_a_person(self):
+        """GitHub and GitLab twins: native stacking rewrites the stack, so restack stops and runs nothing."""
+        reads = {"github": (["stack", "sync"], ["pr", "view"]), "gitlab": (["stack", "sync"], ["mr", "view"])}
+        for host in FORGES:
+            with self.subTest(forge=host):
+                if host != self.host:
+                    self.use_forge(host)
+                cli = "gh" if host == "github" else "glab"
+                self.native_stacking()
+                code, res = self.restack()
+                self.assertEqual(code, 1, res)
+                self.assertIn("needs-person", self.codes(res))
+                self.assertIn(f"{cli} stack sync", res["errors"][0]["message"])
+                self.assertEqual(res["data"]["native"]["command"], f"{cli} stack sync")
+                self.assertTrue(res["data"]["native"]["rewrites"])
+                self.assertEqual([a for a in self.hosts.calls(cli) if a[:2] in reads[host]], [])
+                self.assertEqual(self.git_writes(), [])
+                self.assertEqual(self.status("A"), "in-pr")
+                self.assert_untouched()
 
     def test_dirty_worktree_refuses_before_any_host_call(self):
         (self.worktree("B") / "b.txt").write_text("edited\n")
@@ -636,17 +684,12 @@ class RestackMergeOptionsTest(RestackProject):
         self.assert_mid_merge_free("C")
         self.assertEqual(self.local_sha("B"), self.remote_sha("B"))
 
-    def test_no_commit(self):
-        self.restacks_cleanly("--no-commit")
-
-    def test_squash(self):
-        self.restacks_cleanly("--squash")
-
-    def test_strategy_ours(self):
-        self.restacks_cleanly("-s ours")
-
-    def test_ff_only(self):
-        self.restacks_cleanly("--ff-only")
+    def test_merge_options_dont_change_the_merges(self):
+        for value in ("--no-commit", "--squash", "-s ours", "--ff-only"):
+            with self.subTest(value=value):
+                if value != "--no-commit":
+                    self.use_forge(self.host)  # a fresh copy: each value restacks from the start
+                self.restacks_cleanly(value)
 
     def test_fast_forward_catch_up_ignores_merge_options(self):
         clone = self.other_clone()
@@ -815,40 +858,6 @@ class RestackPartialTest(RestackProject):
         merges_c = self.rgit(self.remote, "rev-list", "--merges", f"{self.branch['B']}..{self.branch['C']}").split()
         self.assertEqual(len(merges_c), 1)
         self.assertTrue(self.on_remote("B", "C"))
-
-
-class RestackGitLabTest(RestackProject):
-    host = "gitlab"
-
-    def test_restacks_the_chain_through_glab(self):
-        code, res = self.restack()
-        self.assertEqual(code, 0, res)
-        self.assertEqual(self.status("A"), "done")
-        self.assertEqual(self.retargets(), [["mr", "update", "2", "--target-branch", "main"]])
-        self.assertEqual(self.remote_diff("main", "B"), ["b.txt"])
-        self.assertEqual(self.remote_diff("B", "C"), ["c.txt"])
-        self.assert_no_sentinel()
-
-    def test_merge_requests_from_forks_need_a_person(self):
-        self.view("A", "merged", base="main", cross=True)
-        code, res = self.restack()
-        self.assertEqual(self.errors(res), [("needs-person", self.ref["A"])])
-        self.view("A", "merged", base="main")
-        self.view("B", "open", base=self.branch["A"], cross="absent")
-        code, res = self.restack()
-        self.assertEqual(self.errors(res), [("needs-person", self.ref["B"])])
-        self.assert_untouched()
-
-    def test_native_stacking_needs_a_person(self):
-        self.native_stacking()
-        code, res = self.restack()
-        self.assertEqual(code, 1, res)
-        self.assertIn("needs-person", self.codes(res))
-        self.assertIn("glab stack sync", res["errors"][0]["message"])
-        self.assertEqual([a for a in self.hosts.calls("glab") if a[:2] in (["stack", "sync"], ["mr", "view"])], [])
-        self.assertEqual(self.git_writes(), [])
-        self.assertEqual(self.status("A"), "in-pr")
-        self.assert_untouched()
 
 
 class InboxRestackItemTest(ProjectTest):
