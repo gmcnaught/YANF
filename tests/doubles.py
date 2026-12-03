@@ -1,6 +1,6 @@
 """Recording doubles for `gh`, `glab` and `git`.
 
-`install(test)` puts small Python scripts named `gh`, `glab` and (by default)
+`install(test)` puts small shell scripts named `gh`, `glab` and (by default)
 `git` at the front of PATH for one test, and restores PATH on cleanup:
 
     hosts = doubles.install(self)
@@ -20,9 +20,15 @@ The call log is test-only and unredacted (see `Doubles.calls`).
 
 The `git` double records argv and runs the real git, so tests can push to a
 local bare repository and then assert on what was pushed and how.
+
+The doubles are `/bin/sh` scripts, not Python, because the suite runs a few
+thousand of them and a shell starts about ten times faster. `script()`
+regenerates the host double from the response table, so the double only
+compares arguments and prints; it never parses anything. Each call appends
+one record to `calls.log`: the program name, the argument count and the
+arguments, each followed by a NUL byte (no argument can contain one).
 """
 
-import json
 import os
 import shutil
 import sys
@@ -32,57 +38,34 @@ from pathlib import Path
 SENTINEL = "ghp_TESTSENTINEL"
 ENV = "YANF_TEST_DOUBLES"
 HOST_CLIS = ("gh", "glab")
+LOG = "calls.log"
 
-_HOST_SCRIPT = r'''#!{python}
-import json, os, shlex, sys
+# Appends `<name> NUL <argc> NUL <arg> NUL ...` to the call log.
+_RECORD = 'printf \'%s\\0\' {name} "$#" "$@" >> "${{{env}:?}}/{log}"\n'
 
-d = os.environ[{env!r}]
-name = os.path.basename(sys.argv[0])
-argv = sys.argv[1:]
-with open(os.path.join(d, "calls.jsonl"), "a", encoding="utf-8") as f:
-    f.write(json.dumps({{"cli": name, "argv": argv}}) + "\n")
-with open(os.path.join(d, "table.json"), encoding="utf-8") as f:
-    entries = json.load(f).get(name, [])
-best = None
-for i, e in enumerate(entries):
-    p = e["prefix"]
-    if argv[:len(p)] == p and (best is None or len(p) > len(entries[best]["prefix"])):
-        best = i
-resp = None
-if best is not None:
-    e = entries[best]
-    if isinstance(e["response"], list):
-        counts_path = os.path.join(d, "counts.json")
-        try:
-            with open(counts_path, encoding="utf-8") as f:
-                counts = json.load(f)
-        except FileNotFoundError:
-            counts = {{}}
-        key = name + " " + json.dumps(e["prefix"])
-        n = counts.get(key, 0)
-        counts[key] = n + 1
-        with open(counts_path, "w", encoding="utf-8") as f:
-            json.dump(counts, f)
-        if n < len(e["response"]):
-            resp = e["response"][n]
-    else:
-        resp = e["response"]
-if resp is None:
-    sys.stderr.write("unscripted: " + shlex.join([name, *argv]) + "\n")
-    sys.exit(1)
-sys.stdout.write(resp.get("stdout", ""))
-sys.stderr.write(resp.get("stderr", ""))
-sys.exit(int(resp.get("code", 0)))
-'''
+_GIT_SCRIPT = "#!/bin/sh\n" + _RECORD + 'exec {git} "$@"\n'
 
-_GIT_SCRIPT = r'''#!{python}
-import json, os, sys
+# The unscripted message quotes argv exactly as shlex.join does; it is the rare
+# path, so it pays for a Python start rather than reimplementing the quoting.
+_UNSCRIPTED = ('exec {python} -I -S -c '
+               '\'import shlex, sys; sys.stderr.write("unscripted: " + shlex.join(sys.argv[1:]) + "\\n"); '
+               'sys.exit(1)\' {name} "$@"\n')
 
-d = os.environ[{env!r}]
-with open(os.path.join(d, "calls.jsonl"), "a", encoding="utf-8") as f:
-    f.write(json.dumps({{"cli": "git", "argv": sys.argv[1:]}}) + "\n")
-os.execv({git!r}, [{git!r}, *sys.argv[1:]])
-'''
+
+def _q(text):
+    """Quote `text` as one /bin/sh word."""
+    return "'" + text.replace("'", "'\"'\"'") + "'"
+
+
+def _emit(resp):
+    """Shell lines that print one response and exit with its code."""
+    lines = []
+    if resp["stdout"]:
+        lines.append(f"printf '%s' {_q(resp['stdout'])}")
+    if resp["stderr"]:
+        lines.append(f"printf '%s' {_q(resp['stderr'])} >&2")
+    lines.append(f"exit {resp['code'] & 0xFF}")
+    return lines
 
 
 def _default_table():
@@ -101,41 +84,83 @@ class Doubles:
         self.dir = Path(tempfile.mkdtemp(prefix="yanf-doubles-"))
         self.bin = self.dir / "bin"
         self.bin.mkdir()
+        self._counters = self.dir / "counts"
+        self._counters.mkdir()
+        self._next_counter = 0
         self._table = _default_table()
-        self._write_table()
-        (self.dir / "calls.jsonl").write_text("", encoding="utf-8")
+        for entries in self._table.values():
+            for e in entries:
+                e["counter"] = self._counter()
+        (self.dir / LOG).write_bytes(b"")
         for cli in HOST_CLIS:
-            self._script_file(cli, _HOST_SCRIPT.format(python=sys.executable, env=ENV))
+            self._write_host(cli)
         if git:
             real = shutil.which("git")
             if real is None:
                 raise RuntimeError("the git double needs a real git on PATH")
-            self._script_file("git", _GIT_SCRIPT.format(python=sys.executable, env=ENV, git=real))
+            self._script_file("git", _GIT_SCRIPT.format(name="git", env=ENV, log=LOG, git=_q(real)))
         self._saved = {k: os.environ.get(k) for k in ("PATH", ENV)}
         os.environ["PATH"] = str(self.bin) + os.pathsep + os.environ.get("PATH", "")
         os.environ[ENV] = str(self.dir)
 
+    def _counter(self):
+        """A fresh counter file name; a re-scripted list gets a new one, so it starts again."""
+        self._next_counter += 1
+        return str(self._counters / str(self._next_counter))
+
     def _script_file(self, name, text):
         p = self.bin / name
-        p.write_text(text, encoding="utf-8")
-        p.chmod(0o755)
+        tmp = self.bin / f".{name}.tmp"
+        tmp.write_text(text, encoding="utf-8", errors="surrogateescape")
+        tmp.chmod(0o755)
+        os.replace(tmp, p)
 
-    def _write_table(self):
-        (self.dir / "table.json").write_text(json.dumps(self._table), encoding="utf-8")
+    def _write_host(self, cli):
+        """Generate the double for `cli`: one branch per prefix, longest first."""
+        lines = ["#!/bin/sh", _RECORD.format(name=cli, env=ENV, log=LOG).rstrip("\n")]
+        entries = sorted(self._table.get(cli, []), key=lambda e: -len(e["prefix"]))  # stable: first wins a tie
+        for i, e in enumerate(entries):
+            prefix = e["prefix"]
+            test = [f'[ "$#" -ge {len(prefix)} ]'] + [f'[ "${{{n}}}" = {_q(a)} ]' for n, a in enumerate(prefix, 1)]
+            lines.append(("if " if i == 0 else "elif ") + " && ".join(test) + "; then")
+            resp = e["response"]
+            if isinstance(resp, list):
+                c = _q(e["counter"])
+                lines += [f"  n=0; if [ -f {c} ]; then read n < {c}; fi",
+                          f"  echo $((n + 1)) > {c}",
+                          "  case $n in"]
+                for k, r in enumerate(resp):
+                    lines.append(f"  {k})")
+                    lines += ["    " + s for s in _emit(r)]
+                    lines.append("    ;;")
+                lines.append("  esac")
+            else:
+                lines += ["  " + s for s in _emit(resp)]
+        if entries:
+            lines.append("fi")
+        lines.append(_UNSCRIPTED.format(python=_q(sys.executable), name=cli).rstrip("\n"))
+        self._script_file(cli, "\n".join(lines) + "\n")
 
     def script(self, cli, prefix, response=None, *, stdout="", stderr="", code=0):
         """Answer `cli <prefix…>` with a response dict, a list of them, or the keywords."""
         if response is None:
             response = {"stdout": stdout, "stderr": stderr, "code": code}
         entries = [e for e in self._table.setdefault(cli, []) if e["prefix"] != list(prefix)]
-        entries.append({"prefix": list(prefix), "response": _normalize(response)})
+        entries.append({"prefix": list(prefix), "response": _normalize(response), "counter": self._counter()})
         self._table[cli] = entries
-        self._write_table()
-        counts_path = self.dir / "counts.json"
-        if counts_path.exists():  # a re-scripted list starts again from its first response
-            counts = json.loads(counts_path.read_text(encoding="utf-8"))
-            counts.pop(cli + " " + json.dumps(list(prefix)), None)
-            counts_path.write_text(json.dumps(counts), encoding="utf-8")
+        if cli in HOST_CLIS and (self.bin / cli).exists():  # a test may have removed a double
+            self._write_host(cli)
+
+    def all_calls(self):
+        """Every call any double received, in order, as `[cli, *argv]`."""
+        fields = (self.dir / LOG).read_bytes().split(b"\0")
+        out, i = [], 0
+        while i < len(fields) - 1:
+            name, argc = fields[i], int(fields[i + 1])
+            args = fields[i + 2:i + 2 + argc]
+            out.append([os.fsdecode(f) for f in (name, *args)])
+            i += 2 + argc
+        return out
 
     def calls(self, cli):
         """Every argv (without the program name) the double for `cli` received, in order.
@@ -144,12 +169,7 @@ class Doubles:
         doubles' temporary directory (never under `.yanf/`) and is deleted on
         cleanup, and tests need the raw argv to assert that no token reaches it.
         """
-        out = []
-        for line in (self.dir / "calls.jsonl").read_text(encoding="utf-8").splitlines():
-            rec = json.loads(line)
-            if rec["cli"] == cli:
-                out.append(rec["argv"])
-        return out
+        return [c[1:] for c in self.all_calls() if c[0] == cli]
 
     def cleanup(self):
         for k, v in self._saved.items():
