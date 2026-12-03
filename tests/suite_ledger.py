@@ -51,11 +51,14 @@ TABLE_NAME = re.compile(r"(ALLOWED|DENIED)(_[A-Z_]+)?")
 INLINE_TABLE = 5  # a literal list, tuple, set or dict of at least this many items is a case table too
 #: Hook functions that read the caller (agent_type); a caller-drop line may not drop a case they ran in.
 CALLER_RULES = ("_gate_approve_violation", "_edit", "subagent_stop")
+#: Short names a caller-drop comment may use for a caller (the tests' own constants).
+CALLERS = {"IMPL": "yanf-sdlc:implementer", "PM": "yanf-sdlc:senior-product-manager"}
 SKIP_NAMES = ("skip", "skipIf", "skipUnless", "expectedFailure", "SkipTest", "skipTest")
 OUTSIDE = "(outside a test)"
 #: Ordering asserts compare a measured value (a length, a count) with a bound. The bound is the
-#: expectation and is kept; the measured side is recorded as <n>, since it can move with timings
-#: printed into the measured text (e.g. a check table's `0.0s` under load).
+#: expectation and is kept; a numeric measured side is recorded as <n>, since it can move with
+#: timings printed into the measured text (e.g. a check table's `0.0s` under load). A measured
+#: set or other collection is kept literal: its contents are the case.
 ORDERING = ("assertGreater", "assertGreaterEqual", "assertLess", "assertLessEqual")
 
 
@@ -81,7 +84,8 @@ MAPPING_HEADER = """\
 #
 # Brackets select subTest parameters (a case matches when it has all of them); `*` is every
 # case of the id. A value is a Python literal or bare text, e.g. [agent=None] or
-# [command='git push origin a:a # main'].
+# [command='git push origin a:a # main']. A caller-drop <agent> is the dropped caller: IMPL,
+# PM or a full agent_type, and it must be a baseline caller of every case the line selects.
 """
 GROUPS = ("hooks", "forge", "binding", "rest")
 
@@ -399,7 +403,8 @@ class Recorder:
         def wrapper(self, *args, **kwargs):
             loc, src = rec._site(sys._getframe(1), name)
             if rec._depth == 0:
-                shown = (MEASURED, *args[1:]) if name in ORDERING and args else args
+                numeric = args and isinstance(args[0], (int, float)) and not isinstance(args[0], bool)
+                shown = (MEASURED, *args[1:]) if name in ORDERING and numeric else args
                 rec._add((name, rec.norm.call(shown, kwargs), loc, src), self)
             rec._depth += 1
             try:
@@ -831,7 +836,7 @@ def _parse_map_line(s, where):
         if comment.startswith("caller-drop"):
             raise ValueError("a caller-drop line selects source cases with [..] or [*]")
         return Line("id", src, {}, tgt, tparams, comment, None, None, where, None, None)
-    m = re.fullmatch(r"caller-drop\s+(\S+?):\s*(.+)", comment)
+    m = re.fullmatch(r"caller-drop\s+(\S+):\s+(.+)", comment)
     if not m:
         raise ValueError("a line with source [params] is a caller-drop line: `# caller-drop <agent>: <rule>`")
     return Line("drop", src, sparams, tgt, tparams, comment, m.group(1), m.group(2).strip(), where, None, None)
@@ -864,11 +869,19 @@ def _covers(have, want):
 _MISSING = object()
 
 
-def _kept(tid, tables=None):
-    """Why R11 keeps `tid` explicit, or None. `tables` is the baseline's {id: why} of table tests."""
+def _kept(tid, tables=None, defs=None):
+    """Why R11 keeps `tid` explicit, or None. `tables` is the baseline's {id: why} of table tests;
+    `defs` its {id: file::qualname}, so a test a subclass inherits is kept as its defining class's."""
     for p in KEPT:
         if fnmatch.fnmatchcase(tid, p):
             return f"matches {p}"
+    d = (defs or {}).get(tid, "")
+    fname, _, qual = d.partition("::")
+    if fname.endswith(".py") and qual:
+        defined = f"{fname[:-3]}.{qual}"
+        for p in KEPT:
+            if defined != tid and fnmatch.fnmatchcase(defined, p):
+                return f"defined as {defined}, which matches {p}"
     return (tables or {}).get(tid)
 
 
@@ -926,12 +939,12 @@ def compare(base, cur, lines, norm=None, stray=False):
     kept = base.ledger.kept
     for ln in idl:
         for end, tid in (("source", ln.src), ("target", ln.tgt)):
-            why = _kept(tid, kept)
+            why = _kept(tid, kept, base.ledger.defs)
             if why:
                 findings.append(f"refused: {ln.where}: {end} {tid} is kept explicit by R11 ({why}); "
                                 "it can't be removed or merged")
     for ln in drops:
-        why = _kept(ln.src, kept)
+        why = _kept(ln.src, kept, base.ledger.defs)
         if why and ln.tgt != ln.src:
             findings.append(f"refused: {ln.where}: {ln.src} is kept explicit by R11 ({why}); its cases stay "
                             "under its own id")
@@ -939,7 +952,11 @@ def compare(base, cur, lines, norm=None, stray=False):
         sources = [(p, c) for p, c in base_cases_by_test[ln.src] if _covers(p, want)]
         if not sources and ln.src in base_ids:
             findings.append(f"rule 1: {ln.where}: no baseline case of {ln.src} has {_fmt_sel(ln.sparams)}")
+        caller = _caller(ln.agent)
         for p, c in sources:
+            if caller is _MISSING or caller not in c.agents:
+                findings.append(f"refused: {ln.where}: `caller-drop {ln.agent}` names no caller of {ln.src} "
+                                f"{_fmt_params(p)} (its callers: {', '.join(map(repr, sorted(c.agents, key=repr)))})")
             if c.ran & set(CALLER_RULES):
                 findings.append(f"refused: {ln.where}: {ln.src} {_fmt_params(p)} ran "
                                 f"{', '.join(sorted(c.ran))}, which reads the caller; keep every caller")
@@ -973,7 +990,7 @@ def compare(base, cur, lines, norm=None, stray=False):
         want = dict(params)
         out = [c for p, c in cur_cases_by_test.get(tid, ()) if _covers(p, want)]
         ln = mapped.get(tid)
-        if ln is not None and not _kept(tid, kept):
+        if ln is not None and not _kept(tid, kept, base.ledger.defs):
             want.update(_params_of(norm, ln.tparams))
             out += [c for p, c in cur_cases_by_test.get(ln.tgt, ()) if _covers(p, want)]
         return out
@@ -1061,7 +1078,7 @@ def _dropped_ok(tid, params, case, entry, drops, cur_cases_by_test, norm, helper
         if not remaining or not (set(case.agents) - remaining):
             continue
         if entry[0] == "(caller)":
-            if entry[1] in set(case.agents) - remaining:
+            if entry[1] == _caller(ln.agent) and entry[1] in set(case.agents) - remaining:
                 return True
             continue
         if entry[0] == "(case)":
@@ -1071,6 +1088,13 @@ def _dropped_ok(tid, params, case, entry, drops, cur_cases_by_test, norm, helper
         if (entry[2], entry[3]) in helper_sites:
             return True
     return False
+
+
+def _caller(name):
+    """The agent_type a caller-drop comment names (a full name or a CALLERS short name), or _MISSING."""
+    if name in CALLERS:
+        return CALLERS[name]
+    return name if ":" in name else _MISSING
 
 
 def _in_mapped_test(loc, mapped_defs):

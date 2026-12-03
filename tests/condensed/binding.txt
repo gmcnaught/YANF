@@ -11,4 +11,5 @@
 #
 # Brackets select subTest parameters (a case matches when it has all of them); `*` is every
 # case of the id. A value is a Python literal or bare text, e.g. [agent=None] or
-# [command='git push origin a:a # main'].
+# [command='git push origin a:a # main']. A caller-drop <agent> is the dropped caller: IMPL,
+# PM or a full agent_type, and it must be a baseline caller of every case the line selects.

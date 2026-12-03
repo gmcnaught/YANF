@@ -572,5 +572,59 @@ class EvasionTest(unittest.TestCase):
         self.assertEqual(entries, {("assertGreater", "(<n>, 3)"), ("assertLessEqual", "(<n>, 3, 'msg')")})
 
 
+class SecondReviewTest(unittest.TestCase):
+    """Holes the second review found."""
+
+    def test_ev6_ordering_asserts_keep_collections_literal(self):
+        class T(unittest.TestCase):
+            def test_x(self):
+                refs = {"refs/heads/main": 1}
+                self.assertLessEqual(set(refs), {"refs/heads/main", "refs/heads/b"})
+                self.assertGreater(2.5, 1)
+                self.assertGreaterEqual(True, False)
+
+        rec = sl.Recorder(N, Path(__file__).parent)
+        with rec.installed():
+            unittest.TestSuite([T("test_x")]).run(unittest.TestResult())
+        entries = {e[:2] for c in rec.ledger().cases.values() for e in c.entries}
+        self.assertEqual(entries, {("assertLessEqual", "({'refs/heads/main'}, {'refs/heads/b', 'refs/heads/main'})"),
+                                   ("assertGreater", "(<n>, 1)"), ("assertGreaterEqual", "(True, False)")})
+        # So emptying the measured set is a loss.
+        t = "test_hostcli.PushTest.test_a_mirror_remote_cannot_turn_the_push_into_a_mirror"
+        kept = entry("assertLessEqual", {"refs/heads/main"}, {"refs/heads/main", "refs/heads/b"})
+        emptied = entry("assertLessEqual", set(), {"refs/heads/main", "refs/heads/b"})
+        found = run_check(snap([t], {(t, ()): case([kept])}), snap([t], {(t, ()): case([emptied])}))
+        self.assertEqual(len(found), 1)
+        self.assertIn("assertLessEqual({'refs/heads/main'}", found[0])
+
+    def test_r11_follows_the_defining_class_into_subclasses(self):
+        nb = "test_hooks_push.NoBaseBranchTest.test_push_check_error_denies_git_commands_only"
+        defs = {nb: "test_hooks_push.py::FailClosedTest.test_push_check_error_denies_git_commands_only"}
+        base = snap([nb, "m.C.keep"], {}, defs=defs)
+        found = run_check(base, snap(["m.C.keep"], {}), f"{nb} -> m.C.keep  # merged")
+        self.assertEqual([f for f in found if f.startswith("refused:")],
+                         [f"refused: m.txt:1: source {nb} is kept explicit by R11 (defined as "
+                          "test_hooks_push.FailClosedTest.test_push_check_error_denies_git_commands_only, "
+                          "which matches *.FailClosedTest.*); it can't be removed or merged"])
+
+    def test_caller_drop_comment_names_a_real_caller(self):
+        t = "test_hooks_push.AllowListTest.test_allowed"
+        same = [entry("assertEqual", ("allow", ""), ("allow", ""))]
+
+        def build(agents):
+            return snap([t], {(t, P(command="git status")): case(same, agents=agents),
+                              (t, P(command="git log")): case(same, agents=[None, IMPL])})
+
+        base, cur = build([None, IMPL]), build([None])
+        for name in ("IMPL", IMPL):
+            with self.subTest(name=name):
+                self.assertEqual(run_check(base, cur, f"{t} [*] -> {t} [*]  # caller-drop {name}: allow-list"), [])
+        for name in ("PM", "BOB", "None"):
+            with self.subTest(name=name):
+                found = run_check(base, cur, f"{t} [*] -> {t} [*]  # caller-drop {name}: allow-list")
+                self.assertTrue(any(f.startswith("refused:") and f"caller-drop {name}" in f for f in found), found)
+                self.assertTrue(any("no longer runs" in f for f in found), found)
+
+
 if __name__ == "__main__":
     unittest.main()
