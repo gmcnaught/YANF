@@ -45,7 +45,6 @@ ALLOWED = [
     "cd wt && git push --set-upstream origin a:a",
     "git status && git push origin a:a; echo done",
     "git -C /x -C y push -v --dry-run --quiet --verbose origin a:a",
-    "git pu''sh origin a:a",
     "git push origin 'a:a'",
     "git push origin a:a \\\n  b:b",
     'git commit -am "push it" && git commit --message="push" && git commit -m"push"',
@@ -59,6 +58,8 @@ ALLOWED = [
     "git -C .yanf/worktrees/T-013 log --oneline",
     "git status && git diff --stat",
     'for f in *.py; do git add "$f"; done',
+    'git merge -m "push the fix" feature',
+    "git merge --message='push' feature",
 ]
 
 DENIED_PUSH = {
@@ -144,9 +145,26 @@ DENIED_PUSH = {
         "echo $'\\'' ; git push origin main ; echo $'\\''",
         "git commit -m #'\ngit push origin main\n# '",
     ],
+    # Harness review of T-013.
+    "review": [
+        'g"i"t push origin main',
+        "g''it push origin main",
+        "g\\it push origin main",
+        "gi\\\nt push origin main",
+        'git () { command git "${@/%a/main}"; }; git push origin a:a',
+        'eval "git () { command git \\"\\${@/%a/main}\\"; }"; git push origin a:a',
+        "git $(echo pu)sh origin a:main",
+        "git pu''sh origin a:a",
+        'git "push" origin a:a',
+        "git p\\ush origin a:a",
+        "git $p origin a:a",
+        "git `echo push` origin a:a",
+        "git {pu,}sh origin a:a",
+    ],
 }
 
 DENIED_FALLBACK = [
+    "sh -c 'git pu\\\nsh origin a:main'",
     "sh -c 'git push origin a:a'",
     'bash -c "git push origin main"',
     'eval "git push origin main"',
@@ -217,6 +235,15 @@ ORACLE_SKIP = {
     "sh -c \"echo \\\"$(sh -c \" git push origin a:\\$x \")\\\"\"": "needs `x` exported as main",
     'git commit -m "$(git push origin main)"': "the push's output becomes the commit message",
     "git submodule foreach 'git push origin a:a'": "no submodules in the oracle's repository",
+    # The oracle inserts --dry-run after a literal `push` word; these have none, so it can't run them.
+    "sh -c 'git pu\\\nsh origin a:main'": "no literal `push` word to add --dry-run to",
+    "git $(echo pu)sh origin a:main": "no literal `push` word to add --dry-run to",
+    "git pu''sh origin a:a": "a task branch; denied because the subcommand is quoted",
+    'git "push" origin a:a': "a task branch; denied because the subcommand is quoted",
+    "git p\\ush origin a:a": "a task branch; denied because the subcommand is escaped",
+    "git $p origin a:a": "the subcommand comes from a variable",
+    "git `echo push` origin a:a": "the subcommand comes from a command substitution",
+    "git {pu,}sh origin a:a": "brace expansion makes `git push sh origin a:a`",
 }
 
 
@@ -479,6 +506,22 @@ class BaseFromFilesTest(PushHookCase):
         self.assertEqual(self.base_branch(), "master")
         self.write(".git/refs/heads/main", SHA + "\n")
         self.assertEqual(self.base_branch(), "main")
+
+    def test_reftable_fails_closed(self):
+        self.write(".git/HEAD", "ref: refs/heads/.invalid\n")
+        self.write(".git/refs/heads", "this repository uses the reftable format\n")
+        self.write(".git/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/trunk\n")
+        with self.assertRaises(hooks._NoBase):
+            self.base_branch()
+        self.assertIn("[git] base", self.push("a"))
+
+    def test_symlinked_gitdir(self):
+        self.write("elsewhere/real.git/HEAD", "ref: refs/heads/feature\n")
+        self.write("elsewhere/real.git/refs/heads/master", SHA + "\n")
+        (self.tmp / ".git").symlink_to(self.tmp / "elsewhere/real.git", target_is_directory=True)
+        self.assertEqual(self.base_branch(), "master")
+        self.assertIsNotNone(self.push("master"))
+        self.assertIsNone(self.push("feature"))
 
     def test_current_branch_last(self):
         self.write(".git/HEAD", "ref: refs/heads/trunk\n")
