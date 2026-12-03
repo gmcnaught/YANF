@@ -566,7 +566,8 @@ class PushTest(ProjectTest):
             with self.subTest(name=name):
                 self.assertIsNotNone(hooks._git_push_violation(self.config, f"git push -u origin {name}"))
                 self.refuse(name)
-        self.assertIsNone(hooks._git_push_violation(self.config, f"git push -u origin {self.BRANCH}"))
+        self.assertIsNone(hooks._git_push_violation(
+            self.config, f"git push origin refs/heads/{self.BRANCH}:refs/heads/{self.BRANCH}"))
 
     def test_hostcli_does_not_import_hooks(self):
         src = Path(hostcli.__file__).read_text(encoding="utf-8")
