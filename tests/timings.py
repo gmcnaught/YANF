@@ -1,0 +1,188 @@
+"""Time every test in the suite and report where the seconds go (PRD test-suite-speed, R10).
+
+    python3 tests/timings.py [--save PATH]
+
+Runs the same discovery as ``python3 -m unittest discover -s tests`` in this
+process, with a result class that times each test from startTest to stopTest
+(so setUp and tearDown count). Prints the wall time, ``[feedback]
+budget_seconds`` from yanf.toml, the test count, and the top 10 files and top
+10 tests by seconds. ``--save PATH`` writes every test's seconds and the
+per-file totals. Exits 1 when any test fails or errors, else 0.
+
+Not collected by unittest discovery: the file name doesn't start with "test".
+Standard library only.
+"""
+
+import argparse
+import io
+import os
+import platform
+import subprocess
+import sys
+import time
+import tomllib
+import unittest
+from pathlib import Path
+
+TESTS = Path(__file__).resolve().parent
+REPO = TESTS.parent
+TOML = REPO / "yanf.toml"
+TOP = 10
+
+
+def file_of(test_id):
+    """The module part of a test id: 'test_a.ATest.test_x' -> 'test_a'."""
+    parts = test_id.rsplit(".", 2)
+    return parts[0] if len(parts) == 3 else test_id
+
+
+def per_file(times):
+    """{test id: seconds} -> {file: (seconds, tests)}."""
+    files = {}
+    for test_id, seconds in times.items():
+        total, count = files.get(file_of(test_id), (0.0, 0))
+        files[file_of(test_id)] = (total + seconds, count + 1)
+    return files
+
+
+def top(seconds_by_name, n=TOP):
+    """The n largest (name, seconds) pairs, slowest first, ties by name."""
+    return sorted(seconds_by_name.items(), key=lambda kv: (-kv[1], kv[0]))[:n]
+
+
+def read_budget(path=TOML):
+    """``[feedback] budget_seconds`` from a yanf.toml, or None."""
+    try:
+        with open(path, "rb") as f:
+            data = tomllib.load(f)
+    except FileNotFoundError:
+        return None
+    return data.get("feedback", {}).get("budget_seconds")
+
+
+def environment(repo=REPO):
+    """The git sha, Python version and git version, for file headers."""
+    def git(*args):
+        try:
+            out = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, check=True)
+        except (OSError, subprocess.CalledProcessError):
+            return "unknown"
+        return out.stdout.strip()
+
+    version = git("--version").split()
+    return {
+        "sha": git("rev-parse", "HEAD"),
+        "python": platform.python_version(),
+        "git": version[2] if len(version) >= 3 else "unknown",
+    }
+
+
+class TimedResult(unittest.TextTestResult):
+    """Records perf_counter seconds per test id in ``self.times``."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.times = {}
+        self._started = {}
+
+    def startTest(self, test):
+        self._started[test.id()] = time.perf_counter()
+        super().startTest(test)
+
+    def stopTest(self, test):
+        super().stopTest(test)
+        started = self._started.pop(test.id(), None)
+        if started is not None:
+            self.times[test.id()] = time.perf_counter() - started
+
+
+def load_suite(tests=TESTS):
+    """The suite ``unittest discover -s tests`` would build."""
+    return unittest.TestLoader().discover(start_dir=str(tests), top_level_dir=str(tests))
+
+
+def run(suite, result_class=TimedResult):
+    """Run a suite quietly; return (result, {test id: seconds})."""
+    runner = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0, resultclass=result_class)
+    result = runner.run(suite)
+    return result, result.times
+
+
+def exit_code(result):
+    return 0 if not result.failures and not result.errors and not result.unexpectedSuccesses else 1
+
+
+def prepare(repo=REPO, tests=TESTS):
+    """Run from the repo root with tests/ importable, as discover -s tests does."""
+    os.chdir(repo)
+    if str(tests) not in sys.path:
+        sys.path.insert(0, str(tests))
+
+
+def format_report(times, wall, budget, tests_run):
+    files = {name: seconds for name, (seconds, _) in per_file(times).items()}
+    counts = {name: count for name, (_, count) in per_file(times).items()}
+    lines = [
+        f"wall time: {wall:.1f}s",
+        f"budget_seconds = {budget if budget is not None else '(not set)'}",
+        f"tests: {tests_run}",
+        "",
+        f"top {TOP} files by seconds:",
+    ]
+    lines += [f"  {seconds:7.2f}s {counts[name]:4d} tests  {name}" for name, seconds in top(files)]
+    lines += ["", f"top {TOP} tests by seconds:"]
+    lines += [f"  {seconds:7.2f}s  {name}" for name, seconds in top(times)]
+    return "\n".join(lines) + "\n"
+
+
+def format_saved(times, wall, budget, env):
+    """The full table: a header, per-file totals (F) and per-test seconds (T)."""
+    lines = [
+        f"# yanf-timings sha={env['sha']} python={env['python']} git={env['git']} "
+        f"wall={wall:.3f} tests={len(times)} budget_seconds={budget}",
+        "# F <seconds> <tests> <file>",
+    ]
+    files = per_file(times)
+    lines += [f"F {seconds:.3f} {files[name][1]} {name}"
+              for name, seconds in top({n: s for n, (s, _) in files.items()}, len(files))]
+    lines.append("# T <seconds> <test id>")
+    lines += [f"T {seconds:.3f} {name}" for name, seconds in top(times, len(times))]
+    return "\n".join(lines) + "\n"
+
+
+def format_problems(result):
+    lines = []
+    for kind, entries in (("FAIL", result.failures), ("ERROR", result.errors)):
+        for test, trace in entries:
+            lines += ["=" * 70, f"{kind}: {test.id()}", "-" * 70, trace.rstrip()]
+    for test in result.unexpectedSuccesses:
+        lines.append(f"UNEXPECTED SUCCESS: {test.id()}")
+    return "\n".join(lines) + "\n" if lines else ""
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--save", metavar="PATH", help="write per-test and per-file seconds to PATH")
+    args = parser.parse_args(argv)
+    save = Path(args.save).resolve() if args.save else None
+
+    prepare()
+    budget = read_budget()
+    started = time.perf_counter()
+    result, times = run(load_suite())
+    wall = time.perf_counter() - started
+
+    sys.stdout.write(format_report(times, wall, budget, result.testsRun))
+    problems = format_problems(result)
+    if problems:
+        sys.stdout.write("\n" + problems)
+        sys.stdout.write(f"\nFAILED (failures={len(result.failures)}, errors={len(result.errors)})\n")
+    if save:
+        save.parent.mkdir(parents=True, exist_ok=True)
+        save.write_text(format_saved(times, wall, budget, environment()))
+        sys.stdout.write(f"saved {len(times)} tests to {save}\n")
+    return exit_code(result)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
