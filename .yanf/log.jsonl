@@ -235,3 +235,6 @@
 {"ts": "2026-12-03T14:59:13Z", "actor": "Claude", "event": "advance", "ref": "T-017", "frm": "in-progress", "to": "in-verify", "why": "harness findings fixed: builtin-only git subcommands (2.43 snapshot), shell-built config targets denied, file and GIT_CONFIG rules narrowed to targets and assignments, -f mutant test; yanf check passes"}
 {"ts": "2026-12-03T15:05:39Z", "actor": "Claude", "event": "review", "ref": "T-017", "result": "FAIL"}
 {"ts": "2026-12-03T15:05:39Z", "actor": "Claude", "event": "advance", "ref": "T-017", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
+{"ts": "2026-12-03T15:12:20Z", "actor": "Claude", "event": "advance", "ref": "T-017", "frm": "in-progress", "to": "in-verify", "why": "principal findings fixed: --attr-source added and unknown global options denied; brace targets treated as wildcards; variable targets denied only for HOME-like vars, same-command assignments that could match, or substitutions; yanf check passes"}
+{"ts": "2026-12-03T15:13:05Z", "actor": "Claude", "event": "advance", "ref": "T-020", "frm": "in-verify", "to": "in-pr", "why": "merged into claude/pensive-tesla-1bkdrq on the owner's word"}
+{"ts": "2026-12-03T15:13:05Z", "actor": "Claude", "event": "advance", "ref": "T-020", "frm": "in-pr", "to": "done", "why": "merged; full suite passes (543 tests)"}

@@ -1,8 +1,8 @@
 {
   "suite": "default",
-  "ran_at": "2026-12-03T14:59:09Z",
+  "ran_at": "2026-12-03T15:12:17Z",
   "ok": true,
-  "total_seconds": 79.56,
+  "total_seconds": 82.14,
   "budget_seconds": 120,
   "over_budget": false,
   "checks": [
@@ -25,11 +25,11 @@
       "command": "python3 -m unittest discover -s tests",
       "ok": true,
       "exit_code": 0,
-      "seconds": 79.37
+      "seconds": 81.95
     }
   ],
   "cwd": "/home/user/yanf/.yanf/worktrees/T-017",
-  "head": "973f24cc13f6bca62b6076a0f79cad8172677374968ae4a8b66e0f9c9bcabf74",
+  "head": "05f6feed28b0a6ed1943b379265294f24f3fe773de9835472319c50fa946d948",
   "branch": "yanf/guardrails-push-verify/T-017",
   "clean": true
 }
