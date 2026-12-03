@@ -228,3 +228,4 @@
 {"ts": "2026-12-03T14:32:17Z", "actor": "Claude", "event": "advance", "ref": "T-013", "frm": "in-verify", "to": "in-pr", "why": "merged into claude/pensive-tesla-1bkdrq on the owner's word"}
 {"ts": "2026-12-03T14:32:17Z", "actor": "Claude", "event": "advance", "ref": "T-013", "frm": "in-pr", "to": "done", "why": "merged; full suite passes (517 tests)"}
 {"ts": "2026-12-03T14:32:24Z", "actor": "Claude", "event": "advance", "ref": "T-017", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-03T14:34:17Z", "actor": "Claude", "event": "advance", "ref": "T-020", "frm": "in-progress", "to": "in-verify", "why": "review deadlock fixed per amended R14: origin may be an ancestor of V (merge-base --is-ancestor; missing locally or diverged is not-verified); none-recorded message reworded; 5 exit-code mutations caught; yanf check passes"}
