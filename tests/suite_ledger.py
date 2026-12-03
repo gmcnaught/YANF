@@ -53,6 +53,18 @@ INLINE_TABLE = 5  # a literal list, tuple, set or dict of at least this many ite
 CALLER_RULES = ("_gate_approve_violation", "_edit", "subagent_stop")
 SKIP_NAMES = ("skip", "skipIf", "skipUnless", "expectedFailure", "SkipTest", "skipTest")
 OUTSIDE = "(outside a test)"
+#: Ordering asserts compare a measured value (a length, a count) with a bound. The bound is the
+#: expectation and is kept; the measured side is recorded as <n>, since it can move with timings
+#: printed into the measured text (e.g. a check table's `0.0s` under load).
+ORDERING = ("assertGreater", "assertGreaterEqual", "assertLess", "assertLessEqual")
+
+
+class _Measured:
+    def __repr__(self):
+        return "<n>"
+
+
+MEASURED = _Measured()
 LONG = 2000  # normalised argument text longer than this is stored as its sha256
 
 MAPPING_HEADER = """\
@@ -387,7 +399,8 @@ class Recorder:
         def wrapper(self, *args, **kwargs):
             loc, src = rec._site(sys._getframe(1), name)
             if rec._depth == 0:
-                rec._add((name, rec.norm.call(args, kwargs), loc, src), self)
+                shown = (MEASURED, *args[1:]) if name in ORDERING and args else args
+                rec._add((name, rec.norm.call(shown, kwargs), loc, src), self)
             rec._depth += 1
             try:
                 return orig(self, *args, **kwargs)

@@ -559,6 +559,18 @@ class EvasionTest(unittest.TestCase):
                          "[main <sha>] x\n <sha>..<sha> \nlocal commit <sha> that")
         self.assertEqual(n.text("no longer at 155366552150, the verified"), "no longer at <sha>, the verified")
 
+    def test_ev5_ordering_asserts_record_the_bound_not_the_measurement(self):
+        class T(unittest.TestCase):
+            def test_x(self):
+                self.assertGreater(len("| `test` | pass | 0.12s |"), 3)
+                self.assertLessEqual(2, 3, "msg")
+
+        rec = sl.Recorder(N, Path(__file__).parent)
+        with rec.installed():
+            unittest.TestSuite([T("test_x")]).run(unittest.TestResult())
+        entries = {e[:2] for c in rec.ledger().cases.values() for e in c.entries}
+        self.assertEqual(entries, {("assertGreater", "(<n>, 3)"), ("assertLessEqual", "(<n>, 3, 'msg')")})
+
 
 if __name__ == "__main__":
     unittest.main()
