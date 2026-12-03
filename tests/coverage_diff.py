@@ -16,7 +16,9 @@ after a header line naming the git sha, Python version and git version.
 Branch items carry bytecode offsets, so captures only compare on the same
 Python minor version. It needs Python 3.12+ (exit 2 on older versions) and
 uses the ``BRANCH`` event, which 3.14 deprecates for BRANCH_LEFT and
-BRANCH_RIGHT; the dev container runs 3.13. A LINE callback returns DISABLE
+BRANCH_RIGHT; the dev container runs 3.13. Recording starts before test
+discovery, so lib modules' import-time lines count however the tests import
+them. A LINE callback returns DISABLE
 after its first hit, so each line costs one event. Commands the tests start
 as subprocesses (bin/yanf) aren't recorded, before or after.
 
@@ -174,11 +176,12 @@ class Recorder:
 def capture(out):
     out = Path(out).resolve()
     timings.prepare()
-    suite = timings.load_suite()
     recorder = Recorder()
+    # Record from before discovery, so a lib module's import-time lines count
+    # whether a test module imports it at load time or a test imports it later.
     recorder.start()
     try:
-        result, _ = timings.run(suite)
+        result, _ = timings.run(timings.load_suite())
     finally:
         recorder.stop()
     out.parent.mkdir(parents=True, exist_ok=True)
