@@ -110,6 +110,20 @@ class EvidenceHookTest(ProjectTest):
         self.assertEdits("deny", "Edit", file_path=self.path(VERIFY), old_string="result: PASS",
                          new_string="result: PASS\ncommit: abc")
         self.assertEdits("deny", "Write", file_path=self.path(f"{UPD}/verify-2.md"), content=REPORT)
+        self.assertEdits("deny", "NotebookEdit", notebook_path=self.path(VERIFY), new_source="commit: abc")
+
+    def test_only_frontmatter_commit_counts(self):
+        body = REPORT + "\ncommit: see the diff for details\n"
+        self.write_report(text=body)
+        self.assertEdits("allow", "Edit", file_path=self.path(VERIFY), old_string="commit: see the diff",
+                         new_string="commit: see the second diff")
+        self.assertEdits("allow", "Edit", file_path=self.path(VERIFY), old_string="commit: see the diff for details\n",
+                         new_string="")
+        self.assertEdits("allow", "Write", file_path=self.path(VERIFY), content=REPORT + "\ncommit: notes\n")
+        # Moving the frontmatter value into the body still changes the frontmatter.
+        sha_line = "commit: 0123456789abcdef0123456789abcdef01234567\n"
+        self.assertEdits("deny", "Write", file_path=self.path(VERIFY),
+                         content=REPORT.replace(sha_line, "") + "\n" + sha_line)
 
     def test_edits_that_keep_commit_allowed(self):
         self.write_report()
@@ -146,6 +160,10 @@ class EvidenceHookTest(ProjectTest):
             f"sed -E -i.bak 's/commit: a/commit: b/' {VERIFY}",
             f"python3 -c \"import pathlib; pathlib.Path('{CHECK}').write_text('{{}}')\"",
             f"python3 -c \"open('{CHECK}', 'w').write('{{}}')\"",
+            f"python3 -c \"open('{CHECK}', mode='a').write('{{}}')\"",
+            f"python3 -c \"open('{CHECK}', 'r+').write('{{}}')\"",
+            f"python3 -c \"import pathlib; pathlib.Path('{CHECK}').open('w').write('{{}}')\"",
+            f"python3 -c \"import pathlib; pathlib.Path('{CHECK}').write_bytes(b'{{}}')\"",
             f"bash -c 'echo x > {CHECK}'",
             f"cd {UPD} && echo '{{}}' > check.json",
             f"echo x > {self.tmp}/{CHECK}",
@@ -165,6 +183,11 @@ class EvidenceHookTest(ProjectTest):
             f'grep -n "a->b" {CHECK}',
             f"cat {CHECK} >&2",
             "yanf check --task T-001",
+            f"python3 -c 'import json; print(json.load(open(\"{CHECK}\")))'",
+            f"python3 -c \"print(open('{CHECK}', 'r').read())\"",
+            f"python3 -c \"print(open('{CHECK}', encoding='ascii').read())\"",
+            f"python3 -c \"import pathlib; print(pathlib.Path('{CHECK}').open().read())\"",
+            f"python3 -c \"import pathlib; print(pathlib.Path('{CHECK}').read_text())\"",
             "python3 plugins/yanf/bin/yanf review record T-001 --verdict PASS",
             # verify reports are protected only where the command mentions `commit:`.
             f"sed -i 's/Looks good/Fine/' {VERIFY}",
