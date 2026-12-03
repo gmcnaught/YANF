@@ -14,12 +14,13 @@ tracker_ref:
 Delivers prd/guardrails-push-verify (I-005, I-010, I-011 second bullet). Two
 independent tracks that run in parallel, then docs:
 
-- **Push hook (hooks.py), PRD §A and §B:** T-013 replaces the push denylist
+- **Hook (hooks.py), PRD §B then §A:** T-018 denies hand edits to
+  `check.json` and a verify report's `commit:` (first, so the evidence is
+  protected before anything binds to it). T-013 replaces the push denylist
   with an allowlist (one explicit push form), finds every git invocation,
-  adds the fallback for hidden pushes and makes the push checks fail closed.
-  T-017 adds the config rules (`-c`/`--config-env`, `GIT_CONFIG*`,
-  `git config` writes, git config files). T-018 denies hand edits to
-  `check.json` and a verify report's `commit:`.
+  adds the fallback for hidden pushes and makes the push checks fail
+  closed. T-017 adds the config rules (`-c`/`--config-env`, `GIT_CONFIG*`,
+  `git config` writes, git config files).
 - **Verify bound to a commit, PRD §C:** T-016 records `head`, `branch`,
   `clean` in `check.json`; T-019 makes `review record` bind PASS to the
   branch tip and declares `commit` on the verify schema; T-020 makes `in-pr`
@@ -53,8 +54,15 @@ hundred lines and could be its own module. *Decision:* it stays in
 `[[risk.impact_rule]]` in `yanf.toml` already routes `hooks.py` to high
 impact and the harness engineer; a new module would only match the medium
 `plugins/yanf/lib/**` rule until a person edits `yanf.toml`. The cost is that
-T-013, T-017 and T-018 all edit `hooks.py`, so they build one at a time
-(`depends_on` / `conflicts_with`). Each keeps its tests in its own file.
+T-018, T-013 and T-017 all edit `hooks.py`, so they build as one stack
+(T-018 → T-013 → T-017). Each keeps its tests in its own file.
+
+**Lockout.** The push checks fail closed, so a bug there denies every agent
+Bash call containing `git`. The hook comes from the installed `yanf` plugin
+(`plugins/yanf/hooks/hooks.json`, pinned to a release, §11.1; this repo has
+no `.claude/settings*.json`), so a bug reaches agents only after a person
+releases it, and a person reverts it from their own terminal. T-013's notes
+give the steps.
 
 **ADR: bind verify to a sha read from git.** *Context:* a PASS report isn't
 tied to what was reviewed, so later commits ship as verified. *Decision:*
@@ -67,6 +75,16 @@ answer "is this the commit on origin"); trusting `refs/remotes/origin/*`
 (can be stale). *Consequences:* reports written before this change have no
 `commit` and count as unbound: tasks re-verify once; `in-pr` ancestors
 proceed only if their local branch equals origin.
+
+**Cost to this epic.** The factory runs a released version (§11.1), so
+until a release carries T-016 and T-019, this epic's own `check.json` files
+have no `head` and its PASS reports have no `commit`. Once a release with
+T-020 is installed, every task of this epic still in `in-verify` or
+`in-pr`-bound re-runs `yanf check --task`, goes back through `in-verify`
+and gets a new PASS before `in-pr`; native-stacked ancestors already
+`in-pr` go through only if their local branch equals origin. Budget one
+extra verify round per open task; the PRD's "cost is nil" was true only
+for the tasks that existed when it was written.
 
 **Shared helpers, each added once and reused:**
 - `worktree.is_git_project(config)`: `(config.root / ".git").exists()`, and
@@ -85,10 +103,11 @@ proceed only if their local branch equals origin.
 A "git project" is one whose root contains `.git`. Outside one, nothing new
 refuses and the new fields are null.
 
-**Order.** Hook track: T-013 → T-017 (needs T-013's git-invocation finder);
-T-018 conflicts with both (same file), either order. Binding track: T-016 →
-T-019 → T-020 → T-021, each needs the previous one's field or helper. T-022
-last.
+**Order.** Hook track: T-018 → T-013 → T-017 (one file; T-017 needs
+T-013's git-invocation finder). Binding track: T-016 → T-019 → T-020 →
+T-021, each needs the previous one's field or helper; T-019 also waits for
+T-018 (ordering only), so `check.json` can't be forged by hand in the gap
+between "PASS trusts `head`" and "the hook protects it". T-022 last.
 
 ## Contracts
 Implementers may not change these; a change needs its own task.
