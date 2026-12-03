@@ -161,3 +161,10 @@
 {"ts": "2026-12-03T02:30:54Z", "actor": "Claude", "event": "new", "ref": "T-020", "type": "task"}
 {"ts": "2026-12-03T02:30:54Z", "actor": "Claude", "event": "new", "ref": "T-021", "type": "task"}
 {"ts": "2026-12-03T02:30:54Z", "actor": "Claude", "event": "new", "ref": "T-022", "type": "task"}
+{"ts": "2026-12-03T02:41:44Z", "actor": "Claude", "event": "gate-approve", "ref": "T-013", "by": "gmcnaught", "via": "chat", "quote": "approve T-013 T-016 T-017 T-018 T-019 T-020 T-021"}
+{"ts": "2026-12-03T02:41:44Z", "actor": "Claude", "event": "gate-approve", "ref": "T-016", "by": "gmcnaught", "via": "chat", "quote": "approve T-013 T-016 T-017 T-018 T-019 T-020 T-021"}
+{"ts": "2026-12-03T02:41:44Z", "actor": "Claude", "event": "gate-approve", "ref": "T-017", "by": "gmcnaught", "via": "chat", "quote": "approve T-013 T-016 T-017 T-018 T-019 T-020 T-021"}
+{"ts": "2026-12-03T02:41:44Z", "actor": "Claude", "event": "gate-approve", "ref": "T-018", "by": "gmcnaught", "via": "chat", "quote": "approve T-013 T-016 T-017 T-018 T-019 T-020 T-021"}
+{"ts": "2026-12-03T02:41:44Z", "actor": "Claude", "event": "gate-approve", "ref": "T-019", "by": "gmcnaught", "via": "chat", "quote": "approve T-013 T-016 T-017 T-018 T-019 T-020 T-021"}
+{"ts": "2026-12-03T02:41:44Z", "actor": "Claude", "event": "gate-approve", "ref": "T-020", "by": "gmcnaught", "via": "chat", "quote": "approve T-013 T-016 T-017 T-018 T-019 T-020 T-021"}
+{"ts": "2026-12-03T02:41:44Z", "actor": "Claude", "event": "gate-approve", "ref": "T-021", "by": "gmcnaught", "via": "chat", "quote": "approve T-013 T-016 T-017 T-018 T-019 T-020 T-021"}
