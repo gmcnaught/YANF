@@ -678,6 +678,11 @@ def _git_push_violation(config, command):
                 return (f"Push denied: git's output may be piped only into {', '.join(_FILTERS)}, or sed "
                         f"without an `e` command or `w` flag; this pipes into {why}, which could run text "
                         f"from it, like a commit message, as a push. {PUSH_FORM}")
+    why = _substitution_violation(command)
+    if why:
+        return (f"Push denied: the output of `{why[0]}` is substituted into {why[1]}, which could run it as "
+                f"code, like a commit message holding a push. Run the git command on its own first, then use "
+                f"its output. {PUSH_FORM}")
     if reentry and _DATA_FLOW.search(command) and _shell_fed(parsed):
         return ("Push denied: output from git can reach a shell or `eval` here (a pipe, `$(…)`, `<(…)` or a "
                 "here-document), so text in it, like a commit message, could run as a push. Run git and the "
@@ -740,6 +745,72 @@ def _sed_violation(args):
     for w in scripts:
         if not w.literal or not all(_SED_SAFE.fullmatch(c) for c in re.split(r"[;\n]", w.text)):
             return f"`sed {w.text}`, whose script the hook allows only as s, y, p, d, q and similar"
+    return None
+
+
+# Commands git output may be substituted into: they don't run it. Process substitutions also allow diff.
+_SUBST_TARGETS = frozenset({"git", "echo", "printf", "test", "[", "[[", "cd", *_FILTERS})
+_PROCSUB_TARGETS = _SUBST_TARGETS | {"diff", "cmp", "comm"}
+
+
+def _substitutions(command):
+    """Each `$(…)`, `<(…)`, `>(…)` and backtick substitution outside single quotes: (start, opener,
+    text). A missing close runs to the end of the command."""
+    out, stack, ticks = [], [], None
+    single = double = False
+    i, n = 0, len(command)
+    while i < n:
+        ch = command[i]
+        if single:
+            single = ch != "'"
+        elif ch == "\\":
+            i += 1
+        elif ch == "'" and not double:
+            single = True
+        elif ch == '"':
+            double = not double
+        elif ch == "`":
+            if ticks is None:
+                ticks = i
+            else:
+                out.append((ticks, "`", command[ticks + 1:i]))
+                ticks = None
+        elif ch in "$<>" and command.startswith("(", i + 1):
+            stack.append([i, ch + "(", 0])
+            i += 1
+        elif ch == "(" and stack:
+            stack[-1][2] += 1
+        elif ch == ")" and stack:
+            if stack[-1][2]:
+                stack[-1][2] -= 1
+            else:
+                start, opener, _ = stack.pop()
+                out.append((start, opener, command[start + 2:i]))
+        i += 1
+    out.extend((start, opener, command[start + 2:]) for start, opener, _ in stack)
+    if ticks is not None:
+        out.append((ticks, "`", command[ticks + 1:]))
+    return out
+
+
+def _substitution_violation(command):
+    """(git text, target) for a substitution holding git whose outer command could run its output:
+    anything but git, echo, printf, test, [, cd and the pipe filters (and diff, cmp, comm for <(…)).
+    The outer command is the first word after the last separator before the substitution."""
+    for start, opener, text in _substitutions(command):
+        if not any(_cmdname(w[0]).casefold().endswith(("git", "git.exe")) for w in _raw_words(text)):
+            continue
+        prefix = re.split(r"[;&|\n(`]", command[:start])[-1]
+        words = [w.strip("'\"") for w in prefix.split()]
+        k = 0
+        while k < len(words) and words[k] in _RESERVED:
+            k += 1
+        target = words[k] if k < len(words) and words[k] else None
+        allowed = _PROCSUB_TARGETS if opener in ("<(", ">(") else _SUBST_TARGETS
+        if target is None or _cmdname(target) not in allowed:  # an assignment `x=` never matches
+            what = (f"`{target}`" if target and not _ASSIGNMENT.match(target)
+                    else "a variable" if target else "the command itself")
+            return " ".join(text.split())[:60], what
     return None
 
 
