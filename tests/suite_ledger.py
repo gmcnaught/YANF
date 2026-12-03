@@ -39,9 +39,16 @@ from pathlib import Path, PurePath
 HERE = Path(__file__).resolve().parent
 DEFAULT_ROOT = HERE.parent
 
-#: Tests R11 keeps explicit: an id-level mapping line may not name these as its source.
-KEPT = ("*.FailClosedTest.*", "*.FailClosedConfigTest.*", "*.test_hook_runs_no_*", "*.OracleTest.*",
+#: Tests PRD R11 keeps explicit and un-merged: the fail-closed tests, the no-git/no-subprocess
+#: tests, the real-git oracle and the e2e tests. No id-level line may name one as its source or
+#: target, and their cases are only ever matched under their own id. The case-table tests (R11's
+#: first bullet) are found from the source at capture time (`table_tests`) and stored in cases.txt.
+KEPT = ("*.FailClosedTest.*", "*.FailClosedConfigTest.*", "*NoGitTest.*", "*.test_hook_runs_no_*",
+        "*_no_git*", "*_no_subprocess*", "*_without_git*", "*fail*_closed*", "*.OracleTest.*",
         "test_e2e_fixture.*")
+#: Module-level case tables in test_hooks*.py (ALLOWED, DENIED_PUSH, DENIED_FILES_NO_GIT, ...).
+TABLE_NAME = re.compile(r"(ALLOWED|DENIED)(_[A-Z_]+)?")
+INLINE_TABLE = 5  # a `for` over a literal of at least this many strings is a case table too
 #: Hook functions that read the caller (agent_type); a caller-drop line may not drop a case they ran in.
 CALLER_RULES = ("_gate_approve_violation", "_edit", "subagent_stop")
 SKIP_NAMES = ("skip", "skipIf", "skipUnless", "expectedFailure", "SkipTest", "skipTest")
@@ -75,9 +82,11 @@ class Normaliser:
     """Canonical text for a value, with per-run values replaced by a small, explicit rule list.
 
     Rules, in order: the repo root -> <repo>; a path component under the temp dir -> <tmp>;
-    40- and 64-hex shas and 7-12 lowercase hex words (abbreviations) -> <sha>; other hex runs of
-    13 or more with a digit and a letter -> <hexN>; measured seconds -> <secs>; ISO timestamps
-    -> <ts>; the run's own dates -> <today>; os.environ itself -> <os.environ>.
+    40- and 64-hex shas -> <sha>; a 7-12 lowercase hex word where git or yanf print an
+    abbreviated commit id (`X..Y`, `[branch X]`, after `commit `, ` at `, ` for `, or the whole
+    string) -> <sha>; other hex runs of 13 or more with a digit and a letter -> <hexN>; float
+    seconds (`"..._seconds": 0.05`, `0.05s`, and dict values under a `*seconds` key) -> <secs>;
+    ISO timestamps -> <ts>; the run's own dates -> <today>; os.environ itself -> <os.environ>.
     Everything else stays literal, so reason text compares exactly. Sets and dict items are
     sorted and object addresses dropped, so a value's text doesn't depend on hashing or memory.
     """
@@ -91,11 +100,16 @@ class Normaliser:
         # Commits carry their time, so their ids change per run: full ids, git's and yanf's
         # abbreviations, and test inputs cut from or padded onto a real id (kept apart by length).
         rules.append((re.compile(r"(?<![0-9A-Za-z])(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})(?![0-9A-Za-z])"), "<sha>"))
-        rules.append((re.compile(r"(?<![0-9A-Za-z])[0-9a-f]{7,12}(?![0-9A-Za-z])"), "<sha>"))
+        short = r"[0-9a-f]{7,12}(?![0-9A-Za-z])"
+        rules.append((re.compile(r"(?<![0-9A-Za-z])" + short + r"(?=\.\.)"), "<sha>"))  # X..Y
+        rules.append((re.compile(r"(?<=\.\.)" + short), "<sha>"))
+        rules.append((re.compile(r"(\[[^\]\s]+ )[0-9a-f]{7,12}(?=\])"), r"\1<sha>"))  # [main X] subject
+        rules.append((re.compile(r"((?:\bcommit| at| for) '?)" + short), r"\1<sha>"))
+        rules.append((re.compile(r"\A[0-9a-f]{7,12}\Z"), "<sha>"))  # a value cut from a commit id
         rules.append((re.compile(r"(?<![0-9A-Za-z])(?=[0-9a-f]*[a-f])(?=[0-9a-f]*[0-9])[0-9a-f]{13,}(?![0-9A-Za-z])"),
                       lambda m: f"<hex{len(m.group(0))}>"))
         # Measured durations in check evidence.
-        rules.append((re.compile(r"(\"\w*seconds\":\s*)\d+\.\d+"), r"\1<secs>"))
+        rules.append((re.compile(r"(['\"]\w*seconds['\"]:\s*)\d+\.\d+"), r"\1<secs>"))
         rules.append((re.compile(r"(?<![\w.])\d+\.\d+s\b"), "<secs>s"))
         rules.append((re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?"),
                       "<ts>"))
@@ -143,7 +157,7 @@ class Normaliser:
                     return "[" + ", ".join(parts) + "]"
                 return "(" + ", ".join(parts) + ("," if len(parts) == 1 else "") + ")"
             if isinstance(o, dict):
-                items = sorted(f"{self.value(k, seen)}: {self.value(v, seen)}" for k, v in o.items())
+                items = sorted(f"{self.value(k, seen)}: {self._item(k, v, seen)}" for k, v in o.items())
                 prefix = "" if type(o) is dict else type(o).__name__
                 return prefix + "{" + ", ".join(items) + "}"
             if isinstance(o, (set, frozenset)):
@@ -158,6 +172,11 @@ class Normaliser:
         r = re.sub(r" at 0x[0-9a-fA-F]+", "", r)
         r = re.sub(r" id='\d+'", "", r)
         return self.text(r)
+
+    def _item(self, key, v, seen):
+        if isinstance(key, str) and key.endswith("seconds") and isinstance(v, float):
+            return "<secs>"  # measured, so it changes per run and under load
+        return self.value(v, seen)
 
     def call(self, args, kwargs):
         parts = [self.value(a) for a in args] + [f"{k}={self.value(v)}" for k, v in sorted(kwargs.items())]
@@ -196,6 +215,65 @@ def scan_asserts(tests_dir):
             if name in SKIP_NAMES:
                 skips[name] += 1
     return asserts, skips
+
+
+def live_asserts(tests_dir, sites):
+    """Counters (live, dead) of (file::qualname, source) for the assert calls in tests/*.py: live
+    are the calls that ran (`sites` holds the (file, line, method) the recorder saw), dead the rest."""
+    hit = collections.defaultdict(set)
+    for fname, line, method in sites:
+        hit[fname].add((line, method))
+    live, dead = collections.Counter(), collections.Counter()
+    for path in sorted(Path(tests_dir).glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
+        for qual, node in _walk(tree):
+            if _is_assert(node):
+                ran = {(node.lineno, node.func.attr), (node.func.end_lineno, node.func.attr)} & hit[path.name]
+                (live if ran else dead)[(f"{path.name}::{qual}", ast.unparse(node))] += 1
+    return live, dead
+
+
+def table_tests(tests_dir, defs):
+    """{test id: why} for the tests that run a hook case table: a test_hooks*.py test whose method,
+    or a function it calls by name, reads a module-level ALLOWED*/DENIED* table or loops over a
+    literal of INLINE_TABLE or more strings."""
+    out = {}
+    for path in sorted(Path(tests_dir).glob("test_hooks*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
+        tables = {t.id for n in tree.body if isinstance(n, ast.Assign) for t in n.targets
+                  if isinstance(t, ast.Name) and TABLE_NAME.fullmatch(t.id)}
+        funcs = {}  # qualname -> (why or None, names it calls)
+        for qual, node in _walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            name = f"{qual}.{node.name}" if qual != "<module>" else node.name
+            why, calls = None, set()
+            for sub in ast.walk(node):
+                if isinstance(sub, ast.Name) and sub.id in tables:
+                    why = why or f"reads {sub.id}"
+                elif isinstance(sub, ast.For) and isinstance(sub.iter, (ast.Tuple, ast.List)) and sum(
+                        isinstance(e, (ast.Constant, ast.JoinedStr)) for e in sub.iter.elts) >= INLINE_TABLE:
+                    why = why or f"loops over {len(sub.iter.elts)} inline cases"
+                elif isinstance(sub, ast.Call):
+                    f = sub.func
+                    calls.add(f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else "")
+            funcs[name] = (why, calls)
+        whys = {q: w for q, (w, _) in funcs.items() if w}
+        changed = True
+        while changed:
+            changed = False
+            for q, (_, calls) in funcs.items():
+                if q in whys:
+                    continue
+                via = sorted(o for o in whys if o.rsplit(".", 1)[-1] in calls)
+                if via:
+                    whys[q] = f"calls {via[0].rsplit('.', 1)[-1]}, which {whys[via[0]].split(', which ')[0]}"
+                    changed = True
+        for tid, d in defs.items():
+            fname, _, qual = d.partition("::")
+            if fname == path.name and qual in whys:
+                out[tid] = whys[qual]
+    return out
 
 
 def assert_sites(path):
@@ -251,6 +329,8 @@ class Recorder:
         self.cases = {}
         self.defs = {}
         self.current = None
+        self.sites = set()  # (file, line, method) of every assert call that ran in tests/*.py
+        self.fixture = False  # inside setUp/tearDown
         self._depth = 0
         self._sites = {}
 
@@ -272,8 +352,13 @@ class Recorder:
     def _case(self, test=None):
         key = self._key(test)
         if key not in self.cases:
-            self.cases[key] = {"agents": set(), "ran": set(), "entries": set()}
+            self.cases[key] = {"agents": set(), "ran": set(), "entries": set(), "fixture": set()}
         return self.cases[key]
+
+    def _add(self, entry, test=None):
+        key = self._key(test)
+        case = self._case(test)
+        case["fixture" if self.fixture or key[0] == OUTSIDE else "entries"].add(entry)
 
     def _site(self, frame, method):
         code = frame.f_code
@@ -281,8 +366,10 @@ class Recorder:
         try:
             rel = path.resolve().relative_to(self.tests_dir)
         except (ValueError, OSError):
-            rel = path.name
-        loc = f"{rel}::{getattr(code, 'co_qualname', code.co_name)}"
+            rel = None
+        loc = f"{rel or path.name}::{getattr(code, 'co_qualname', code.co_name)}"
+        if rel is not None and len(rel.parts) == 1:
+            self.sites.add((str(rel), frame.f_lineno, method))
         if path not in self._sites:
             try:
                 self._sites[path] = assert_sites(path)
@@ -296,9 +383,9 @@ class Recorder:
         rec = self
 
         def wrapper(self, *args, **kwargs):
+            loc, src = rec._site(sys._getframe(1), name)
             if rec._depth == 0:
-                loc, src = rec._site(sys._getframe(1), name)
-                rec._case(self)["entries"].add((name, rec.norm.call(args, kwargs), loc, src))
+                rec._add((name, rec.norm.call(args, kwargs), loc, src), self)
             rec._depth += 1
             try:
                 return orig(self, *args, **kwargs)
@@ -352,6 +439,20 @@ class Recorder:
         tc.run = run
         stack.callback(setattr, tc, "run", orig_run)
 
+        for name in ("_callSetUp", "_callTearDown"):
+            orig = tc.__dict__[name]
+
+            def phase(self, _orig=orig):
+                outer, rec.fixture = rec.fixture, True
+                try:
+                    return _orig(self)
+                finally:
+                    rec.fixture = outer
+
+            phase.__wrapped__ = orig
+            setattr(tc, name, phase)
+            stack.callback(setattr, tc, name, orig)
+
         if hooks is not None:
             self._wrap_hooks(hooks, stack)
         return stack
@@ -364,8 +465,7 @@ class Recorder:
             case = rec._case()
             p = payload if isinstance(payload, dict) else {}
             case["agents"].add(p.get("agent_type"))
-            case["entries"].add(("hooks.handle", rec.norm.call(
-                (event, p.get("tool_name"), p.get("tool_input")), {}), "", ""))
+            rec._add(("hooks.handle", rec.norm.call((event, p.get("tool_name"), p.get("tool_input")), {}), "", ""))
             return orig_handle(event, payload, *a, **k)
 
         handle.__wrapped__ = orig_handle
@@ -386,36 +486,42 @@ class Recorder:
         cases = {}
         for key, c in self.cases.items():
             cases[key] = Case(frozenset(c["agents"]), frozenset(c["ran"]),
-                              frozenset(c["entries"]))
+                              frozenset(c["entries"]), frozenset(c["fixture"]))
         return Ledger(header, dict(self.defs), cases, {})
 
 
-Case = collections.namedtuple("Case", "agents ran entries")
+#: A case: the callers (agent_type) hooks.handle saw, the caller-reading hook functions that ran,
+#: the entries made in the test body, and those made in setUp/tearDown or a class/module fixture.
+Case = collections.namedtuple("Case", "agents ran entries fixture", defaults=(frozenset(),))
 
 
 class Ledger:
-    """The runtime ledger: test definitions, cases and run counts."""
+    """The runtime ledger: test definitions, cases, run counts and the R11 table tests."""
 
-    def __init__(self, header, defs, cases, run):
+    def __init__(self, header, defs, cases, run, kept=None):
         self.header, self.defs, self.cases, self.run = header, defs, cases, run
+        self.kept = kept if kept is not None else {}
 
     def dumps(self):
         lines = [self.header]
         lines.append(json.dumps({"run": self.run}, sort_keys=True))
         for tid in sorted(self.defs):
             lines.append(json.dumps({"test": tid, "def": self.defs[tid]}))
+        for tid in sorted(self.kept):
+            lines.append(json.dumps({"kept": tid, "why": self.kept[tid]}))
         for (tid, params) in sorted(self.cases):
             c = self.cases[(tid, params)]
             lines.append(json.dumps({
                 "case": tid, "params": [list(p) for p in params],
                 "agents": sorted(c.agents, key=lambda a: (a is not None, a or "")),
                 "ran": sorted(c.ran), "entries": sorted([list(e) for e in c.entries]),
+                **({"fixture": sorted([list(e) for e in c.fixture])} if c.fixture else {}),
             }))
         return "\n".join(lines) + "\n"
 
     @classmethod
     def loads(cls, text):
-        header, defs, cases, run = "", {}, {}, {}
+        header, defs, cases, run, kept = "", {}, {}, {}, {}
         for i, line in enumerate(text.splitlines()):
             if i == 0 and line.startswith("#"):
                 header = line
@@ -427,15 +533,18 @@ class Ledger:
                 run = rec["run"]
             elif "test" in rec:
                 defs[rec["test"]] = rec["def"]
+            elif "kept" in rec:
+                kept[rec["kept"]] = rec["why"]
             else:
                 key = (rec["case"], tuple(tuple(p) for p in rec["params"]))
                 cases[key] = Case(frozenset(rec["agents"]), frozenset(rec["ran"]),
-                                  frozenset(tuple(e) for e in rec["entries"]))
-        return cls(header, defs, cases, run)
+                                  frozenset(tuple(e) for e in rec["entries"]),
+                                  frozenset(tuple(e) for e in rec.get("fixture", ())))
+        return cls(header, defs, cases, run, kept)
 
 
 def record(root):
-    """Run root's suite (in this process) with the recorder installed. Returns (ids, ledger)."""
+    """Run root's suite (in this process) with the recorder installed. Returns (ids, ledger, sites)."""
     root = Path(root).resolve()
     tests = root / "tests"
     here = str(HERE)
@@ -459,7 +568,7 @@ def record(root):
         "unexpected_successes": len(result.unexpectedSuccesses),
         "failed": sorted({_test_id(t) for t, _ in result.failures + result.errors}),
     }
-    return ids, ledger
+    return ids, ledger, sorted(rec.sites)
 
 
 def _ids(suite):
@@ -479,8 +588,12 @@ def _test_id(t):
 
 
 class Snapshot:
-    def __init__(self, header, ids, asserts, skips, ledger):
+    """A tree's ids, its live assert multiset (calls that ran; `dead` holds the rest, for reading
+    only), its skip markers and its runtime ledger."""
+
+    def __init__(self, header, ids, asserts, skips, ledger, dead=None):
         self.header, self.ids, self.asserts, self.skips, self.ledger = header, ids, asserts, skips, ledger
+        self.dead = dead if dead is not None else collections.Counter()
 
     def write(self, outdir):
         out = Path(outdir)
@@ -489,6 +602,7 @@ class Snapshot:
         lines = [self.header]
         lines += [f"skip\t{name}\t{n}" for name, n in sorted(self.skips.items())]
         lines += [f"assert\t{n}\t{loc}\t{_escape(src)}" for (loc, src), n in sorted(self.asserts.items())]
+        lines += [f"dead\t{n}\t{loc}\t{_escape(src)}" for (loc, src), n in sorted(self.dead.items())]
         (out / "asserts.txt").write_text("\n".join(lines) + "\n")
         self.ledger.header = self.header
         (out / "cases.txt").write_text(self.ledger.dumps())
@@ -499,15 +613,15 @@ class Snapshot:
         id_lines = (out / "test_ids.txt").read_text().splitlines()
         header = id_lines[0] if id_lines and id_lines[0].startswith("#") else ""
         ids = [i for i in id_lines if i and not i.startswith("#")]
-        asserts, skips = collections.Counter(), collections.Counter()
+        asserts, dead, skips = collections.Counter(), collections.Counter(), collections.Counter()
         for line in (out / "asserts.txt").read_text().splitlines():
             parts = line.split("\t")
             if parts[0] == "skip":
                 skips[parts[1]] = int(parts[2])
-            elif parts[0] == "assert":
-                asserts[(parts[2], _unescape(parts[3]))] = int(parts[1])
+            elif parts[0] in ("assert", "dead"):
+                (asserts if parts[0] == "assert" else dead)[(parts[2], _unescape(parts[3]))] = int(parts[1])
         ledger = Ledger.loads((out / "cases.txt").read_text())
-        return cls(header, ids, asserts, skips, ledger)
+        return cls(header, ids, asserts, skips, ledger, dead)
 
 
 def _escape(s):
@@ -542,8 +656,10 @@ def snapshot(root, base=None):
             raise SystemExit(f"recording the suite failed:\n{p.stdout}\n{p.stderr}")
         data = json.loads(out.read_text())
     ledger = Ledger.loads(data["ledger"])
-    asserts, skips = scan_asserts(root / "tests")
-    return Snapshot(header(root, base), data["ids"], asserts, skips, ledger)
+    ledger.kept = table_tests(root / "tests", ledger.defs)
+    _, skips = scan_asserts(root / "tests")
+    live, dead = live_asserts(root / "tests", [tuple(x) for x in data["sites"]])
+    return Snapshot(header(root, base), data["ids"], live, skips, ledger, dead)
 
 
 # ---------------------------------------------------------------------------
@@ -707,8 +823,12 @@ def _covers(have, want):
 _MISSING = object()
 
 
-def _kept(tid):
-    return any(fnmatch.fnmatchcase(tid, p) for p in KEPT)
+def _kept(tid, tables=None):
+    """Why R11 keeps `tid` explicit, or None. `tables` is the baseline's {id: why} of table tests."""
+    for p in KEPT:
+        if fnmatch.fnmatchcase(tid, p):
+            return f"matches {p}"
+    return (tables or {}).get(tid)
 
 
 def compare(base, cur, lines, norm=None, stray=False):
@@ -762,10 +882,18 @@ def compare(base, cur, lines, norm=None, stray=False):
                 findings.append(f"rule 1: {ln.where}: no subTest of {ln.tgt} has {_fmt_sel(ln.tparams)}")
 
     # -- rule 5: refusals -------------------------------------------------------
+    kept = base.ledger.kept
     for ln in idl:
-        if _kept(ln.src):
-            findings.append(f"refused: {ln.where}: {ln.src} is kept explicit by R11; it can't be removed or merged")
+        for end, tid in (("source", ln.src), ("target", ln.tgt)):
+            why = _kept(tid, kept)
+            if why:
+                findings.append(f"refused: {ln.where}: {end} {tid} is kept explicit by R11 ({why}); "
+                                "it can't be removed or merged")
     for ln in drops:
+        why = _kept(ln.src, kept)
+        if why and ln.tgt != ln.src:
+            findings.append(f"refused: {ln.where}: {ln.src} is kept explicit by R11 ({why}); its cases stay "
+                            "under its own id")
         want = _params_of(norm, ln.sparams)
         sources = [(p, c) for p, c in base_cases_by_test[ln.src] if _covers(p, want)]
         if not sources and ln.src in base_ids:
@@ -793,32 +921,37 @@ def compare(base, cur, lines, norm=None, stray=False):
         findings.append("refused: tests/condensed.txt exists; mappings live only in tests/condensed/")
 
     # -- rule 2: cases ------------------------------------------------------------
-    index = collections.defaultdict(list)  # (method, args) -> [params]
-    seen_params = []
-    for (tid, params), c in cur.ledger.cases.items():
-        seen_params.append(params)
-        for e in c.entries:
-            index[(e[0], e[1])].append(params)
+    # A baseline case is matched only by current cases of its own id, or of the id its id-level
+    # line names, whose params hold all of its params (plus the line's). Every entry the test body
+    # made, and every caller it ran under, must still be there. Setup checks (setUp/tearDown and
+    # class or module fixtures) may move to any fixture, e.g. a cached template.
     helper_sites = {(ln.loc, ln.source) for ln in helpers}
+    fixture_seen = {(e[0], e[1]) for c in cur.ledger.cases.values() for e in c.fixture}
 
-    def present(params, method, args):
+    def candidates(tid, params):
         want = dict(params)
-        return any(_covers(p, want) for p in index.get((method, args), ()))
+        out = [c for p, c in cur_cases_by_test.get(tid, ()) if _covers(p, want)]
+        ln = mapped.get(tid)
+        if ln is not None and not _kept(tid, kept):
+            want.update(_params_of(norm, ln.tparams))
+            out += [c for p, c in cur_cases_by_test.get(ln.tgt, ()) if _covers(p, want)]
+        return out
 
     for (tid, params), c in sorted(base.ledger.cases.items()):
-        lost = [e for e in sorted(c.entries) if not present(params, e[0], e[1])]
-        if not lost and not c.entries and not any(_covers(p, dict(params)) for p in seen_params):
-            lost = [("(case)", "", "", "")]
-        if not lost:
-            continue
-        idline = mapped.get(tid)
-        if idline is not None and idline.tparams:
-            extra = dict(params)
-            extra.update(_params_of(norm, idline.tparams))
-            lost = [e for e in lost if not present(tuple(sorted(extra.items())), e[0], e[1])]
+        cands = candidates(tid, params)
+        have = {(e[0], e[1]) for k in cands for e in k.entries | k.fixture}
+        lost = [e for e in sorted(c.entries) if (e[0], e[1]) not in have]
+        lost += [e for e in sorted(c.fixture) if (e[0], e[1]) not in have and (e[0], e[1]) not in fixture_seen]
+        if not cands and not c.entries and not c.fixture:
+            lost.append(("(case)", "", "", ""))
+        callers = set().union(*(k.agents for k in cands)) if cands else set()
+        lost += [("(caller)", a, "", "") for a in sorted(c.agents - callers, key=repr)]
         lost = [e for e in lost if not _dropped_ok(tid, params, c, e, drops, cur_cases_by_test, norm,
                                                    helper_sites)]
         for e in lost:
+            if e[0] == "(caller)":
+                findings.append(f"rule 2: {tid} {_fmt_params(params)}: caller {e[1]!r} no longer runs")
+                continue
             what = "the case" if e[0] == "(case)" else f"{e[0]}{e[1]}"
             findings.append(f"rule 2: {tid} {_fmt_params(params)}: {what} is no longer seen")
 
@@ -851,7 +984,7 @@ def compare(base, cur, lines, norm=None, stray=False):
         if (ln.loc, ln.source) not in base.asserts:
             findings.append(f"rule 3: {ln.where}: {ln.loc} has no baseline assert {ln.source}")
         if ln.tgt in cur_ids and not any(e[3] == ln.source for _, c in cur_cases_by_test[ln.tgt]
-                                         for e in c.entries):
+                                         for e in c.entries | c.fixture):
             findings.append(f"rule 3: {ln.where}: {ln.tgt} no longer calls {ln.source}")
 
     # -- rule 4: skips ----------------------------------------------------------------
@@ -883,6 +1016,10 @@ def _dropped_ok(tid, params, case, entry, drops, cur_cases_by_test, norm, helper
             continue
         remaining = set().union(*(c.agents for c in tcases))
         if not remaining or not (set(case.agents) - remaining):
+            continue
+        if entry[0] == "(caller)":
+            if entry[1] in set(case.agents) - remaining:
+                return True
             continue
         if entry[0] == "(case)":
             return True
@@ -990,8 +1127,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     if a.cmd == "_record":
-        ids, ledger = record(a.root)
-        Path(a.out).write_text(json.dumps({"ids": ids, "ledger": ledger.dumps()}))
+        ids, ledger, sites = record(a.root)
+        Path(a.out).write_text(json.dumps({"ids": ids, "ledger": ledger.dumps(), "sites": sites}))
         return 0
     if a.cmd == "capture":
         snap = snapshot(a.root, a.base)

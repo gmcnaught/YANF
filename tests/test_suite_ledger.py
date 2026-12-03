@@ -2,6 +2,7 @@
 the real suite or `capture`/`check`/`mutate` against the repo."""
 
 import collections
+import importlib.util
 import os
 import shutil
 import tempfile
@@ -20,20 +21,20 @@ def P(**params):
     return N.params(params)
 
 
-def case(entries=(), agents=(), ran=()):
-    return sl.Case(frozenset(agents), frozenset(ran), frozenset(entries))
+def case(entries=(), agents=(), ran=(), fixture=()):
+    return sl.Case(frozenset(agents), frozenset(ran), frozenset(entries), frozenset(fixture))
 
 
 def entry(method, *args, loc="", src=""):
     return (method, N.call(args, {}), loc, src)
 
 
-def snap(ids, cases, asserts=None, skips=None, defs=None, run=None):
+def snap(ids, cases, asserts=None, skips=None, defs=None, run=None, kept=None):
     defs = defs if defs is not None else {}
     for tid in ids:
         mod, cls, meth = tid.split(".")
         defs.setdefault(tid, f"{mod}.py::{cls}.{meth}")
-    ledger = sl.Ledger("# base x python 3.13.0", defs, dict(cases), run or {})
+    ledger = sl.Ledger("# base x python 3.13.0", defs, dict(cases), run or {}, dict(kept or {}))
     return sl.Snapshot("# base x", sorted(ids), collections.Counter(asserts or {}),
                        collections.Counter(skips or {}), ledger)
 
@@ -232,11 +233,11 @@ class CheckRulesTest(unittest.TestCase):
         self.assertEqual(run_check(base, cur),
                          ["rule 2: m.C.test_a [command='git push origin a:main']: assertEqual('deny', 'deny') "
                           "is no longer seen"])
-        # The case moved under another id, with an extra subTest label: still seen.
-        moved = snap([self.A, self.B], {
+        # Wrapped in another subTest label under its own id: still seen.
+        wrapped = snap([self.A], {
             (self.A, P(command="ls")): case([entry("assertEqual", "allow", "allow")]),
-            (self.B, P(command="git push origin a:main", host="x")): case([entry("assertEqual", "deny", "deny")])})
-        self.assertEqual(run_check(base, moved), [])
+            (self.A, P(command="git push origin a:main", host="x")): case([entry("assertEqual", "deny", "deny")])})
+        self.assertEqual(run_check(base, wrapped), [])
         # A loosened assertion is a different entry.
         loose = snap([self.A], {row: case([entry("assertIn", "deny", "deny")]),
                                 (self.A, P(command="ls")): case([entry("assertEqual", "allow", "allow")])})
@@ -296,7 +297,7 @@ class CallerDropTest(unittest.TestCase):
     def test_drop_accepted_when_target_keeps_the_decision(self):
         base = snap([self.T], self.cases([None, IMPL], keep_both="both"))
         cur = snap([self.T], self.cases([None], keep_both="both"))
-        self.assertEqual(len(run_check(base, cur)), 2)  # without the line: two lost cases
+        self.assertEqual(len(run_check(base, cur)), 4)  # without the line: two lost cases, each its entry and caller
         self.assertEqual(run_check(base, cur, self.LINE), [])
 
     def test_one_input_kept_under_both_labelled_callers(self):
@@ -396,6 +397,142 @@ class MutateTest(unittest.TestCase):
             sl.mutate(self.root, "README", "x", "y", [])
         with self.assertRaisesRegex(ValueError, "occurs 0 times"):
             sl.mutate(self.root, "plugins/rule.py", "nothing", "y", [])
+
+
+class EvasionTest(unittest.TestCase):
+    """Each test is an evasion principal review found that lost behaviour and passed `check`."""
+
+    A, B = "m.C.test_a", "m.C.test_b"
+
+    def test_ev1_a_dropped_caller_is_a_loss_unless_declared(self):
+        t = "test_hooks_push.AllowListTest.test_allowed"
+        same = [entry("assertEqual", ("allow", ""), ("allow", ""))]
+
+        def build(agents, ran=()):
+            return snap([t], {(t, P(command="git status")): case(same, agents=agents, ran=ran),
+                              (t, P(command="git log")): case(same, agents=[None, IMPL])})
+
+        found = run_check(build([None, IMPL]), build([None]))
+        self.assertEqual(found, ["rule 2: test_hooks_push.AllowListTest.test_allowed [command='git status']: "
+                                 "caller 'yanf-sdlc:implementer' no longer runs"])
+        star = f"{t} [*] -> {t} [*]  # caller-drop IMPL: push allow-list"
+        self.assertEqual(run_check(build([None, IMPL]), build([None]), star), [])
+        # A case that read the caller: the loss is reported, and declaring it is refused.
+        ran = ["_gate_approve_violation"]
+        self.assertEqual(len(run_check(build([None, IMPL], ran), build([None], ran))), 1)
+        found = run_check(build([None, IMPL], ran), build([None], ran), star)
+        self.assertTrue(any(f.startswith("refused:") and "_gate_approve_violation" in f for f in found), found)
+        self.assertTrue(any(f.startswith("rule 2:") and "no longer runs" in f for f in found), found)
+
+    def test_ev2_cases_match_only_under_their_own_or_a_mapped_id(self):
+        row = P(command="git push origin a:main")
+        deny = [entry("assertEqual", "deny", "deny")]
+        base = snap([self.A, self.B], {(self.A, row): case(deny), (self.B, ()): case()})
+        elsewhere = snap([self.A, self.B], {(self.A, ()): case(), (self.B, row): case(deny)})
+        self.assertEqual(run_check(base, elsewhere),
+                         ["rule 2: m.C.test_a [command='git push origin a:main']: assertEqual('deny', 'deny') "
+                          "is no longer seen"])
+        merged = snap([self.B], {(self.B, row): case(deny)})
+        self.assertEqual(run_check(base, merged, f"{self.A} -> {self.B}  # merged"), [])
+        # An R11 test's row is never matched in another test, mapped or not.
+        fc, nb = "test_hooks_push.FailClosedTest.test_x", "test_hooks_push.NoBaseBranchTest.test_x"
+        base = snap([fc, nb], {(fc, row): case(deny), (nb, row): case(deny)})
+        cur = snap([fc, nb], {(fc, ()): case(), (nb, row): case(deny)})
+        self.assertEqual(len(run_check(base, cur)), 1)
+        found = run_check(base, snap([nb], {(nb, row): case(deny)}), f"{fc} -> {nb}  # merged")
+        self.assertTrue(any(f.startswith("refused:") for f in found), found)
+        # Setup checks (setUp, setUpClass) match wherever a setup check runs.
+        init = [entry("assertEqual", 0, 0, "init")]
+        base = snap([self.A], {(self.A, ()): case(fixture=init)})
+        self.assertEqual(run_check(base, snap([self.A], {(sl.OUTSIDE, ()): case(fixture=init),
+                                                         (self.A, ()): case()})), [])
+        self.assertEqual(len(run_check(base, snap([self.A], {(self.A, ()): case()}))), 1)
+
+    def test_ev3_asserts_count_only_when_they_run(self):
+        d = Path(tempfile.mkdtemp(prefix="ledger-unit-"))
+        self.addCleanup(shutil.rmtree, d, True)
+        (d / "test_dead.py").write_text(textwrap.dedent("""\
+            import unittest
+            class D(unittest.TestCase):
+                def unused(self):
+                    self.assertEqual(1, 1)  # the original, left in a method nothing calls
+                def test_x(self):
+                    self.assertIn(1,
+                                  [1])
+        """))
+        spec = importlib.util.spec_from_file_location("test_dead", d / "test_dead.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        rec = sl.Recorder(N, d)
+        with rec.installed():
+            unittest.TestSuite([mod.D("test_x")]).run(unittest.TestResult())
+        live, dead = sl.live_asserts(d, rec.sites)
+        self.assertEqual(live, collections.Counter({("test_dead.py::D.test_x", "self.assertIn(1, [1])"): 1}))
+        self.assertEqual(dead, collections.Counter({("test_dead.py::D.unused", "self.assertEqual(1, 1)"): 1}))
+        base = snap([mod.D("test_x").id()], {}, asserts={("test_dead.py::D.test_x", "self.assertEqual(1, 1)"): 1})
+        found = run_check(base, snap(base.ids, {}, asserts=live))
+        self.assertEqual(found, ["rule 3: self.assertEqual(1, 1) lost 1 of 1 (in test_dead.py::D.test_x) "
+                                 "outside mapped tests"])
+
+    def test_ev4_every_r11_test_is_kept(self):
+        ids = ["test_verify_binding.VerifyBindingNoGitTest.test_x", "test_inpr_binding.InPrNoGitTest.test_y",
+               "test_check_evidence.CheckEvidenceNoGitTest.test_z", "test_worktrees.NoGitTest.test_w",
+               "test_forge_open.T.test_not_verified_makes_no_subprocess_call",
+               "test_hooks_push.T.test_reftable_fails_closed", "test_hooks_push.T.test_unreadable_files_fail_closed",
+               "test_hostcli.PushTest.test_a_sha_is_refused_without_git"]
+        base = snap(ids + ["m.C.keep", "m.C.table"], {}, kept={"m.C.table": "runs table DENIED"})
+        lines = "\n".join(f"{i} -> m.C.keep  # merged" for i in ids + ["m.C.table"])
+        found = run_check(base, snap(["m.C.keep"], {}), lines)
+        self.assertEqual(len([f for f in found if f.startswith("refused:")]), len(ids) + 1, found)
+        # Nothing merges into an R11 test either.
+        found = run_check(snap(["m.C.a", "m.C.table"], {}, kept={"m.C.table": "x"}),
+                          snap(["m.C.table"], {}, kept={"m.C.table": "x"}), "m.C.a -> m.C.table  # merged")
+        self.assertTrue(any(f.startswith("refused:") for f in found), found)
+
+    def test_ev4_table_tests_found_from_source(self):
+        d = Path(tempfile.mkdtemp(prefix="ledger-unit-"))
+        self.addCleanup(shutil.rmtree, d, True)
+        (d / "test_hooks_x.py").write_text(textwrap.dedent("""\
+            import unittest
+            DENIED_PUSH = {"a": ["x"]}
+            class Base(unittest.TestCase):
+                def expected(self):
+                    return list(DENIED_PUSH)
+            class T(Base):
+                def test_table(self):
+                    for c in DENIED_PUSH:
+                        pass
+                def test_via_helper(self):
+                    self.expected()
+                def test_inline(self):
+                    for c in ("a", "b", "c", "d", "e"):
+                        pass
+                def test_plain(self):
+                    for c in ("a", "b"):
+                        pass
+            class U(T):
+                pass
+        """))
+        (d / "test_other.py").write_text("DENIED = []\nclass V:\n    def test_v(self):\n        DENIED\n")
+        defs = {f"test_hooks_x.{c}.{m}": f"test_hooks_x.py::T.{m}" for c in ("T", "U")
+                for m in ("test_table", "test_via_helper", "test_inline", "test_plain")}
+        defs["test_other.V.test_v"] = "test_other.py::V.test_v"
+        kept = sl.table_tests(d, defs)
+        self.assertEqual(sorted(kept), [f"test_hooks_x.{c}.{m}" for c in ("T", "U")
+                                        for m in ("test_inline", "test_table", "test_via_helper")])
+
+    def test_ev5_normaliser_seconds_and_short_ids(self):
+        n = sl.Normaliser()
+        self.assertEqual(n.value({"total_seconds": 0.0, "budget_seconds": 120, "seconds": 1.5}),
+                         "{'budget_seconds': 120, 'seconds': <secs>, 'total_seconds': <secs>}")
+        self.assertEqual(n.text("{'total_seconds': 0.0, \"seconds\": 12.25}"),
+                         "{'total_seconds': <secs>, \"seconds\": <secs>}")
+        # Decimal numbers stay; ids in git's and yanf's commit contexts don't.
+        self.assertEqual(n.text("issue 1234567, port 20261203, 155366552150 items"),
+                         "issue 1234567, port 20261203, 155366552150 items")
+        self.assertEqual(n.text("[main 8659238] x\n 1234567..8659238 \nlocal commit 155366552150 that"),
+                         "[main <sha>] x\n <sha>..<sha> \nlocal commit <sha> that")
+        self.assertEqual(n.text("no longer at 155366552150, the verified"), "no longer at <sha>, the verified")
 
 
 if __name__ == "__main__":
