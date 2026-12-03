@@ -1,8 +1,6 @@
 """Hook rules that protect verify evidence: check.json and a verify report's
 `commit:` are written only by `yanf check --task` and `yanf review record`."""
 
-import contextlib
-
 import test_hooks
 from helpers import ProjectTest, module_template
 
@@ -32,7 +30,6 @@ class EvidenceHookTest(ProjectTest):
     bash = test_hooks.HookTest.bash
 
     init = False  # the template is an initialized project
-    both = None  # commands assertBash runs as both callers; None for every command
 
     def setUp(self):
         super().setUp()
@@ -47,18 +44,8 @@ class EvidenceHookTest(ProjectTest):
             with self.subTest(tool=tool, agent=agent, input=tool_input):
                 self.assertEqual(self.pre(tool, agent, **tool_input), expected)
 
-    @contextlib.contextmanager
-    def main_caller_only(self, *both):
-        """Run assertBash as the main conversation only, except for the commands in `both`. For loops
-        over shell cases of a rule that doesn't read the caller (PRD test-suite-speed R11)."""
-        self.both = both
-        try:
-            yield
-        finally:
-            self.both = None
-
     def assertBash(self, expected, command, cwd=None):
-        for agent in (None, IMPL) if self.both is None or command in self.both else (None,):
+        for agent in (None, IMPL):
             with self.subTest(command=command, agent=agent, cwd=cwd):
                 if cwd is None:
                     self.assertEqual(self.bash(command, agent), expected)
@@ -153,7 +140,7 @@ class EvidenceHookTest(ProjectTest):
 
     def test_shell_writes_denied(self):
         self.write_report()
-        commands = (
+        for command in (
             f"echo '{{\"ok\": true}}' > {CHECK}",
             f"sed -i 's/commit: a/commit: b/' {VERIFY}",
             f"echo '{{}}' >> {CHECK}",
@@ -186,10 +173,8 @@ class EvidenceHookTest(ProjectTest):
             f"bash -c 'echo x > {CHECK}'",
             f"cd {UPD} && echo '{{}}' > check.json",
             f"echo x > {self.tmp}/{CHECK}",
-        )
-        with self.main_caller_only(commands[0]):
-            for command in commands:
-                self.assertBash("deny", command)
+        ):
+            self.assertBash("deny", command)
 
     def test_shell_write_from_inside_updates_dir_denied(self):
         self.assertBash("deny", "echo '{}' > check.json", cwd=self.tmp / UPD)
@@ -197,7 +182,7 @@ class EvidenceHookTest(ProjectTest):
 
     def test_shell_reads_allowed(self):
         self.write_report()
-        commands = (
+        for command in (
             f"cat {CHECK} 2>/dev/null",
             f"cat {CHECK} 2>&1 | head",
             f'grep -n "commit:" {VERIFY} > /tmp/out.txt',
@@ -215,10 +200,10 @@ class EvidenceHookTest(ProjectTest):
             # a check.json that isn't lifecycle evidence
             "echo '{}' > check.json",
             "echo '{}' > build/check.json",
-        )
-        with self.main_caller_only(commands[0]):
-            for command in commands:
-                self.assertBash("allow", command)
+            # a read after a `cd` into the updates directory
+            f"cd {UPD} && cat check.json",
+        ):
+            self.assertBash("allow", command)
 
     def test_shell_deny_reason_points_to_reads(self):
         from yanf import hooks

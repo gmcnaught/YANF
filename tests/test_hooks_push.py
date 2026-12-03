@@ -325,8 +325,8 @@ DENIED_FALLBACK = [
 DENIED = [c for cases in DENIED_PUSH.values() for c in cases] + DENIED_FALLBACK
 
 # Cases that run as both callers inside main_caller_only() (PRD test-suite-speed R11): the first case of
-# each table and DENIED_PUSH group, and a command that isn't git. A rule that starts reading the caller
-# fails on one of them.
+# each table and DENIED_PUSH group, and a command that isn't git. Every case of ALLOWED and DENIED runs as
+# both callers in test_hook_runs_no_git's pass without git, so each rule path keeps both callers there.
 AGREE = {ALLOWED[0], "ls", DENIED_FALLBACK[0], *(cases[0] for cases in DENIED_PUSH.values())}
 
 # Denied cases git can't run, or that don't reach `main` or `develop`, with why they're denied.

@@ -15,21 +15,22 @@
 # PM or a full agent_type, and it must be a baseline caller of every case the line selects.
 
 # --- T-026: caller loops ------------------------------------------------------------------------
-# The push check, the config rules and the evidence shell rule don't read agent_type (only
-# _gate_approve_violation, _edit and subagent_stop do, and none of these cases runs them). Their case
-# tables run as the main conversation only, inside main_caller_only(); the AGREE cases (the first of
-# each table and DENIED_PUSH group, and a command that isn't git) still run as both callers and check
-# they agree, so a rule that starts reading the caller fails there. File edits (_edit) keep both.
+# The push check and the config rules don't read agent_type (only _gate_approve_violation, _edit and
+# subagent_stop do, and none of these cases runs them). Their table tests (test_allowed, the DENIED_PUSH,
+# DENIED_FALLBACK and config DENIED tests, NoBaseBranchTest.test_allowed_push_needs_the_base_branch_set)
+# run as the main conversation only, inside main_caller_only(), except the AGREE cases.
 #
-# The test_hook_runs_no_* tests need no lines: their unpatched pass runs the AGREE cases as both callers
-# and the rest as the main conversation, and their pass without git or subprocesses still runs every
-# case as both callers, with the same decisions and reasons, so no case loses a caller or a check.
+# Every rule path keeps both callers: each row of those tables (ALLOWED, DENIED_PUSH, DENIED_FALLBACK,
+# DENIED_CONFIG, DENIED_FILES, DENIED_NOT_BUILTIN, DENIED_FILES_NO_GIT) still runs as both callers, with
+# decide()'s check that decision and reason agree, in the pass without git of
+# FailClosedTest/NoBaseBranchTest.test_hook_runs_no_git and FailClosedConfigTest.test_hook_runs_no_subprocess.
+# Their unpatched pass runs as one caller except the AGREE cases, and needs no lines: the pass without git
+# holds every case under both callers. File edits (_edit) and the evidence shell rule keep both callers
+# everywhere (no lines for test_hooks_evidence).
 #
 # decide()'s cross-caller check, for the cases below that now run as one caller:
 assert test_hooks_push.py::PushHookCase.decide self.assertEqual(main, sub, command) -> test_hooks_push.AllowListTest.test_allowed  # still runs for its AGREE cases, and for every case in test_hook_runs_no_git's pass without git
 #
-test_hooks_evidence.EvidenceHookTest.test_shell_writes_denied [agent='yanf-sdlc:implementer'] -> test_hooks_evidence.EvidenceHookTest.test_shell_writes_denied [agent=None]  # caller-drop IMPL: _shell_writes_evidence, shell writes
-test_hooks_evidence.EvidenceHookTest.test_shell_reads_allowed [agent='yanf-sdlc:implementer'] -> test_hooks_evidence.EvidenceHookTest.test_shell_reads_allowed [agent=None]  # caller-drop IMPL: _shell_writes_evidence, shell reads
 # test_hooks_push.AllowListTest.test_allowed: the ALLOWED cases outside AGREE run as the main conversation only.
 test_hooks_push.AllowListTest.test_allowed [command="cat <<'EOF'\nit's text\nEOF\ngit status"] -> test_hooks_push.AllowListTest.test_allowed [command="cat <<'EOF'\nit's text\nEOF\ngit status"]  # caller-drop IMPL: push check, ALLOWED
 test_hooks_push.AllowListTest.test_allowed [command="git branch | cut -c3- | tr -d ' '"] -> test_hooks_push.AllowListTest.test_allowed [command="git branch | cut -c3- | tr -d ' '"]  # caller-drop IMPL: push check, ALLOWED

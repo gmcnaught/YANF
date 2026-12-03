@@ -213,7 +213,8 @@ DENIED_FILES_NO_GIT = [
 DENIED = DENIED_CONFIG + DENIED_FILES + DENIED_NOT_BUILTIN
 
 # Cases that run as both callers inside main_caller_only() (PRD test-suite-speed R11): the first case of
-# each table, and a read of a config file that isn't git. A rule that starts reading the caller fails on one.
+# each table, and a read of a config file that isn't git. Every case of the tables runs as both callers in
+# test_hook_runs_no_subprocess's pass without subprocesses, so each rule path keeps both callers there.
 AGREE = {ALLOWED[0], "cat .git/config", DENIED_CONFIG[0], DENIED_FILES[0], DENIED_NOT_BUILTIN[0],
          DENIED_FILES_NO_GIT[0]}
 
