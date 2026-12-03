@@ -214,3 +214,4 @@
 {"ts": "2026-12-03T05:42:45Z", "actor": "Claude", "event": "advance", "ref": "T-019", "frm": "in-verify", "to": "in-pr", "why": "merged into claude/pensive-tesla-1bkdrq on the owner's word"}
 {"ts": "2026-12-03T05:42:45Z", "actor": "Claude", "event": "advance", "ref": "T-019", "frm": "in-pr", "to": "done", "why": "merged; full suite passes (483 tests)"}
 {"ts": "2026-12-03T05:42:50Z", "actor": "Claude", "event": "advance", "ref": "T-020", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-03T05:45:31Z", "actor": "Claude", "event": "advance", "ref": "T-013", "frm": "in-progress", "to": "in-verify", "why": "Round-2 classes closed: -m exemption only for a lone git commit/tag/merge (watch, wrappers, commit-then-pipe denied); push words in the same command as git count in either order; git output piped only into listed filters (sed without e/w); all four surviving mutants and the new rules' mutants killed. yanf check passes."}
