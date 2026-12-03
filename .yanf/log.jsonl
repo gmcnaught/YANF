@@ -249,3 +249,6 @@
 {"ts": "2026-12-03T15:31:49Z", "actor": "Claude", "event": "advance", "ref": "T-021", "frm": "in-verify", "to": "in-progress", "why": "fixing harness findings"}
 {"ts": "2026-12-03T15:35:33Z", "actor": "Claude", "event": "advance", "ref": "T-021", "frm": "in-progress", "to": "in-verify", "why": "harness findings fixed: ancestors checked before any push, host-failure codes tested and name the ancestor, main/master refspec assertion, one-setup test; yanf check passes (suite 80.3s)"}
 {"ts": "2026-12-03T15:44:07Z", "actor": "Claude", "event": "review", "ref": "T-021", "result": "PASS"}
+{"ts": "2026-12-03T16:11:12Z", "actor": "Claude", "event": "advance", "ref": "T-021", "frm": "in-verify", "to": "in-pr", "why": "merged into claude/pensive-tesla-1bkdrq on the owner's word"}
+{"ts": "2026-12-03T16:11:12Z", "actor": "Claude", "event": "advance", "ref": "T-021", "frm": "in-pr", "to": "done", "why": "merged; full suite passes (576 tests)"}
+{"ts": "2026-12-03T16:11:12Z", "actor": "Claude", "event": "advance", "ref": "T-022", "frm": "open", "to": "in-progress", "why": null}
