@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 import test_hooks
-from helpers import ProjectTest
+from helpers import ProjectTest, module_template
 
 from yanf import hooks
 
@@ -444,17 +444,12 @@ class PushHookCase(ProjectTest):
     bash = test_hooks.HookTest.bash
 
     base = "develop"
+    init = False  # the template is an initialized project
 
     def setUp(self):
         super().setUp()
-        self.set_feedback('test = "true"')
-        if self.base:
-            cfg = self.tmp / "yanf.toml"
-            cfg.write_text(cfg.read_text() + f'\n[git]\nbase = "{self.base}"\n')
-        self.approved_prd()
-        self.ok("new", "epic", "login")
-        self.ok("new", "task", "login", "Model", "--scope", "src/models/**,tests/*.py")
-        self.fill_task("T-001", "login")
+        templates = {None: test_hooks.LOGIN, "develop": test_hooks.LOGIN_DEVELOP}
+        self.use_template(module_template(templates[self.base]))
 
     def run_bash(self, command, agent=None):
         payload = {"hook_event_name": "PreToolUse", "cwd": str(self.tmp), "tool_name": "Bash",
