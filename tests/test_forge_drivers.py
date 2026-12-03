@@ -502,12 +502,21 @@ class ConfigAndLoaderTest(ForgeProject):
         self.assertEqual(set(cli.COMMANDS), components.KNOWN_SCRIPTS)
 
 
+# Owner-approved exceptions to the merge|push name ban ("allow restack merge",
+# 2026-12-03): restack's `_merge` is a local `git merge` of the new base into a
+# dependent task's branch in its own worktree, not a pull request merge, and
+# its pushes go through hostcli.push. Keep this list to exact (file, name) pairs.
+ALLOWED_NAMES = {("restack.py", "_merge")}
+
+
 class NoMergeNoPushTest(unittest.TestCase):
     def test_no_merge_or_push_method(self):
         for path in sorted(FORGE_DIR.glob("*.py")):
             tree = ast.parse(path.read_text())
             for node in ast.walk(tree):
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    if (path.name, node.name) in ALLOWED_NAMES:
+                        continue
                     with self.subTest(file=path.name, name=node.name):
                         self.assertNotRegex(node.name.lower(), "merge|push")
         for cls in (GitHubDriver, GitLabDriver, base.Driver, base.BaseDriver):
