@@ -1,7 +1,9 @@
 """hostcli: running gh, glab and git with backoff, redaction and a push guard."""
 
 import os
+import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -273,18 +275,39 @@ class StripUrlCredentialsTest(unittest.TestCase):
 class PushTest(ProjectTest):
     BRANCH = "yanf/login/A"
 
+    init = False  # the project and its bare remote come from a fixture built once per class (see _build)
+    _fixture = None
+
+    @classmethod
+    def tearDownClass(cls):
+        if PushTest._fixture is not None:
+            shutil.rmtree(PushTest._fixture, ignore_errors=True)
+            PushTest._fixture = None
+        super().tearDownClass()
+
     def setUp(self):
         super().setUp()
+        self.bare = self.tmp / "remote.git"
+        if PushTest._fixture is None:
+            self._build()
+            keep = Path(tempfile.mkdtemp(prefix="yanf-push-fixture-"))
+            shutil.copytree(self.tmp, keep / "project", symlinks=True)
+            PushTest._fixture = keep
+        else:
+            shutil.copytree(PushTest._fixture / "project", self.tmp, symlinks=True, dirs_exist_ok=True)
+            self.git("remote", "set-url", "origin", str(self.bare))
+        self.config = Config.load(self.tmp)
+        self.hosts = doubles.install(self)
+
+    def _build(self):
+        self.ok("init")
         with open(self.tmp / "yanf.toml", "a", encoding="utf-8") as f:
             f.write('\n[git]\nbase = "develop"\n')
-        self.config = Config.load(self.tmp)
-        self.bare = self.tmp / "remote.git"
         subprocess.run(["git", "init", "-q", "--bare", str(self.bare)], check=True)
         self.git("init", "-q", "-b", "develop")
         self.git("-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "base")
         self.git("remote", "add", "origin", str(self.bare))
         self.git("checkout", "-q", "-b", self.BRANCH)
-        self.hosts = doubles.install(self)
 
     def task(self, branch):
         meta = {"id": "A"}
