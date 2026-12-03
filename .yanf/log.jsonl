@@ -229,3 +229,5 @@
 {"ts": "2026-12-03T14:32:17Z", "actor": "Claude", "event": "advance", "ref": "T-013", "frm": "in-pr", "to": "done", "why": "merged; full suite passes (517 tests)"}
 {"ts": "2026-12-03T14:32:24Z", "actor": "Claude", "event": "advance", "ref": "T-017", "frm": "open", "to": "in-progress", "why": null}
 {"ts": "2026-12-03T14:34:17Z", "actor": "Claude", "event": "advance", "ref": "T-020", "frm": "in-progress", "to": "in-verify", "why": "review deadlock fixed per amended R14: origin may be an ancestor of V (merge-base --is-ancestor; missing locally or diverged is not-verified); none-recorded message reworded; 5 exit-code mutations caught; yanf check passes"}
+{"ts": "2026-12-03T14:42:04Z", "actor": "Claude", "event": "review", "ref": "T-020", "result": "PASS"}
+{"ts": "2026-12-03T14:42:05Z", "actor": "Claude", "event": "advance", "ref": "T-017", "frm": "in-progress", "to": "in-verify", "why": "R5-R7 config rules added inside the fail-closed push check and at the top of _edit; tests/test_hooks_gitconfig.py covers every acceptance case; T-013/T-018 tests unchanged; yanf check passes"}
