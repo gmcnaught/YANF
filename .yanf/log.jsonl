@@ -282,3 +282,4 @@
 {"ts": "2026-12-03T17:06:18Z", "actor": "Claude", "event": "advance", "ref": "epic/test-suite-speed", "frm": "open", "to": "in-progress", "why": "rollup from T-023"}
 {"ts": "2026-12-03T17:06:18Z", "actor": "Claude", "event": "advance", "ref": "T-024", "frm": "open", "to": "in-progress", "why": null}
 {"ts": "2026-12-03T17:06:18Z", "actor": "Claude", "event": "advance", "ref": "T-025", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-03T17:14:42Z", "actor": "Claude", "event": "advance", "ref": "T-025", "frm": "in-progress", "to": "in-verify", "why": "yanf check passes (592 tests: 576 unchanged + 16 new). Templates, path repointing (origin, worktrees, no template path in copy after yanf start), cleanups, step-named build errors and fresh_raise are covered by tests/test_helpers_templates.py"}
