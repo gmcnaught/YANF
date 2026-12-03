@@ -4,12 +4,18 @@ Claude Code runs these through the plugin's hooks/hooks.json as
 `yanf hook <event>`, passing the hook input as JSON on stdin. Each handler
 returns the JSON Claude Code expects, or None to allow.
 
-  pre-tool-use   Bash:  agents can't approve, skip checks, merge, push to the
-                        base branch or force-push. With chat approvals on, the
-                        main conversation may record a person's chat approval
-                        (--via chat --as --quote); subagents never can.
-                        Nobody writes verify evidence (check.json, a verify
-                        report's commit:) through the shell.
+  pre-tool-use   Bash:  agents can't approve, skip checks or merge. The one
+                        push allowed is `git [-C <path>]… push [opts] <remote>
+                        <src>:<dst>…` with no protected or HEAD destination,
+                        no force and no other option; every git invocation is
+                        found (after wrappers, in subshells and substitutions),
+                        and a `push` word after `git` that isn't such a push
+                        or a commit/tag message denies the command. With chat
+                        approvals on, the main conversation may record a
+                        person's chat approval (--via chat --as --quote);
+                        subagents never can. Nobody writes verify evidence
+                        (check.json, a verify report's commit:) through the
+                        shell.
                  Edits: agents can't set approval fields or edit the audit log;
                         nobody edits verify evidence (check.json, a verify
                         report's commit:);
@@ -23,20 +29,23 @@ returns the JSON Claude Code expects, or None to allow.
 
 Hooks only see Claude's tool calls; a person's own terminal is never affected.
 If a handler hits an internal error it allows the call and records the error in
-.yanf/cache/hook-errors.log, so a bug can't lock everyone out.
+.yanf/cache/hook-errors.log, so a bug can't lock everyone out. The one exception
+is the push check: it runs on every Bash command containing `git`, and an
+internal error there denies the call (and is logged), because a false allow
+lands unreviewed commits on a protected branch.
 """
 
 import fnmatch
 import json
 import os
 import re
-import shlex
 import traceback
 from pathlib import Path
+from typing import NamedTuple
 
 from .artifacts import Repo
 from .config import Config, find_root
-from . import frontmatter
+from . import frontmatter, hostcli
 from .errors import YanfError, YanfFail
 from .util import glob_match, now_iso
 
@@ -135,7 +144,7 @@ def pre_tool_use(config, payload):
     tool = payload.get("tool_name", "")
     tin = payload.get("tool_input") or {}
     if tool == "Bash":
-        return _bash(config, tin.get("command", ""), payload.get("agent_type"), payload.get("cwd"))
+        return _bash(config, tin.get("command", ""), payload.get("agent_type"), payload.get("cwd"), payload)
     if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
         path = tin.get("file_path") or tin.get("notebook_path")
         if not path:
@@ -147,7 +156,16 @@ def pre_tool_use(config, payload):
     return None
 
 
-def _bash(config, command, agent_type=None, cwd=None):
+def _bash(config, command, agent_type=None, cwd=None, payload=None):
+    if "git" in command.casefold():
+        # The push check fails closed: an error in it denies, where every other rule fails open.
+        try:
+            reason = _git_push_violation(config, command)
+        except Exception:  # noqa: BLE001
+            _record_error(payload or {"cwd": cwd}, traceback.format_exc())
+            return deny(PUSH_CHECK_FAILED)
+        if reason:
+            return deny(reason)
     if GATE_APPROVE.search(command):
         reason = _gate_approve_violation(config, command, agent_type)
         if reason:
@@ -160,9 +178,6 @@ def _bash(config, command, agent_type=None, cwd=None):
     if SHELL_WRITE.search(command) and ".yanf" in command and re.search(
             r"approved_(by|at|via|quote)|status:\s*approved|impact:|likelihood:", command):
         return deny("Approval fields are set only by `yanf gate approve`, run by a person.")
-    reason = _git_push_violation(config, command)
-    if reason:
-        return deny(reason)
     if _shell_writes_evidence(config, command, cwd or config.root):
         return deny(SHELL_EVIDENCE_REASON)
     return None
@@ -263,42 +278,426 @@ def _gate_approve_violation(config, command, agent_type):
     return None
 
 
-def _segments(command):
-    for seg in re.split(r"&&|\|\||;|\||\n", command):
-        try:
-            toks = shlex.split(seg)
-        except ValueError:
-            toks = seg.split()
-        if toks:
-            yield toks
+# ---------------------------------------------------------------------------
+# The push check (PRD guardrails-push-verify R1-R4, R8, R9): one allowed push form.
+# It reads the command text only and runs no git. _bash denies on any error in it.
+
+PUSH_FORM = ("The only push agents may run is `git push origin refs/heads/<task-branch>:refs/heads/<task-branch>` "
+             "(`-C <path>` before `push` and -u, -n, -v, -q, --porcelain, --no-follow-tags and "
+             "--no-recurse-submodules after it are fine); better, ship with `yanf forge open <task>`.")
+PUSH_FALLBACK = ("The word `push` comes after `git` outside a push the hook can check (in a string, `sh -c`, "
+                 "`eval`, a variable or another command's arguments), so it counts as a hidden push. To search "
+                 "text, use the Grep tool; for a commit message, use `git commit -F <file>`; otherwise rephrase "
+                 "the text or put it in a file. ")
+PUSH_CHECK_FAILED = (
+    "The push check hit an internal error, so this git command is denied: push checks fail closed. The "
+    "traceback is in .yanf/cache/hook-errors.log; commands without `git` still run. Tell the user. A person "
+    "can undo the change from their own terminal: `git revert -m 1 <merge>` on main, then reinstall the "
+    "previous yanf release (or disable the yanf plugin in /plugin until then).")
+PUSH_OPTS = frozenset({"-u", "--set-upstream", "-n", "--dry-run", "-v", "--verbose", "-q", "--quiet",
+                       "--porcelain", "--no-follow-tags", "--no-recurse-submodules"})
+# git's global options that take the next word as their value.
+GIT_VALUE_GLOBALS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env",
+                               "--exec-path", "--super-prefix"})
+# Reserved words that may start a command without changing the command after them.
+_RESERVED = frozenset({"!", "if", "then", "else", "elif", "do", "while", "until", "time"})
+# Commands that change what a later `git` runs: functions, aliases, the command hash, sourced files.
+_SHELL_DEFS = frozenset({"alias", "function", "hash", "enable", "source", ".", "shopt"})
+_PATH_SET = re.compile(r"^(PATH|GIT_EXEC_PATH)\+?=")
+_UNQUOTED_SPECIAL = "${}*?[~"
+_PLAIN_LITERAL = re.compile(r"[\w@%+,./:=^-]+")
+_RAW_SPLIT = set("`;&|()<>{}$=")
+
+
+class _Word(NamedTuple):
+    text: str      # the word after quote removal
+    start: int     # its span in the command
+    end: int
+    literal: bool  # the shell passes `text` as is: no expansion, glob, brace, tilde or escape
+
+
+class _Parsed(NamedTuple):
+    commands: list  # simple commands, each a list of _Word
+    defines: bool   # the command defines a function or alias, or changes PATH or the command hash
+
+
+class GitCall(NamedTuple):
+    """One git invocation: `globals`, `subcommand` and `args` as text, plus where they came from."""
+    globals: list
+    subcommand: object  # str, or None when git has no subcommand
+    args: list
+    words: list         # the simple command's _Words
+    at: int             # index of the `git` word in `words`
+    sub_at: object      # index of the subcommand word, or None
+
+
+class _Complex(ValueError):
+    """Quoting the scanner doesn't follow exactly: fall back to plain splitting."""
+
+
+class _Scanner:
+    """Splits a command into simple commands the way the shell does, for the parts the push rule needs:
+    quotes, escapes, separators (`;`, `&`, `|`, newline, `(`, `)`, `{`, `}`, `$(`, `<(`, `>(`),
+    redirections, comments and here-document bodies. It raises _Complex for unbalanced quotes,
+    backticks, ANSI-C quoting and command substitution inside double quotes."""
+
+    def __init__(self, s):
+        self.s, self.n, self.i = s, len(s), 0
+        self.commands, self.cur = [], []
+        self.buf, self.start, self.lit = None, 0, True
+        self.skip = None  # "redir", or ("heredoc", strip_tabs): what the next word is
+        self.heredocs = []
+        self.defines = False
+
+    def run(self):
+        s = self.s
+        if "`" in s or "$'" in s or '$"' in s:
+            raise _Complex("backtick or ANSI-C quoting")
+        while self.i < self.n:
+            ch = s[self.i]
+            if ch == "\\":
+                if s.startswith("\\\n", self.i):  # line continuation
+                    self.i += 2
+                    continue
+                self._begin()
+                self.lit = False
+                self.buf.append(s[self.i + 1:self.i + 2])
+                self.i += 2
+            elif ch == "'":
+                end = s.find("'", self.i + 1)
+                if end < 0:
+                    raise _Complex("unbalanced quote")
+                self._begin()
+                self.buf.append(s[self.i + 1:end])
+                self.i = end + 1
+            elif ch == '"':
+                self._begin()
+                self._double()
+            elif ch == "#" and self.buf is None:
+                nl = s.find("\n", self.i)
+                self.i = self.n if nl < 0 else nl
+            elif ch in "<>" or (ch == "&" and s.startswith(">", self.i + 1)):
+                self._redirect()
+            elif ch == "$" and s.startswith("(", self.i + 1):
+                self._end_command()
+                self.i += 2
+            elif ch in ";&|()\n":
+                if ch == "(" and self.buf is not None:  # name() { … }, arr=( … ), extglob @( … )
+                    self.defines, self.lit = True, False
+                self._end_command()
+                self.i += 1
+                if ch == "\n":
+                    self._heredoc_bodies()
+            elif ch.isspace():
+                self._end_word()
+                self.i += 1
+            elif ch in "{}" and self.buf is None and self._alone():
+                self._end_command()
+                self.i += 1
+            else:
+                self._begin()
+                if ch in _UNQUOTED_SPECIAL:
+                    self.lit = False
+                self.buf.append(ch)
+                self.i += 1
+        self._end_command()
+        return _Parsed(self.commands, self.defines or _defines(self.commands))
+
+    def _begin(self):
+        if self.buf is None:
+            self.buf, self.start, self.lit = [], self.i, True
+
+    def _alone(self):
+        nxt = self.s[self.i + 1:self.i + 2]
+        return nxt == "" or nxt.isspace() or nxt in ";&|()<>"
+
+    def _double(self):
+        s, j = self.s, self.i + 1
+        while j < self.n:
+            c = s[j]
+            if c == '"':
+                self.i = j + 1
+                return
+            if c == "\\" and j + 1 < self.n and s[j + 1] in '$`"\\\n':
+                if s[j + 1] != "\n":
+                    self.buf.append(s[j + 1])
+                    self.lit = False
+                j += 2
+                continue
+            if c == "$":
+                if s.startswith("(", j + 1):
+                    raise _Complex("command substitution in double quotes")
+                self.lit = False
+            self.buf.append(c)
+            j += 1
+        raise _Complex("unbalanced quote")
+
+    def _redirect(self):
+        s = self.s
+        if self.buf is not None and self.lit and "".join(self.buf).isdigit():
+            self.buf = None  # a file descriptor number: part of the operator
+        self._end_word()
+        i = self.i + (1 if s[self.i] == "&" else 0)
+        op = s[i]
+        i += 1
+        if s.startswith("(", i):  # <( … ) or >( … ): a process substitution, which is also an argument
+            if self.skip is None:
+                self.cur.append(_Word(s[self.i:i + 1], self.i, i + 1, False))
+            self._end_command()
+            self.i = i + 1
+            return
+        self.skip = "redir"
+        if op == "<" and s.startswith("<<", i - 1):
+            if s.startswith("<<<", i - 1):
+                i += 2
+            else:
+                i += 1
+                strip = s.startswith("-", i)
+                i += 1 if strip else 0
+                self.skip = ("heredoc", strip)
+        elif i < self.n and s[i] in (">|&" if op == ">" else "&>"):
+            i += 1
+        self.i = i
+
+    def _end_word(self):
+        if self.buf is None:
+            return
+        w = _Word("".join(self.buf), self.start, self.i, self.lit)
+        self.buf = None
+        skip, self.skip = self.skip, None
+        if skip is None:
+            self.cur.append(w)
+        elif skip != "redir":
+            self.heredocs.append((w.text, skip[1]))
+
+    def _end_command(self):
+        self._end_word()
+        if self.cur:
+            self.commands.append(self.cur)
+        self.cur = []
+        self.skip = None
+
+    def _heredoc_bodies(self):
+        for delim, strip in self.heredocs:
+            while self.i < self.n:
+                nl = self.s.find("\n", self.i)
+                end = self.n if nl < 0 else nl
+                line = self.s[self.i:end]
+                self.i = end + 1
+                if (line.lstrip("\t") if strip else line) == delim:
+                    break
+        self.heredocs = []
+
+
+def _scan_plain(s):
+    """Whitespace splitting at the separators, ignoring quotes: for input the scanner doesn't follow.
+    Only words of plain characters count as literal."""
+    commands, cur = [], []
+    for m in re.finditer(r"\$\(|[;&|()\n`]|[^\s;&|()`]+", s):
+        t = m.group(0)
+        if t in ("$(", "{", "}") or t in ";&|()\n`":
+            if cur:
+                commands.append(cur)
+            cur = []
+        else:
+            cur.append(_Word(t, m.start(), m.end(), bool(_PLAIN_LITERAL.fullmatch(t))))
+    if cur:
+        commands.append(cur)
+    return _Parsed(commands, True if "(" in s and re.search(r"[^\s;&|()`$<>]\(", s) else _defines(commands))
+
+
+def _defines(commands):
+    for words in commands:
+        lead = _lead(words)
+        if lead < len(words) and words[lead].text in _SHELL_DEFS:
+            return True
+        if any(_PATH_SET.match(w.text) for w in words):
+            return True
+    return False
+
+
+def _lead(words):
+    """Index of the first word after leading reserved words."""
+    k = 0
+    while k < len(words) and words[k].text in _RESERVED:
+        k += 1
+    return k
+
+
+def _parse(command):
+    if "\x00" in command:
+        raise ValueError("NUL byte in a Bash command")
+    try:
+        return _Scanner(command).run()
+    except _Complex:
+        return _scan_plain(command)
+
+
+def _is_git(text):
+    return Path(text).name.casefold() in ("git", "git.exe")
+
+
+def _calls(parsed):
+    out = []
+    for words in parsed.commands:
+        for k, w in enumerate(words):
+            if not _is_git(w.text):
+                continue
+            j, globs = k + 1, []
+            while j < len(words) and words[j].text.startswith("-"):
+                globs.append(words[j].text)
+                j += 1
+                if globs[-1] in GIT_VALUE_GLOBALS and j < len(words):
+                    globs.append(words[j].text)
+                    j += 1
+            sub = words[j].text if j < len(words) else None
+            out.append(GitCall(globs, sub, [x.text for x in words[j + 1:]], words, k,
+                               j if sub is not None else None))
+    return out
+
+
+def _git_invocations(command):
+    """Every git invocation in a command: any word whose basename is `git`, wherever it is in a simple
+    command. Each is a GitCall with its global options, subcommand and arguments."""
+    return _calls(_parse(command))
 
 
 def _git_push_violation(config, command):
-    protected = {"main", "master", config.base_branch}
-    for toks in _segments(command):
-        # Skip leading env assignments and `git -C dir` style options.
-        i = 0
-        while i < len(toks) and re.match(r"^\w+=", toks[i]):
-            i += 1
-        if i >= len(toks) or Path(toks[i]).name != "git":
-            continue
-        rest = toks[i + 1:]
-        while rest and rest[0].startswith("-") and rest[0] != "--":
-            rest = rest[2:] if rest[0] in ("-C", "-c") else rest[1:]
-        if not rest or rest[0] != "push":
-            continue
-        args = rest[1:]
-        if any(a in ("-f", "--force", "--force-with-lease", "--force-if-includes", "--mirror", "--all")
-               or a.startswith("--force") for a in args):
-            return "Force pushes and pushing every branch are for people. Push only the task branch."
-        positional = [a for a in args if not a.startswith("-")]
-        for ref in positional[1:]:
-            if ref.startswith("+"):
-                return "Force pushes are for people. Push only the task branch."
-            dest = ref.split(":", 1)[-1].removeprefix("refs/heads/")
-            if dest in protected:
-                return f"Pushing to {dest} is for people. Push the task branch and open a pull request."
+    """Why a command's pushes fall outside the one allowed form, or None. Runs no git."""
+    parsed = _parse(command)
+    calls = _calls(parsed)
+    protected = {b.casefold() for b in hostcli.protected_branches(config)}
+    for call in calls:
+        if call.subcommand is not None and call.subcommand.casefold() == "push":
+            why = _push_form_violation(call, parsed.defines, protected)
+            if why:
+                return f"Push denied: {why}. {PUSH_FORM}"
+    if _unaccounted_push(command, calls):
+        return PUSH_FALLBACK + PUSH_FORM
     return None
+
+
+def _push_form_violation(call, defines, protected):
+    """R2: `git [-C <path>]… push [opts] <remote> <src>:<dst> [<src>:<dst>…]`, run directly."""
+    words = call.words
+    if defines:
+        return ("the command also defines a function or alias, or changes PATH, the command hash or shell "
+                "options, so the hook can't tell what `git` runs; push in a command of its own")
+    lead = _lead(words)
+    if lead != call.at:
+        return (f"`{words[lead].text}` comes before `git`; run the push as a command of its own, with nothing "
+                "before `git` (no wrappers, assignments or xargs, which can change what runs)")
+    if not all(w.literal for w in words[call.at:]):
+        return ("it uses shell expansion or escapes (`$`, globs, braces, `~`, backslashes), so the hook can't "
+                "tell what git receives; write every word out")
+    g = call.globals
+    k = 0
+    while k < len(g):
+        if g[k] == "-C" and k + 1 < len(g):
+            k += 2
+            continue
+        if g[k] == "-c":
+            key, _, value = (g[k + 1] if k + 1 < len(g) else "<key>=<value>").partition("=")
+            return (f"`-c` changes git's config for this push, and `-C <path>` is the only global option "
+                    f"allowed; if you need the setting, set it once with `git config {key} {value or 'true'}` "
+                    "(settings that redirect pushes are refused), then push with the explicit "
+                    "`refs/heads/B:refs/heads/B` form below")
+        return f"the global option `{g[k]}` isn't allowed on a push (only `-C <path>` is)"
+    if call.subcommand != "push":
+        return f"`{call.subcommand}` isn't spelled `push`"
+    positional = []
+    for a in call.args:
+        if a.startswith("-"):
+            if a not in PUSH_OPTS:
+                return f"the option `{a}` isn't allowed (no other options, clusters or abbreviations)"
+        else:
+            positional.append(a)
+    if len(positional) < 2:
+        return "it names no `<remote> <src>:<dst>`, so git picks the destination from config"
+    for ref in positional[1:]:
+        why = _refspec_violation(ref, protected)
+        if why:
+            return why
+    return None
+
+
+def _refspec_violation(ref, protected):
+    if ref.startswith("+"):
+        return f"`{ref}` forces the push (leading `+`)"
+    if "*" in ref:
+        return f"`{ref}` is a wildcard refspec"
+    if ref.startswith("^"):
+        return f"`{ref}` is a negative refspec"
+    if ":" not in ref:
+        return f"`{ref}` has no explicit `:<dst>`, so git picks the destination from config"
+    src, _, dst = ref.rpartition(":")
+    if not src:
+        return f"`{ref}` has no source: it deletes a branch, or pushes every matching branch"
+    if not dst:
+        return f"`{ref}` has no destination"
+    for name in {hostcli._branch_name(dst), hostcli._branch_name(dst.casefold())}:
+        if name.casefold() in ("head", "@"):
+            return f"`{ref}` pushes to `{name}`; name the task branch"
+        if name.casefold() in protected:
+            return f"`{ref}` pushes to `{name}`, a protected branch; that's for people, through a pull request"
+    return None
+
+
+def _raw_words(command):
+    """R4's words: delete quotes and backslashes, split on whitespace and `;&|()<>{}$=` and the
+    backtick. Each is (text, start, end), with its span in the original command."""
+    out, cur = [], []
+    for i, ch in enumerate(command):
+        if ch in "'\"\\":
+            continue
+        if ch.isspace() or ch in _RAW_SPLIT:
+            if cur:
+                out.append(("".join(c for _, c in cur), cur[0][0], cur[-1][0] + 1))
+            cur = []
+        else:
+            cur.append((i, ch))
+    if cur:
+        out.append(("".join(c for _, c in cur), cur[0][0], cur[-1][0] + 1))
+    return out
+
+
+def _message_words(call):
+    """The -m/--message values of a `git commit` or `git tag` (also -m<msg>, --message=<msg>, -am <msg>)."""
+    words, k, out = call.words, call.sub_at + 1, []
+    while k < len(words):
+        t = words[k].text
+        if t == "--":
+            break
+        if t in ("-m", "--message") or re.fullmatch(r"-[A-Za-z]*m", t):
+            if k + 1 < len(words):
+                out.append(words[k + 1])
+            k += 2
+            continue
+        if t.startswith("--message=") or re.match(r"-[A-Za-z]*m.", t):
+            out.append(words[k])
+        k += 1
+    return out
+
+
+def _unaccounted_push(command, calls):
+    """R4: whether a `push` word after the first `git` word is neither a parsed push's subcommand nor
+    inside a literal -m/--message value of a parsed `git commit` or `git tag`."""
+    words = _raw_words(command)
+    first = next((k for k, w in enumerate(words) if _is_git(w[0])), None)
+    if first is None:
+        return False
+    pushes = [w for w in words[first + 1:] if w[0].casefold() == "push"]
+    if not pushes:
+        return False
+    spans = []
+    for c in calls:
+        if c.sub_at is None:
+            continue
+        if c.subcommand.casefold() == "push":
+            spans.append(c.words[c.sub_at])
+        elif c.subcommand in ("commit", "tag"):
+            spans.extend(w for w in _message_words(c) if w.literal)
+    return any(not any(s.start <= a and b <= s.end for s in spans) for _, a, b in pushes)
 
 
 def _new_text(tool, tin):
