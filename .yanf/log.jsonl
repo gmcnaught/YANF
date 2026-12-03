@@ -115,3 +115,4 @@
 {"ts": "2026-12-03T00:57:31Z", "actor": "Claude", "event": "review", "ref": "T-009", "result": "FAIL"}
 {"ts": "2026-12-03T00:57:31Z", "actor": "Claude", "event": "advance", "ref": "T-009", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
 {"ts": "2026-12-03T00:58:14Z", "actor": "Claude", "event": "risk-set", "ref": "T-009", "before": {"impact": "medium", "likelihood": "medium", "risk": "medium"}, "after": {"impact": "high", "likelihood": "medium", "risk": "high"}, "why": "Widens what the conductor does without a prompt: it now runs yanf forge restack, which pushes merge commits to other tasks' branches and moves tasks to done. A person must approve that permission change (CLAUDE.md, design \u00a711.1)."}
+{"ts": "2026-12-03T01:01:12Z", "actor": "Claude", "event": "review", "ref": "T-012", "result": "PASS"}
