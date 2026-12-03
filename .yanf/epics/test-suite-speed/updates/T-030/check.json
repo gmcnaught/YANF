@@ -1,8 +1,8 @@
 {
   "suite": "default",
-  "ran_at": "2026-12-03T21:44:18Z",
+  "ran_at": "2026-12-03T22:04:36Z",
   "ok": true,
-  "total_seconds": 65.0,
+  "total_seconds": 75.28,
   "budget_seconds": 120,
   "over_budget": false,
   "checks": [
@@ -25,11 +25,11 @@
       "command": "python3 -m unittest discover -s tests",
       "ok": true,
       "exit_code": 0,
-      "seconds": 64.79
+      "seconds": 75.06
     }
   ],
   "cwd": "/home/user/yanf/.yanf/worktrees/T-030",
-  "head": "e9d2a103dbc895b107a125b4075aa5b0d6c7cc83e900775c26c65c88509e627a",
+  "head": "5ae5f7aa17a38f473ee01ae41914d6a204dd30a8b51c2fb6d9711de0b29bfaea",
   "branch": "yanf/test-suite-speed/T-030",
   "clean": true
 }
