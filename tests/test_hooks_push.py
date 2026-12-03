@@ -54,6 +54,11 @@ ALLOWED = [
     "cat <<'EOF'\nit's text\nEOF\ngit status",
     "grep -n push docs/cli.md",
     "echo git",
+    # Everyday commands.
+    'git -C "$wt" diff a...HEAD',
+    "git -C .yanf/worktrees/T-013 log --oneline",
+    "git status && git diff --stat",
+    'for f in *.py; do git add "$f"; done',
 ]
 
 DENIED_PUSH = {
@@ -221,11 +226,14 @@ class PushHookCase(ProjectTest):
     pre = test_hooks.HookTest.pre
     bash = test_hooks.HookTest.bash
 
+    base = "develop"
+
     def setUp(self):
         super().setUp()
         self.set_feedback('test = "true"')
-        cfg = self.tmp / "yanf.toml"
-        cfg.write_text(cfg.read_text() + '\n[git]\nbase = "develop"\n')
+        if self.base:
+            cfg = self.tmp / "yanf.toml"
+            cfg.write_text(cfg.read_text() + f'\n[git]\nbase = "{self.base}"\n')
         self.approved_prd()
         self.ok("new", "epic", "login")
         self.ok("new", "task", "login", "Model", "--scope", "src/models/**,tests/*.py")
@@ -341,9 +349,14 @@ class FailClosedTest(PushHookCase):
         self.assertEqual(self.decide("echo '{}' > .yanf/epics/login/updates/T-001/check.json")[0], "deny")
         self.assertEqual(self.decide("git status > .yanf/epics/login/updates/T-001/check.json")[0], "deny")
 
+    def expected(self):
+        out = {c: "allow" for c in ALLOWED}
+        out.update({c: "deny" for c in DENIED})
+        return out
+
     def test_hook_runs_no_git(self):
-        expected = {c: "allow" for c in ALLOWED}
-        expected.update({c: "deny" for c in DENIED})
+        expected = self.expected()
+        self.assertEqual({c: self.decide(c)[0] for c in expected}, expected)  # without the patch, too
         real = hooks._git_push_violation
         calls = []
 
@@ -363,6 +376,34 @@ class FailClosedTest(PushHookCase):
             for command, decision in expected.items():
                 with self.subTest(command=command):
                     self.assertEqual(self.decide(command)[0], decision)
+
+
+def _pushes(command):
+    return any((c.subcommand or "").casefold() == "push" for c in hooks._git_invocations(command))
+
+
+class NoBaseBranchTest(FailClosedTest):
+    """Without `[git] base` the hook would need git to find the base branch. It runs none: pushes
+    fail closed, naming the setting, and every other command is decided as before."""
+
+    base = None
+
+    def expected(self):
+        out = super().expected()
+        out.update({c: "deny" for c in ALLOWED if _pushes(c)})
+        return out
+
+    def test_allowed_push_needs_the_base_branch_set(self):
+        self.assertTrue([c for c in ALLOWED if _pushes(c)])
+        for command in ALLOWED:
+            with self.subTest(command=command):
+                decision, reason = self.decide(command)
+                if _pushes(command):
+                    self.assertEqual(decision, "deny")
+                    self.assertIn("[git] base", reason)
+                    self.assertIn(FORM, reason)
+                else:
+                    self.assertEqual(decision, "allow")
 
 
 def _git(cwd, *args, env=None):

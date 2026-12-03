@@ -10,7 +10,9 @@ returns the JSON Claude Code expects, or None to allow.
                         no force and no other option; every git invocation is
                         found (after wrappers, in subshells and substitutions),
                         and a `push` word after `git` that isn't such a push
-                        or a commit/tag message denies the command. With chat
+                        or a commit/tag message denies the command. The base
+                        branch comes from `[git] base` only (the hook runs no
+                        git); without it every push is denied. With chat
                         approvals on, the main conversation may record a
                         person's chat approval (--via chat --as --quote);
                         subagents never can. Nobody writes verify evidence
@@ -41,6 +43,7 @@ import os
 import re
 import traceback
 from pathlib import Path
+from types import SimpleNamespace
 from typing import NamedTuple
 
 from .artifacts import Repo
@@ -566,10 +569,15 @@ def _git_push_violation(config, command):
     """Why a command's pushes fall outside the one allowed form, or None. Runs no git."""
     parsed = _parse(command)
     calls = _calls(parsed)
-    protected = {b.casefold() for b in hostcli.protected_branches(config)}
+    # The base branch from yanf.toml only: config.base_branch would ask git when it isn't set.
+    base = (config.raw.get("git") or {}).get("base")
+    protected = {b.casefold() for b in hostcli.protected_branches(SimpleNamespace(base_branch=base or "main"))}
     for call in calls:
         if call.subcommand is not None and call.subcommand.casefold() == "push":
             why = _push_form_violation(call, parsed.defines, protected)
+            if not why and not base:
+                why = ("the base branch isn't set (`[git] base` in yanf.toml), and the hook runs no git to find "
+                       "it, so it can't tell whether this push reaches it; ask a person to set `[git] base`")
             if why:
                 return f"Push denied: {why}. {PUSH_FORM}"
     if _unaccounted_push(command, calls):
