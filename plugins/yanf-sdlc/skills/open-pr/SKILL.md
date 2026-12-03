@@ -10,11 +10,11 @@ allowed-tools: Bash(yanf *)
 Task: `$ARGUMENTS`.
 
 `yanf forge open` does all of it: checks the PASS verify report, the risk
-floors and a clean worktree, pushes the task branch (only that branch, never
-forced), opens the pull request against the task's stack base with the
+floors and a clean worktree, pushes the task branch (never forced; with
+native stacking, also the branches of the in-pr tasks below it), opens the pull request against the task's stack base with the
 `yanf packet` body (or records the one already open for the branch), saves
 `pr` and moves the task to `in-pr`. You don't push or call `gh` / `glab`
-yourself; this skill can't, and the hooks deny merges and force pushes.
+yourself: you don't, and must not. The hooks deny merges and force pushes.
 
 1. `yanf forge open T-NNN --json`
 2. If `ok` is true, report from `data` and stop:

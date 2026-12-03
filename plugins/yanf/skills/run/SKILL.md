@@ -60,14 +60,21 @@ which can unblock builds. With a ref argument, check only that ref; with
 4. `restack-conflict` items already in `yanf inbox` wait on the person the
    same way; show their action, don't restack for them.
 
-**Push reach.** Your `Bash(yanf *)` permission lets `yanf forge open` and
-`yanf forge restack` push without a prompt, and restack pushes merge commits
-to other tasks' branches (the dependents of the merged task). Run restack
-only after `yanf forge status` reports that task's pull request `merged`.
-Every push goes through hostcli's guard: a task's own branch, to `origin`'s
-single URL, never forced, never the base branch or a protected branch.
-Restack only merges, and aborts without pushing on a conflict. You never run
-`git push` yourself.
+**Push reach.** Your `Bash(yanf *)` permission lets these run without a
+prompt:
+- `yanf forge restack` pushes merge commits to other tasks' branches (the
+  dependents of the merged task), retargets their pull requests, and moves
+  the merged task to `done`.
+- `yanf forge open` pushes the task's branch. With native stacking it also
+  pushes the branches of the in-pr tasks below it in the stack, then runs
+  `gh stack submit`, which can push from inside `gh`. YANF only detects such
+  a push afterwards (by comparing the remote's refs, as `needs-person`); it
+  can't prevent it.
+
+YANF's own pushes are never forced and never go to the base branch, and
+restack only merges, aborting without pushing on a conflict. Run restack only
+after `yanf forge status` reports that task's pull request `merged`. You never
+run `git push` yourself.
 
 ## 3. Loop
 
