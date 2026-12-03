@@ -2,10 +2,14 @@
 
 Every case runs through `hooks.handle` in a project whose base branch is
 `develop`, as the main conversation and as the implementer, with the same
-decision for both. The oracle test checks against git itself that each denied
-push it can run would really update `main` or `develop`.
+decision for both. The push check doesn't read the caller, so the case tables
+run as the main conversation only, except for the AGREE cases; the
+`test_hook_runs_no_git` pass without git still runs every case as both. The
+oracle test checks against git itself that each denied push it can run would
+really update `main` or `develop`.
 """
 
+import contextlib
 import os
 import re
 import shutil
@@ -320,6 +324,11 @@ DENIED_FALLBACK = [
 
 DENIED = [c for cases in DENIED_PUSH.values() for c in cases] + DENIED_FALLBACK
 
+# Cases that run as both callers inside main_caller_only() (PRD test-suite-speed R11): the first case of
+# each table and DENIED_PUSH group, and a command that isn't git. A rule that starts reading the caller
+# fails on one of them.
+AGREE = {ALLOWED[0], "ls", DENIED_FALLBACK[0], *(cases[0] for cases in DENIED_PUSH.values())}
+
 # Denied cases git can't run, or that don't reach `main` or `develop`, with why they're denied.
 ORACLE_SKIP = {
     **{c: "runs git output as code; no push of its own here" for c in [
@@ -444,6 +453,8 @@ class PushHookCase(ProjectTest):
     bash = test_hooks.HookTest.bash
 
     base = "develop"
+    agree = AGREE
+    one_caller = False
     init = False  # the template is an initialized project
 
     def setUp(self):
@@ -464,11 +475,23 @@ class PushHookCase(ProjectTest):
         return spec["permissionDecision"], spec["permissionDecisionReason"]
 
     def decide(self, command):
-        """The decision and reason, after checking both callers agree."""
+        """The decision and reason, after checking both callers agree (inside main_caller_only(),
+        as the main conversation only unless the command is in `agree`)."""
         main = self.run_bash(command)
-        sub = self.run_bash(command, IMPL)
-        self.assertEqual(main, sub, command)
+        if not self.one_caller or command in self.agree:
+            sub = self.run_bash(command, IMPL)
+            self.assertEqual(main, sub, command)
         return main
+
+    @contextlib.contextmanager
+    def main_caller_only(self):
+        """Run decide() as the main conversation only, except for the `agree` cases. For loops over a
+        case table whose rule doesn't read the caller; each case costs a hook call, and git, per caller."""
+        self.one_caller = True
+        try:
+            yield
+        finally:
+            self.one_caller = False
 
     @property
     def errors_log(self):
@@ -481,28 +504,31 @@ class AllowListTest(PushHookCase):
         self.assertEqual(Config.load(self.tmp).base_branch, "develop")
 
     def test_allowed(self):
-        for command in ALLOWED:
-            with self.subTest(command=command):
-                self.assertEqual(self.decide(command), ("allow", ""))
+        with self.main_caller_only():
+            for command in ALLOWED:
+                with self.subTest(command=command):
+                    self.assertEqual(self.decide(command), ("allow", ""))
 
     def test_denied_pushes_show_the_allowed_form(self):
-        for group, cases in DENIED_PUSH.items():
-            for command in cases:
-                with self.subTest(group=group, command=command):
-                    decision, reason = self.decide(command)
-                    self.assertEqual(decision, "deny")
-                    self.assertIn(FORM, reason)
-                    self.assertIn("yanf forge open", reason)
+        with self.main_caller_only():
+            for group, cases in DENIED_PUSH.items():
+                for command in cases:
+                    with self.subTest(group=group, command=command):
+                        decision, reason = self.decide(command)
+                        self.assertEqual(decision, "deny")
+                        self.assertIn(FORM, reason)
+                        self.assertIn("yanf forge open", reason)
 
     def test_fallback_denies_and_says_how_to_get_around_it(self):
-        for command in DENIED_FALLBACK:
-            with self.subTest(command=command):
-                decision, reason = self.decide(command)
-                self.assertEqual(decision, "deny")
-                self.assertIn("Grep tool", reason)
-                self.assertIn("git commit -F", reason)
-                self.assertIn("rephrase", reason)
-                self.assertIn(FORM, reason)
+        with self.main_caller_only():
+            for command in DENIED_FALLBACK:
+                with self.subTest(command=command):
+                    decision, reason = self.decide(command)
+                    self.assertEqual(decision, "deny")
+                    self.assertIn("Grep tool", reason)
+                    self.assertIn("git commit -F", reason)
+                    self.assertIn("rephrase", reason)
+                    self.assertIn(FORM, reason)
 
     def test_dash_c_reason_gives_the_config_route(self):
         _, reason = self.decide("git -c push.negotiate=true push origin a:a")
@@ -617,7 +643,10 @@ class FailClosedTest(PushHookCase):
 
     def test_hook_runs_no_git(self):
         expected = self.expected()
-        self.assertEqual({c: self.decide(c)[0] for c in expected}, expected)  # without the patch, too
+        # Without the patch, too. Git runs in this pass, so only the AGREE cases run as both callers;
+        # the pass without git below runs every case as both.
+        with self.main_caller_only():
+            self.assertEqual({c: self.decide(c)[0] for c in expected}, expected)  # without the patch, too
         real = hooks._git_push_violation
         calls = []
 
@@ -657,15 +686,16 @@ class NoBaseBranchTest(FailClosedTest):
 
     def test_allowed_push_needs_the_base_branch_set(self):
         self.assertTrue([c for c in ALLOWED if _pushes(c)])
-        for command in ALLOWED:
-            with self.subTest(command=command):
-                decision, reason = self.decide(command)
-                if _pushes(command):
-                    self.assertEqual(decision, "deny")
-                    self.assertIn("[git] base", reason)
-                    self.assertIn(FORM, reason)
-                else:
-                    self.assertEqual(decision, "allow")
+        with self.main_caller_only():
+            for command in ALLOWED:
+                with self.subTest(command=command):
+                    decision, reason = self.decide(command)
+                    if _pushes(command):
+                        self.assertEqual(decision, "deny")
+                        self.assertIn("[git] base", reason)
+                        self.assertIn(FORM, reason)
+                    else:
+                        self.assertEqual(decision, "allow")
 
 
 def _git(cwd, *args, env=None):
