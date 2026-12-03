@@ -130,8 +130,7 @@ class OpenProject(ProjectTest):
         return Repo(Config.load(self.tmp)).get(ref)
 
     def all_calls(self):
-        lines = (self.hosts.dir / "calls.jsonl").read_text().splitlines()
-        return [[c["cli"], *c["argv"]] for c in map(json.loads, lines)]
+        return self.hosts.all_calls()
 
     def host_calls(self):
         return [c for c in self.all_calls() if c[0] in ("gh", "glab")]
