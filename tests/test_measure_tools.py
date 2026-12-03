@@ -9,6 +9,7 @@ import io
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import coverage_diff
 import timings
@@ -94,9 +95,212 @@ class TimingsBudgetTest(unittest.TestCase):
         path = self.write('[feedback]\nbudget_seconds = 120\ntest = "x"\n')
         self.assertEqual(timings.read_budget(path), 120)
 
-    def test_missing_budget_or_file_is_none(self):
-        self.assertIsNone(timings.read_budget(self.write("[pm]\nx = 1\n")))
-        self.assertIsNone(timings.read_budget(Path(tempfile.gettempdir()) / "no-such-yanf.toml"))
+    def test_float_budget_is_read(self):
+        self.assertEqual(timings.read_budget(self.write("[feedback]\nbudget_seconds = 90.5\n")), 90.5)
+
+    def assertConfigError(self, path, *words):
+        with self.assertRaises(timings.ConfigError) as raised:
+            timings.read_budget(path)
+        message = str(raised.exception)
+        self.assertNotIn("\n", message)
+        self.assertIn(str(path), message)
+        for word in words:
+            self.assertIn(word, message)
+
+    def test_missing_file_is_an_error(self):
+        path = Path(self.write("")).parent / "no-such-yanf.toml"
+        self.assertConfigError(path, "no such file")
+
+    def test_unreadable_file_is_an_error(self):
+        directory = Path(self.write("")).parent / "yanf.toml.d"
+        directory.mkdir()
+        self.assertConfigError(directory, "can't read")
+
+    def test_malformed_toml_is_an_error(self):
+        self.assertConfigError(self.write("[feedback\nbudget_seconds = 120\n"), "malformed TOML")
+
+    def test_non_utf8_file_is_malformed(self):
+        path = self.write("")
+        path.write_bytes(b"[feedback]\nbudget_seconds = 120 # \xff\n")
+        self.assertConfigError(path, "malformed TOML")
+
+    def test_missing_feedback_table_is_an_error(self):
+        self.assertConfigError(self.write("[pm]\nx = 1\n"), "[feedback]")
+
+    def test_feedback_that_is_not_a_table_is_an_error(self):
+        self.assertConfigError(self.write("feedback = 3\n"), "[feedback]")
+
+    def test_missing_budget_is_an_error(self):
+        self.assertConfigError(self.write('[feedback]\ntest = "x"\n'), "budget_seconds", "not set")
+
+    def test_non_numeric_budget_is_an_error(self):
+        for value in ('"120"', "true", "[120]"):
+            with self.subTest(value=value):
+                self.assertConfigError(self.write(f"[feedback]\nbudget_seconds = {value}\n"),
+                                       "budget_seconds", "not a number")
+
+    def test_budget_of_zero_or_less_is_an_error(self):
+        for value in ("0", "0.0", "-5", "nan"):
+            with self.subTest(value=value):
+                self.assertConfigError(self.write(f"[feedback]\nbudget_seconds = {value}\n"),
+                                       "budget_seconds", "greater than 0")
+
+
+class TimingsThresholdTest(unittest.TestCase):
+    """The 50% line (R10): exactly half the budget passes, just over fails."""
+
+    def test_exactly_half_the_budget_passes(self):
+        self.assertFalse(timings.over_budget(60.0, 120))
+
+    def test_just_over_half_the_budget_fails(self):
+        self.assertTrue(timings.over_budget(60.001, 120))
+
+    def test_under_half_passes(self):
+        self.assertFalse(timings.over_budget(12.0, 120))
+
+    def test_no_budget_never_fails(self):
+        self.assertFalse(timings.over_budget(10_000.0, None))
+
+    def test_share_is_half(self):
+        self.assertEqual(timings.BUDGET_SHARE, 0.5)
+
+    def test_exit_code_counts_the_budget(self):
+        class Sample(unittest.TestCase):
+            def test_pass(self):
+                pass
+
+        result, _ = timings.run(unittest.TestLoader().loadTestsFromTestCase(Sample))
+        self.assertEqual(timings.exit_code(result, wall=60.0, budget=120), 0)
+        self.assertEqual(timings.exit_code(result, wall=60.5, budget=120), 1)
+        self.assertEqual(timings.exit_code(result, wall=60.5, budget=None), 0)
+
+    def test_failing_test_exits_one_under_budget(self):
+        class Sample(unittest.TestCase):
+            def test_fail(self):
+                self.fail("scratch")
+
+        result, _ = timings.run(unittest.TestLoader().loadTestsFromTestCase(Sample))
+        self.assertEqual(timings.exit_code(result, wall=1.0, budget=120), 1)
+
+    def test_over_budget_message_names_the_slowest_files(self):
+        text = timings.format_over_budget(TimingsAggregationTest.TIMES, wall=70.0, budget=120)
+        self.assertIn("OVER BUDGET", text)
+        self.assertIn("70.0s", text)
+        self.assertIn("budget_seconds = 120", text)
+        self.assertIn("60s", text)
+        lines = text.splitlines()
+        files = [line.split()[-1] for line in lines[lines.index("slowest files:") + 1:]]
+        self.assertEqual(files, ["test_a", "test_b", "pkg.test_c"])
+
+
+class TimingsMainTest(unittest.TestCase):
+    """main() on a tiny stand-in suite, with the budget read from a scratch yanf.toml."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.dir = Path(d.name)
+
+    def config(self, budget):
+        path = self.dir / "yanf.toml"
+        path.write_text(f'[feedback]\nbudget_seconds = {budget}\ntest = "x"\n')
+        return path
+
+    def run_main(self, argv, wall=1.0):
+        class Sample(unittest.TestCase):
+            def test_pass(self):
+                pass
+
+        suite = unittest.TestLoader().loadTestsFromTestCase(Sample)
+        clock = iter([100.0, 100.0 + wall])
+        out = io.StringIO()
+        with mock.patch.object(timings, "prepare"), \
+                mock.patch.object(timings, "load_suite", return_value=suite), \
+                contextlib.redirect_stdout(out):
+            code = timings.main(argv, clock=lambda: next(clock))
+        return code, out.getvalue()
+
+    def test_budget_comes_from_config(self):
+        code, out = self.run_main(["--config", str(self.config(7))], wall=1.0)
+        self.assertEqual(code, 0)
+        self.assertIn("budget_seconds = 7", out)
+        self.assertNotIn("OVER BUDGET", out)
+
+    def test_config_below_twice_the_wall_time_exits_one(self):
+        code, out = self.run_main(["--config", str(self.config(9))], wall=5.0)
+        self.assertEqual(code, 1)
+        self.assertIn("OVER BUDGET", out)
+        self.assertIn("slowest files:", out)
+
+    def test_exactly_twice_the_wall_time_exits_zero(self):
+        code, out = self.run_main(["--config", str(self.config(10))], wall=5.0)
+        self.assertEqual(code, 0)
+        self.assertNotIn("OVER BUDGET", out)
+
+    def test_default_config_is_the_repo_yanf_toml(self):
+        self.assertEqual(timings.TOML, Path(timings.__file__).resolve().parent.parent / "yanf.toml")
+        code, out = self.run_main([], wall=1.0)
+        self.assertEqual(code, 0)
+        self.assertIn(f"budget_seconds = {timings.read_budget()}", out)
+
+    def test_bad_config_exits_two_before_running_tests(self):
+        cases = {
+            "missing": self.dir / "missing.toml",
+            "malformed": "[feedback\n",
+            "no budget": '[feedback]\ntest = "x"\n',
+            "not a number": '[feedback]\nbudget_seconds = "fast"\n',
+            "zero": "[feedback]\nbudget_seconds = 0\n",
+            "negative": "[feedback]\nbudget_seconds = -1\n",
+        }
+        for name, content in cases.items():
+            with self.subTest(case=name):
+                if isinstance(content, Path):
+                    path = content
+                else:
+                    path = self.dir / "bad.toml"
+                    path.write_text(content)
+                out, err = io.StringIO(), io.StringIO()
+                with mock.patch.object(timings, "prepare") as prepare, \
+                        mock.patch.object(timings, "load_suite") as load_suite, \
+                        contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = timings.main(["--config", str(path)])
+                self.assertEqual(code, 2)
+                self.assertEqual(out.getvalue(), "")
+                self.assertEqual(len(err.getvalue().splitlines()), 1)
+                self.assertIn(str(path), err.getvalue())
+                load_suite.assert_not_called()
+                prepare.assert_not_called()
+
+    def test_append_needs_save(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as raised:
+            timings.main(["--append"])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("--save", err.getvalue())
+
+
+class TimingsSaveTest(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.path = Path(d.name) / "sub" / "timings.txt"
+
+    def test_save_replaces(self):
+        timings.save_table(self.path, "old\n")
+        timings.save_table(self.path, "new\n")
+        self.assertEqual(self.path.read_text(), "new\n")
+
+    def test_append_keeps_what_is_there_unchanged(self):
+        before = "# yanf-timings sha=a\nT 1.000 x\n"
+        timings.save_table(self.path, before)
+        timings.save_table(self.path, "# yanf-timings sha=b\nT 0.500 x\n", append=True)
+        text = self.path.read_text()
+        self.assertTrue(text.startswith(before))
+        self.assertEqual(text, before + "\n# yanf-timings sha=b\nT 0.500 x\n")
+
+    def test_append_to_missing_file_writes_it(self):
+        timings.save_table(self.path, "T 1.000 x\n", append=True)
+        self.assertEqual(self.path.read_text(), "T 1.000 x\n")
 
 
 class TimingsResultTest(unittest.TestCase):
