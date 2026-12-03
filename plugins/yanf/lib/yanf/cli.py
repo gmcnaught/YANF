@@ -359,10 +359,19 @@ def cmd_check(args):
         cwd = str(repo.config.worktree_for(task.ref))  # check the task's code, wherever yanf is run from
     if cwd is None:
         cwd = str(repo.config.work_dir)
+    # Task evidence (R11): what was checked, read before the run in the directory it runs in.
+    state = None
+    if task is not None:
+        state = {"head": None, "branch": None, "clean": None}
+        if worktree_mod.is_git_project(repo.config):
+            state = worktree_mod.head_state(cwd)
     rep = check_mod.run(repo.config, suite=args.suite, only=as_list(args.only) or None, cwd=cwd)
     rep["cwd"] = cwd
     saved = None
     if task is not None:
+        if state["head"] is not None and worktree_mod.head_sha(cwd) != state["head"]:
+            state["head"] = None  # HEAD moved during the run: no single commit was checked
+        rep.update(state)
         saved = _rel(repo, check_mod.save_for_task(repo, task, rep))
         rep["saved_to"] = saved
 

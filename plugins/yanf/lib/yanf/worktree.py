@@ -56,6 +56,37 @@ def is_clean(path):
     return _git(path, "status", "--porcelain", check=False).stdout.strip() == ""
 
 
+def is_git_project(config):
+    """True when the project root is a git checkout (a worktree's `.git` is a file)."""
+    return (config.root / ".git").exists()
+
+
+def head_sha(path):
+    """The full sha of HEAD in `path`, or None (no commits yet, not a repo, no git)."""
+    try:
+        p = _git(path, "rev-parse", "--verify", "-q", "HEAD", check=False)
+    except OSError:
+        return None
+    sha = p.stdout.strip()
+    return sha if p.returncode == 0 and sha else None
+
+
+def head_state(path):
+    """What is checked out in `path`: {"head", "branch", "clean"}.
+
+    `branch` is None when HEAD is detached. Any field git can't answer is None.
+    """
+    head = head_sha(path)
+    try:
+        b = _git(path, "symbolic-ref", "--short", "-q", "HEAD", check=False)
+        branch = b.stdout.strip() if b.returncode == 0 else ""
+        s = _git(path, "status", "--porcelain", check=False)
+        clean = s.stdout.strip() == "" if s.returncode == 0 else None
+    except OSError:
+        return {"head": None, "branch": None, "clean": None}
+    return {"head": head, "branch": branch or None, "clean": clean}
+
+
 def remove(config, task):
     """Remove a task's worktree if it has no uncommitted changes. The branch is kept."""
     path = config.worktree_for(task.ref)
