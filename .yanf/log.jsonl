@@ -205,3 +205,5 @@
 {"ts": "2026-12-03T05:01:34Z", "actor": "Claude", "event": "advance", "ref": "T-013", "frm": "in-verify", "to": "in-progress", "why": "fixing harness findings"}
 {"ts": "2026-12-03T05:04:12Z", "actor": "Claude", "event": "advance", "ref": "T-013", "frm": "in-progress", "to": "in-verify", "why": "Harness findings fixed test-first: unquoted git gate, name()/eval defines, fallback drops line continuations, non-literal subcommand denied, reftable fails closed, symlinked gitdir tested, git merge -m exempt. yanf check passes."}
 {"ts": "2026-12-03T05:06:11Z", "actor": "Claude", "event": "review", "ref": "T-019", "result": "PASS"}
+{"ts": "2026-12-03T05:11:39Z", "actor": "Claude", "event": "review", "ref": "T-013", "result": "FAIL"}
+{"ts": "2026-12-03T05:11:39Z", "actor": "Claude", "event": "advance", "ref": "T-013", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
