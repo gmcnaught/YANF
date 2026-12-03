@@ -325,7 +325,7 @@ PUSH_OPTS = frozenset({"-u", "--set-upstream", "-n", "--dry-run", "-v", "--verbo
                        "--porcelain", "--no-follow-tags", "--no-recurse-submodules"})
 # git's global options that take the next word as their value.
 GIT_VALUE_GLOBALS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env",
-                               "--exec-path", "--super-prefix"})
+                               "--exec-path", "--super-prefix", "--attr-source"})
 # Reserved words that may start a command without changing the command after them.
 _RESERVED = frozenset({"!", "if", "then", "else", "elif", "do", "while", "until", "time"})
 # Commands that change what a later `git` runs: functions, aliases, the command hash, sourced files.
@@ -699,6 +699,10 @@ def _git_push_violation(config, command):
                 "here-document), so text in it, like a commit message, could run as a push. Run git and the "
                 f"shell separately, or read the output with the Read tool. {PUSH_FORM}")
     for call in calls:
+        unknown = _unknown_global(call.globals)
+        if unknown:
+            return (f"Git command denied: `{unknown}` isn't a global option the hook knows, so it can't tell "
+                    f"where git's subcommand starts; put options after the subcommand. {PUSH_FORM}")
         if call.subcommand is not None and call.subcommand not in GIT_BUILTINS:
             return (f"Git command denied: `git {call.subcommand}` isn't one of git's builtin commands: aliases "
                     "and external git commands (`git-<name>` programs, git's own scripts) aren't allowed for "
@@ -1035,7 +1039,6 @@ _CD_GIT = re.compile(r"\b(?:cd|pushd)\s+[^;&|\n]*\.git\b")
 _CONFIG_PATHS = ("/r/.git/config", "/r/.git/config.worktree", "/r/.git/worktrees/w/config.worktree",
                  "/r/w.git/config", "/r/.git", "/h/.gitconfig", "/etc/gitconfig", "/h/.config/git/config")
 _GLOB = set("*?[")
-_SHELL_VALUE = re.compile(r"\$\{[^}]*\}?|\$\([^)]*\)?|\$(?:\w+|[@*#?$!-])?")
 _DECLARERS = frozenset({"export", "declare", "typeset", "local", "readonly", "read"})
 # `git --list-cmds=builtins` from git 2.43. The hook runs no git, so this is a snapshot.
 GIT_BUILTINS = frozenset("""
@@ -1075,6 +1078,28 @@ def _bare(text):
     return re.sub(r"['\"\\]", "", text)
 
 
+# git 2.43's global options without a value (GIT_VALUE_GLOBALS take one, also as `--opt=<value>`).
+GIT_FLAG_GLOBALS = frozenset({"-v", "--version", "-h", "--help", "-p", "--paginate", "-P", "--no-pager",
+                              "--bare", "--no-replace-objects", "--no-lazy-fetch", "--no-optional-locks",
+                              "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs",
+                              "--icase-pathspecs", "--html-path", "--man-path", "--info-path"})
+_GLOBAL_EQ = tuple(f"{o}=" for o in GIT_VALUE_GLOBALS if o.startswith("--")) + ("--list-cmds=",)
+
+
+def _unknown_global(globals_):
+    """The first global option before git's subcommand the hook doesn't know, or None."""
+    k = 0
+    while k < len(globals_):
+        g = globals_[k]
+        if g in GIT_VALUE_GLOBALS:
+            k += 2
+            continue
+        if g not in GIT_FLAG_GLOBALS and not g.startswith(_GLOBAL_EQ):
+            return g
+        k += 1
+    return None
+
+
 def _parse_or_plain(command):
     try:
         return _parse(command)
@@ -1088,7 +1113,63 @@ def _shell_writes_git_config(command, parsed):
     targets = list(_redirect_targets(command)) + _writer_targets(parsed)
     if _CODE_WRITER.search(command):
         targets += _PATH_MENTION.findall(command)
-    return any(_names_git_config(t, command) for t in targets)
+    assigns = _assignments(command)
+    return any(_names_git_config(t, command, assigns) for t in targets)
+
+
+# Variables whose inherited value can name git's config (env vars don't persist between Bash calls, so
+# any other variable is either assigned in the command or inherited).
+_CONFIG_VARS = frozenset({"HOME", "XDG_CONFIG_HOME", "GIT_DIR", "GIT_COMMON_DIR"})
+_INHERITED = "/v"  # stands for another inherited variable's value: taken not to name git's config itself
+_VAR_REF = re.compile(r"\$\{([^}]*)\}?|\$\(|`|\$([A-Za-z_]\w*|[0-9@*#?$!-])")
+
+
+def _assignments(command):
+    """{name: [value, …]} for the variables a command assigns (`x=…`, export, declare, for … in …), with
+    None for a value the hook can't know (a substitution, read, printf -v, mapfile)."""
+    out = {}
+    for m in re.finditer(r"(?<![\w$])([A-Za-z_]\w*)\+?=", command):
+        rest = command[m.end():]
+        value = None if re.match(r"""["']?(\$\(|`|\()""", rest) else _shell_word(command, m.end())
+        if value is not None and ("$(" in value or "`" in value):
+            value = None
+        out.setdefault(m.group(1), []).append(value)
+    for m in re.finditer(r"\bfor\s+([A-Za-z_]\w*)\s+in\s+([^;\n]*)", command):
+        words = [_bare(w) for w in m.group(2).split()]
+        out.setdefault(m.group(1), []).extend(None if "$(" in w or "`" in w else w for w in words)
+    for m in re.finditer(r"\b(?:read|mapfile|readarray|printf\s+-v)\b([^;&|\n]*)", command):
+        for name in re.findall(r"(?<![\w$-])[A-Za-z_]\w*", m.group(1)):
+            out.setdefault(name, []).append(None)
+    return out
+
+
+def _expansions(target, assigns, depth=0):
+    """The values a written path can take: `*` for what the hook can't know (a substitution, HOME-like
+    variables, a value it can't read, an operator like ${x:-…}), an assigned variable's values, and
+    _INHERITED for any other variable."""
+    results, pos = [""], 0
+    for m in _VAR_REF.finditer(target):
+        if m.start() < pos:
+            continue
+        end = m.end()
+        name = m.group(2) or (m.group(1) if m.group(1) is not None and re.fullmatch(r"\w+", m.group(1)) else None)
+        if m.group(0) in ("$(", "`"):
+            close = target.find(")" if m.group(0) == "$(" else "`", end)
+            end = len(target) if close < 0 else close + 1
+            alts = ["*"]
+        elif name is None:
+            alts = ["*"]
+        elif name in _CONFIG_VARS:
+            alts = ["*"]
+        elif name in assigns:
+            values = assigns[name]
+            alts = (["*"] if depth >= 3 or None in values
+                    else [x for v in values for x in _expansions(v, assigns, depth + 1)])
+        else:
+            alts = [_INHERITED]
+        results = [r + target[pos:m.start()] + a for r in results for a in alts][:64]
+        pos = end
+    return [r + target[pos:] for r in results]
 
 
 def _writer_targets(parsed):
@@ -1113,12 +1194,20 @@ def _writer_targets(parsed):
     return out
 
 
-def _names_git_config(target, command):
+def _names_git_config(target, command, assigns):
     """Whether a written path is (or, when the shell builds it, could be) a git config file."""
     if not target:
         return False
-    if "$" in target or _GLOB & set(target):
-        pattern = _SHELL_VALUE.sub("*", re.sub(r"^~", "*", target)).casefold()
+    candidates = _expansions(target, assigns) if ("$" in target or "`" in target) else [target]
+    return any(_could_be_config(c, command) for c in candidates)
+
+
+def _could_be_config(target, command):
+    braced = None
+    while braced != target:  # {a,b}: any of them, so a wildcard
+        braced, target = target, re.sub(r"\{[^{}]*\}", "*", target)
+    if _GLOB & set(target):
+        pattern = re.sub(r"^~", "*", target).casefold()
         return any(fnmatch.fnmatchcase(p, pattern) or fnmatch.fnmatchcase(p, "*/" + pattern.lstrip("/"))
                    for p in _CONFIG_PATHS)
     if _git_config_file(Path(os.path.expanduser(target))):
