@@ -1,13 +1,35 @@
 #!/usr/bin/env bash
 # Build a small project for end-to-end runs of the YANF plugins with Claude Code.
 #
-#   tests/e2e/make_fixture.sh DIR
+#   tests/e2e/make_fixture.sh DIR [--tracker github]
 #
 # DIR gets: a tiny Python package with tests, yanf initialized with a test
-# check, a local bare repository as `origin`, a `gh` shim on bin/ that records
-# `gh pr create` instead of calling GitHub, and an intake idea.
+# check, a local bare repository (DIR.origin.git) as `origin`, a `gh` double on
+# bin/ that records every call in .gh-calls.log instead of calling GitHub, and
+# an intake idea.
+#
+# The default tracker is markdown, and origin is the bare repository's path.
+# With --tracker github, yanf.toml says tracker = "github", and origin is
+# github.invalid:example/textkit.git, a GitHub-shaped remote that an ssh
+# double (bin/ssh-origin, set as core.sshCommand) serves from the same bare
+# repository, so the tracker can read an owner and repository from it and
+# `yanf forge` can push to it. Nothing reaches the network.
 set -euo pipefail
-dir=${1:?usage: make_fixture.sh DIR}
+usage="usage: make_fixture.sh DIR [--tracker markdown|github]"
+dir=${1:?$usage}
+shift
+tracker=markdown
+while [ $# -gt 0 ]; do
+  case $1 in
+    --tracker) tracker=${2:?$usage}; shift 2 ;;
+    --tracker=*) tracker=${1#--tracker=}; shift ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+done
+case $tracker in
+  markdown|github) ;;
+  *) echo "make_fixture.sh: tracker '$tracker' isn't supported here (markdown or github)" >&2; exit 2 ;;
+esac
 here=$(cd "$(dirname "$0")" && pwd)
 yanf="$here/../../plugins/yanf/bin/yanf"
 
@@ -37,24 +59,29 @@ cat > CLAUDE.md <<'MD'
 # textkit
 Run tests with `python3 -m unittest discover -s tests -t .`.
 MD
-cat > bin/gh <<'SH'
-#!/usr/bin/env bash
-# Test double for the GitHub CLI: records pull requests instead of opening them.
-log="$(dirname "$0")/../.gh-calls.log"
-printf '%q ' "$@" >> "$log"; echo >> "$log"
-if [ "${1:-}" = pr ] && [ "${2:-}" = create ]; then
-  n=$(grep -c '^pr create' "$log" || true)
-  echo "https://github.invalid/example/textkit/pull/$n"
-  exit 0
-fi
-echo "gh test double: only 'pr create' is supported" >&2
+cp "$here/gh_double.py" bin/gh
+chmod +x bin/gh
+origin="$dir.origin.git"
+if [ "$tracker" = github ]; then
+  cat > bin/ssh-origin <<SH
+#!/bin/sh
+# ssh double for origin (github.invalid:example/textkit.git): runs git's own
+# upload-pack or receive-pack on the local bare repository. Git calls it as
+# \`ssh-origin HOST "git-upload-pack 'PATH'"\` (ssh.variant = simple).
+case "\$2" in
+  git-upload-pack\ *) exec git upload-pack "$origin" ;;
+  git-receive-pack\ *) exec git receive-pack "$origin" ;;
+  git-upload-archive\ *) exec git upload-archive "$origin" ;;
+esac
+echo "ssh-origin: unsupported command: \$2" >&2
 exit 1
 SH
-chmod +x bin/gh
-printf '.gh-calls.log\n__pycache__/\n' > .gitignore
+  chmod +x bin/ssh-origin
+fi
+printf '.gh-calls.log\n.gh-state.json\n__pycache__/\n' > .gitignore
 
 git init -q -b main
-"$yanf" init >/dev/null
+"$yanf" init --tracker "$tracker" >/dev/null
 python3 - <<'PY'
 from pathlib import Path
 p = Path("yanf.toml"); s = p.read_text()
@@ -66,7 +93,13 @@ PY
   "Blog authors want a slugify(text) helper: lowercase, ASCII only, words joined by hyphens, no leading or trailing hyphens. Titles can be empty or all punctuation." >/dev/null
 git add -A
 git -c user.name=Fixture -c user.email=fixture@example.invalid commit -q -m "textkit fixture"
-git init -q --bare "$dir.origin.git"
-git remote add origin "$dir.origin.git"
+git init -q --bare "$origin"
+if [ "$tracker" = github ]; then
+  git config core.sshCommand "$dir/bin/ssh-origin"
+  git config ssh.variant simple
+  git remote add origin github.invalid:example/textkit.git
+else
+  git remote add origin "$origin"
+fi
 git -c push.negotiate=false push -q -u origin main 2>/dev/null
 echo "$dir"
