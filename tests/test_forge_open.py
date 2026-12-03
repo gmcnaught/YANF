@@ -18,7 +18,7 @@ from unittest import mock
 
 import doubles
 from helpers import ProjectTest
-from yanf import forge, hostcli
+from yanf import forge, hostcli, lifecycle
 from yanf.errors import YanfFail
 from yanf.artifacts import Repo
 from yanf.config import Config
@@ -50,6 +50,15 @@ class RecordingClock:
 
 def run_git(*args, cwd):
     return subprocess.run(["git", "-c", "user.name=T", "-c", "user.email=t@example.com", *args],
+                          cwd=cwd, check=True, capture_output=True, text=True).stdout
+
+
+# The real git, found before the doubles go on PATH: test setup that runs it isn't one of yanf's calls.
+REAL_GIT = shutil.which("git")
+
+
+def setup_git(*args, cwd):
+    return subprocess.run([REAL_GIT, "-c", "user.name=T", "-c", "user.email=t@example.com", *args],
                           cwd=cwd, check=True, capture_output=True, text=True).stdout
 
 
@@ -156,6 +165,27 @@ class OpenProject(ProjectTest):
         out = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], cwd=self.bare,
                              capture_output=True, text=True)
         return out.stdout.strip() or None
+
+    def verified(self, ref):
+        """The `commit` on the task's PASS verify report (T-019)."""
+        repo = Repo(Config.load(self.tmp))
+        return lifecycle.verified_commit(repo, repo.get(ref))
+
+    def bare_fetch(self, src, branch):
+        """Set origin's `branch` to the control checkout's `src` (a fetch into the bare repo, not a push)."""
+        setup_git("fetch", "-q", str(self.tmp), f"{src}:refs/heads/{branch}", cwd=self.bare)
+
+    def commit_on(self, branch):
+        """A new empty commit on `branch`, made without checking it out; returns its sha."""
+        tip = setup_git("rev-parse", f"refs/heads/{branch}", cwd=self.tmp).strip()
+        new = setup_git("commit-tree", f"{tip}^{{tree}}", "-p", tip, "-m", "after verify", cwd=self.tmp).strip()
+        setup_git("update-ref", f"refs/heads/{branch}", new, tip, cwd=self.tmp)
+        return new
+
+    def commit_in_worktree(self):
+        """A new commit in the task's worktree (which stays clean); returns its sha."""
+        setup_git("commit", "-q", "--allow-empty", "-m", "after verify", cwd=self.wt)
+        return setup_git("rev-parse", "HEAD", cwd=self.wt).strip()
 
     def gh_created(self, base=None):
         self.hosts.script("gh", ["pr", "list"], stdout="[]")
@@ -404,6 +434,84 @@ class OpenGitHubTest(OpenProject):
         self.assert_one_safe_push()
 
 
+    # -- T-021: the verified commit is what goes out
+
+    def test_a_commit_after_pass_is_refused_before_any_host_call(self):
+        v = self.verified(self.B)
+        tip = self.commit_in_worktree()
+        res = self.assert_refused_locally("not-verified")
+        msg = res["errors"][0]["message"]
+        self.assertIn(v, msg)
+        self.assertIn(tip, msg)
+        self.assertNotIn("ls-remote", self.git_subcommands())  # preflight and origin's read never ran
+        self.assertNotIn("remote", self.git_subcommands())
+        self.assertIsNone(self.remote_sha(self.branch))
+
+    def test_the_task_push_is_exactly_the_verified_sha(self):
+        v = self.verified(self.B)
+        self.assertEqual(v, self.local_sha(self.branch))
+        self.gh_created()
+        self.ok("forge", "open", self.B)
+        self.assertEqual(self.pushes(), [["-c", "push.pushOption=", "push", "--no-follow-tags",
+                                          "--no-recurse-submodules", "origin", f"{v}:refs/heads/{self.branch}"]])
+        self.assertEqual(self.remote_sha(self.branch), v)
+
+    def test_the_task_push_keeps_the_origin_url_pin(self):
+        other = self.tmp.parent / (self.tmp.name + "-other.git")
+        self.addCleanup(shutil.rmtree, other, True)
+        subprocess.run(["git", "init", "-q", "--bare", str(other)], check=True)
+        run_git("remote", "set-url", "--push", "origin", str(other), cwd=self.tmp)
+        self.gh_created()
+        res = self.fails("forge", "open", self.B, code=1, error="unsafe-push")
+        self.assertIn("push URL", res["errors"][0]["message"])
+        self.assertEqual(self.pushes(), [])
+        self.assertIsNone(self.remote_sha(self.branch))
+        self.assertEqual(self.task(self.B).status, "in-verify")
+
+    def move_after_the_preconditions(self):
+        """Commit on the task's branch right after forge open's in-pr precondition check (step 3)."""
+        real, moved = lifecycle._preconditions, []
+
+        def preconditions(repo, art, frm, to, why, *a, **kw):
+            out = real(repo, art, frm, to, why, *a, **kw)
+            if to == "in-pr" and not moved:
+                moved.append(self.commit_in_worktree())
+            return out
+
+        p = mock.patch.object(lifecycle, "_preconditions", preconditions)
+        p.start()
+        self.addCleanup(p.stop)
+        return moved
+
+    def test_a_branch_moved_mid_run_sends_only_the_verified_sha(self):
+        v = self.verified(self.B)
+        moved = self.move_after_the_preconditions()
+        self.gh_created()
+        res = self.fails("forge", "open", self.B, code=1, error="not-verified")
+        self.assertEqual(len(moved), 1)
+        self.assertNotEqual(moved[0], v)
+        self.assertEqual(self.local_sha(self.branch), moved[0])
+        self.assertEqual(self.remote_sha(self.branch), v)  # the new commit stays local
+        self.assertEqual([p[-1] for p in self.pushes()], [f"{v}:refs/heads/{self.branch}"])
+        self.assertIn(moved[0], res["errors"][0]["message"])
+        task = self.task(self.B)
+        self.assertEqual((task.meta.get("pr"), task.status), (GH_PR, "in-verify"))  # recorded; the advance refused
+
+    def test_a_rerun_after_a_failure_past_the_push_sends_the_same_verified_sha(self):
+        v = self.verified(self.B)
+        self.hosts.script("gh", ["pr", "list"], [{"stdout": "[]"}, {"stdout": json.dumps([gh_pr("OPEN")])}])
+        self.hosts.script("gh", ["pr", "create"], code=1, stderr="GraphQL: something broke\n")
+        self.fails("forge", "open", self.B, code=1, error="host-error")
+        self.assertEqual(self.remote_sha(self.branch), v)
+        self.assertEqual(self.task(self.B).status, "in-verify")
+
+        data = self.ok("forge", "open", self.B)
+        self.assertEqual((data["pr"], data["created"], data["reused"]), (GH_PR, False, True))
+        self.assertEqual([p[-1] for p in self.pushes()], [f"{v}:refs/heads/{self.branch}"] * 2)
+        self.assertEqual(self.remote_sha(self.branch), v)
+        self.assertEqual(self.task(self.B).status, "in-pr")
+
+
 class NativeGitHubTest(OpenProject):
     def setUp(self):
         super().setUp()
@@ -534,6 +642,116 @@ class NativeGitHubTest(OpenProject):
         self.hosts.script("gh", ["pr", "list"], stdout=json.dumps([gh_pr("OPEN")]))
         self.assertEqual(self.ok("forge", "open", self.B)["reused"], True)
         self.assertNotIn(["stack", "submit"], self.hosts.calls("gh"))
+
+
+    # -- T-021: the task's sha, and each ancestor verified or already on origin
+
+    def ancestor_pushes(self):
+        return [p for p in self.pushes() if p[-1].endswith(f":refs/heads/{self.a_branch}")]
+
+    def test_the_ancestor_is_pushed_at_its_verified_sha(self):
+        va, vb = self.verified(self.A), self.verified(self.B)
+        self.assertIsNotNone(va)
+        self.ok("forge", "open", self.B)
+        self.assertEqual([p[-1] for p in self.ancestor_pushes()], [f"{va}:refs/heads/{self.a_branch}"])
+        self.assertNotIn("-u", self.ancestor_pushes()[0])
+        self.assertEqual(self.remote_sha(self.a_branch), va)
+        self.assertEqual(self.remote_sha(self.branch), vb)
+
+    def test_the_post_submit_check_compares_with_the_verified_sha(self):
+        v = self.verified(self.B)
+        moved = []
+
+        def effect(r):  # the local branch moves while submit runs; origin stays at V
+            moved.append(self.commit_in_worktree())
+            return r
+
+        self.with_submit(effect)
+        res = self.fails("forge", "open", self.B, code=1, error="not-verified")  # the final advance refuses
+        self.assertIn(moved[0], res["errors"][0]["message"])
+        self.assertEqual(self.remote_sha(self.branch), v)
+        task = self.task(self.B)
+        self.assertEqual((task.meta.get("pr"), task.status), (GH_PR, "in-verify"))
+
+    def test_origin_moved_off_the_verified_sha_outside_submit_needs_a_person(self):
+        real = forge_open._send_ancestors
+
+        def send(repo, task, cwd, command):
+            out = real(repo, task, cwd, command)
+            new = self.commit_in_worktree()  # the local tip moves, and origin follows it, before the snapshot
+            self.bare_fetch(new, self.branch)
+            return out
+
+        with mock.patch.object(forge_open, "_send_ancestors", send):
+            res = self.fails("forge", "open", self.B, code=1, error="needs-person")
+        self.assertIn(self.verified(self.B)[:12], res["errors"][0]["message"])
+        self.assertIsNone(self.task(self.B).meta.get("pr"))
+
+    def assert_ancestor_refused(self, *shas):
+        res = self.fails("forge", "open", self.B, code=1, error="needs-person")
+        msg = res["errors"][0]["message"]
+        for part in (self.A, self.a_branch, *shas):
+            self.assertIn(part, msg)
+        self.assertNotIn(["stack", "submit"], self.hosts.calls("gh"))
+        self.assertEqual(self.ancestor_pushes(), [])
+        self.assertIsNone(self.task(self.B).meta.get("pr"))
+        self.assertEqual(self.task(self.B).status, "in-verify")
+        return msg
+
+    def test_an_ancestor_with_a_commit_after_its_pass_needs_a_person(self):
+        va = self.verified(self.A)
+        self.bare_fetch("main", self.a_branch)  # origin has an older commit of A's branch
+        o = self.remote_sha(self.a_branch)
+        la = self.commit_on(self.a_branch)
+        self.assertEqual(len({va, o, la}), 3)
+        self.assert_ancestor_refused(la, va, o)
+        self.assertEqual(self.remote_sha(self.a_branch), o)
+
+    def test_an_ancestor_ahead_of_its_pass_and_absent_on_origin_needs_a_person(self):
+        va = self.verified(self.A)
+        la = self.commit_on(self.a_branch)
+        msg = self.assert_ancestor_refused(la, va)
+        self.assertIn("absent", msg)
+        self.assertIsNone(self.remote_sha(self.a_branch))
+
+    def test_an_ancestor_whose_local_tip_is_on_origin_proceeds_without_a_push(self):
+        la = self.commit_on(self.a_branch)  # e.g. a restack merged the new base and pushed it
+        self.bare_fetch(la, self.a_branch)
+        data = self.ok("forge", "open", self.B)
+        self.assertEqual(data["pr"], GH_PR)
+        self.assertIn(["stack", "submit"], self.hosts.calls("gh"))
+        self.assertEqual(self.ancestor_pushes(), [])
+        self.assertEqual(self.remote_sha(self.a_branch), la)
+        self.assertEqual(self.task(self.B).status, "in-pr")
+
+    def drop_ancestor_commit(self, how):
+        report = Repo(Config.load(self.tmp)).verify_for(self.A)
+        if how == "no report":
+            report.path.unlink()
+        else:
+            report.meta.pop("commit")
+            report.save()
+        self.assertIsNone(self.verified(self.A))
+
+    def test_an_ancestor_without_a_verified_commit_proceeds_only_when_on_origin(self):
+        for how in ("no report", "no commit"):
+            with self.subTest(how=how):
+                self.setUp_again()
+                self.drop_ancestor_commit(how)
+                la = self.local_sha(self.a_branch)
+                msg = self.assert_ancestor_refused(la)
+                self.assertIn("none recorded", msg)
+                self.assertIn("absent", msg)
+
+                self.bare_fetch(la, self.a_branch)
+                self.assertEqual(self.ok("forge", "open", self.B)["pr"], GH_PR)
+                self.assertEqual(self.ancestor_pushes(), [])
+                self.assertEqual(self.task(self.B).status, "in-pr")
+
+    def setUp_again(self):
+        """A fresh copy of the project for a subtest."""
+        self.doCleanups()
+        self.setUp()
 
 
 class StackAncestorsTest(OpenProject):
