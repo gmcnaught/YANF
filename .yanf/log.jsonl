@@ -252,3 +252,4 @@
 {"ts": "2026-12-03T16:11:12Z", "actor": "Claude", "event": "advance", "ref": "T-021", "frm": "in-verify", "to": "in-pr", "why": "merged into claude/pensive-tesla-1bkdrq on the owner's word"}
 {"ts": "2026-12-03T16:11:12Z", "actor": "Claude", "event": "advance", "ref": "T-021", "frm": "in-pr", "to": "done", "why": "merged; full suite passes (576 tests)"}
 {"ts": "2026-12-03T16:11:12Z", "actor": "Claude", "event": "advance", "ref": "T-022", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-03T16:18:17Z", "actor": "Claude", "event": "advance", "ref": "T-022", "frm": "in-progress", "to": "in-verify", "why": "docs/cli.md and docs/design.md describe the merged push allowlist, config and evidence rules, fail-closed push checks with rollback, check.json fields, review record binding and refusals, in-pr local and origin checks, and forge open's verified-sha push; yanf check passes on d702d6b"}
