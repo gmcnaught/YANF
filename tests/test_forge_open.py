@@ -119,6 +119,10 @@ class OpenProject(ProjectTest):
         command runs to repair them."""
         self.host = host
         BUILD.test = self
+        if getattr(self, "origin", None) is not None:
+            # use_template copies into an existing origin without clearing it: a second host's origin
+            # would keep what the first one pushed.
+            shutil.rmtree(self.origin)
         self.use_template(module_template(BUILD))
         self.bare = self.origin
         self.A, self.B = BUILD.data
@@ -130,6 +134,9 @@ class OpenProject(ProjectTest):
         self.a_branch = repo.get(self.A).meta["branch"]
         self.wt = self.tmp / ".yanf" / "worktrees" / self.B
         self.assertEqual(run_git("rev-parse", "--show-toplevel", cwd=self.wt).strip(), str(self.wt.resolve()))
+        # A fresh origin holds only main: no task branch is there before the test pushes one.
+        self.assertIsNone(self.remote_sha(self.branch), "origin already has the task branch")
+        self.assertIsNone(self.remote_sha(self.a_branch), "origin already has the ancestor's branch")
 
         if getattr(self, "hosts", None) is not None:
             self.hosts.cleanup()  # a new git double would otherwise run the old one, which logs too
