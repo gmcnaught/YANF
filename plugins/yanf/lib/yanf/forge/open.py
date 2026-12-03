@@ -14,6 +14,10 @@ Order, and what each step may run:
    `git diff`) -> `risk-raised`, `gated`.
 3. A clean worktree (local `git status`) -> `dirty`.
 4. Preflight, the first host call; then look up a pull request for the branch.
+   Only one whose head is in this repository counts: the drivers drop a
+   fork's pull request with the same branch name, and `_ours` drops any match
+   not reported as same-repository. Such a match is ignored, not refused: it
+   isn't this task's, so YANF opens (and records) the task's own.
 5. Native stacking whose submit rewrites branches -> `needs-person`, before
    any push. (GitLab's only native command, `glab stack sync`, does.)
 6. `hostcli.push`: the task's own branch, never forced. The only push.
@@ -78,7 +82,7 @@ def run(repo, driver, task):
 
     # 4. The host: preflight, then any pull request already open for the branch.
     check = preflight(drv)
-    existing = drv.find_pr(branch)
+    existing = _ours(drv.find_pr(branch))
     if existing and existing["state"] != "open":
         raise YanfFail(f"{ref}'s branch already has a {existing['state']} pull request, {existing['url']}; "
                        "YANF records only an open one. A person decides: reopen it, or record or open another",
@@ -119,7 +123,7 @@ def run(repo, driver, task):
         if _remote_refs(cwd, ref).get(("origin", f"refs/heads/{branch}")) != sha:
             raise YanfFail(f"{branch} on origin is no longer at {sha[:12]}, the commit just pushed; a person checks "
                            "it", code="needs-person", ref=ref)
-        found = drv.find_pr(branch)
+        found = _ours(drv.find_pr(branch))
         if not found:
             raise YanfFail(f"`{drv.native_submit.command}` ran but no pull request exists for {branch}",
                            code="host-error", ref=ref)
@@ -198,6 +202,11 @@ def _local_sha(cwd, branch, ref):
     if r.code != 0 or not sha:
         raise YanfFail(f"branch {branch} doesn't exist locally", code="no-branch", ref=ref)
     return sha
+
+
+def _ours(pr):
+    """A found pull request, if its head is known to be in this repository; else None."""
+    return pr if pr and pr.get("cross_repo") is False else None
 
 
 def _stack_ancestors(repo, task):

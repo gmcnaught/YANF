@@ -29,6 +29,14 @@ from yanf.validate import _is_url
 SENTINEL = doubles.SENTINEL
 GH_PR = "https://github.com/acme/app/pull/12"
 GL_MR = "https://gitlab.com/acme/app/-/merge_requests/12"
+FORK_PR = "https://github.com/acme/app/pull/40"
+
+
+def gh_pr(state="OPEN", url=GH_PR, number=12, cross=False, owner="acme"):
+    return {"url": url, "number": number, "state": state, "isCrossRepository": cross,
+            "headRepositoryOwner": {"login": owner}, "headRepository": {"name": "app"}}
+
+
 READ_ONLY_GIT = {"diff", "status", "rev-parse", "symbolic-ref", "merge-base", "ls-files"}
 
 
@@ -282,21 +290,42 @@ class OpenGitHubTest(OpenProject):
         self.assertEqual(self.host_calls() + self.pushes(), [])
 
     def test_reuses_an_existing_pull_request(self):
-        self.hosts.script("gh", ["pr", "list"], stdout=json.dumps([{"url": GH_PR, "number": 12, "state": "OPEN"}]))
+        self.hosts.script("gh", ["pr", "list"], stdout=json.dumps([gh_pr("OPEN")]))
         data = self.ok("forge", "open", self.B)
         self.assertEqual((data["pr"], data["created"], data["reused"]), (GH_PR, False, True))
         self.assertFalse([c for c in self.hosts.calls("gh") if c[:2] == ["pr", "create"]])
         self.assertEqual(self.task(self.B).status, "in-pr")
         self.assert_one_safe_push()
 
+    def test_a_forks_pull_request_is_never_reused(self):
+        fork = gh_pr("OPEN", url=FORK_PR, number=40, cross=True, owner="stranger")
+        self.hosts.script("gh", ["pr", "list"], stdout=json.dumps([fork]))
+        self.hosts.script("gh", ["pr", "create"], stdout=f"{GH_PR}\n")
+        data = self.ok("forge", "open", self.B)
+        self.assertEqual((data["pr"], data["created"]), (GH_PR, True))
+        self.assertEqual(self.task(self.B).meta["pr"], GH_PR)
+        self.assertTrue([c for c in self.hosts.calls("gh") if c[:2] == ["pr", "create"]])
+
+    def test_a_cross_repo_match_from_the_driver_is_ignored(self):
+        fork = {"url": FORK_PR, "number": 40, "state": "open", "cross_repo": True, "head_repo": "stranger/app"}
+        unsaid = {"url": FORK_PR, "number": 40, "state": "open"}
+        for found in (fork, unsaid):
+            with self.subTest(found=found), mock.patch.object(GitHubDriver, "find_pr", return_value=found):
+                self.hosts.script("gh", ["pr", "create"], stdout=f"{GH_PR}\n")
+                self.assertEqual(self.ok("forge", "open", self.B)["pr"], GH_PR)
+                self.assertNotEqual(self.task(self.B).meta["pr"], FORK_PR)
+                t = self.task(self.B)
+                t.meta.update(pr=None, status="in-verify")
+                t.save()
+
     def test_closed_pull_request_needs_a_person(self):
-        self.hosts.script("gh", ["pr", "list"], stdout=json.dumps([{"url": GH_PR, "number": 12, "state": "CLOSED"}]))
+        self.hosts.script("gh", ["pr", "list"], stdout=json.dumps([gh_pr("CLOSED")]))
         res = self.fails("forge", "open", self.B, code=1, error="needs-person")
         self.assertIn(GH_PR, res["errors"][0]["message"])
         self.assertEqual(self.pushes(), [])
 
     def test_merged_pull_request_needs_a_person(self):
-        self.hosts.script("gh", ["pr", "list"], stdout=json.dumps([{"url": GH_PR, "number": 12, "state": "MERGED"}]))
+        self.hosts.script("gh", ["pr", "list"], stdout=json.dumps([gh_pr("MERGED")]))
         res = self.fails("forge", "open", self.B, code=1, error="needs-person")
         self.assertIn("merged", res["errors"][0]["message"])
         self.assertEqual(self.pushes(), [])
@@ -382,7 +411,7 @@ class NativeGitHubTest(OpenProject):
         self.hosts.script("gh", ["stack", "--help"], stdout="Usage: gh stack\n")
         self.hosts.script("gh", ["extension", "list"], stdout="")
         self.hosts.script("gh", ["pr", "list"], [
-            {"stdout": "[]"}, {"stdout": json.dumps([{"url": GH_PR, "number": 12, "state": "OPEN"}])}])
+            {"stdout": "[]"}, {"stdout": json.dumps([gh_pr("OPEN")])}])
         self.hosts.script("gh", ["stack", "submit"], stdout="submitted\n")
 
     def bare_git(self, *args):
@@ -503,7 +532,7 @@ class NativeGitHubTest(OpenProject):
         self.assertIn("mirror refs/heads/main", msg)
 
     def test_existing_pr_skips_submit(self):
-        self.hosts.script("gh", ["pr", "list"], stdout=json.dumps([{"url": GH_PR, "number": 12, "state": "OPEN"}]))
+        self.hosts.script("gh", ["pr", "list"], stdout=json.dumps([gh_pr("OPEN")]))
         self.assertEqual(self.ok("forge", "open", self.B)["reused"], True)
         self.assertNotIn(["stack", "submit"], self.hosts.calls("gh"))
 
@@ -530,6 +559,15 @@ class OpenGitLabTest(OpenProject):
         self.assertEqual((self.task(self.B).meta["pr"], self.task(self.B).status), (GL_MR, "in-pr"))
         self.assert_one_safe_push()
         self.assert_no_sentinel()
+
+    def test_a_forks_merge_request_is_never_reused(self):
+        fork = {"iid": 40, "web_url": GL_MR.replace("/12", "/40"), "state": "opened",
+                "source_project_id": 99, "target_project_id": 7}
+        self.hosts.script("glab", ["mr", "list"], stdout=json.dumps([fork]))
+        self.hosts.script("glab", ["mr", "create"], stdout=f"{GL_MR}\n")
+        data = self.ok("forge", "open", self.B)
+        self.assertEqual((data["pr"], data["created"]), (GL_MR, True))
+        self.assertEqual(self.task(self.B).meta["pr"], GL_MR)
 
     def test_native_stacking_needs_a_person_before_any_push(self):
         self.hosts.script("glab", ["stack", "--help"], stdout="Usage: glab stack\n")
