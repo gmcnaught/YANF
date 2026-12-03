@@ -81,6 +81,16 @@ ALLOWED = [
     "git branch | cut -c3- | tr -d ' '",
     "(git log; git status) | grep -v x",
     "git -C wt log --oneline | /usr/bin/grep -n x | column -t",
+    # Substitutions of git output into commands that don't run it.
+    "git -C wt diff $(git merge-base a b)",
+    "echo $(git rev-parse HEAD)",
+    "cd $(git rev-parse --show-toplevel)",
+    'test -n "$(git status --porcelain)"',
+    '[ -z "$(git status --porcelain)" ] && echo clean',
+    "if [ \"$(git rev-parse HEAD)\" = x ]; then echo same; fi",
+    "wc -l $(git ls-files)",
+    "printf '%s\\n' `git rev-parse HEAD`",
+    "diff <(git show a:x) <(git show b:x)",
 ]
 
 DENIED_PUSH = {
@@ -232,6 +242,23 @@ DENIED_PUSH = {
         'command eval "$(git log -1 --format=%B)"',
         "git show HEAD:x > y; bash <<EOF\nsource y\nEOF",
     ],
+    # Git output substituted into anything that could run it.
+    "git output substituted": [
+        'python3 -c "$(git log -1 --format=%B)"',
+        'perl -e "$(git log -1 --format=%B)"',
+        'x=$(git log -1 --format=%B); sh -c "$x"',
+        'x=$(git log -1 --format=%B)',
+        'ruby -e "`git log -1 --format=%B`"',
+        'node -e "$(git show HEAD:x.js)"',
+        'awk "$(git show HEAD:x.awk)"',
+        '"$(git log -1 --format=%B)"',
+        "foo $(git log -1 --format=%B)",
+        "python3 <(git show HEAD:x.py)",
+        'export X="$(git log -1 --format=%B)"',
+        'sed "$(git log -1 --format=%B)" f',
+        'echo $(python3 -c "$(git log -1 --format=%B)")',
+        "for f in $(git ls-files); do sh $f; done",
+    ],
     "plumbing": [
         "git send-pack ../remote.git a:main",
         "git http-push https://example.com/r.git a:main",
@@ -294,6 +321,13 @@ DENIED = [c for cases in DENIED_PUSH.values() for c in cases] + DENIED_FALLBACK
 
 # Denied cases git can't run, or that don't reach `main` or `develop`, with why they're denied.
 ORACLE_SKIP = {
+    **{c: "runs git output as code; no push of its own here" for c in [
+        'python3 -c "$(git log -1 --format=%B)"', 'perl -e "$(git log -1 --format=%B)"',
+        'x=$(git log -1 --format=%B); sh -c "$x"', 'x=$(git log -1 --format=%B)',
+        'ruby -e "`git log -1 --format=%B`"', 'node -e "$(git show HEAD:x.js)"', 'awk "$(git show HEAD:x.awk)"',
+        '"$(git log -1 --format=%B)"', "foo $(git log -1 --format=%B)", "python3 <(git show HEAD:x.py)",
+        'export X="$(git log -1 --format=%B)"', 'sed "$(git log -1 --format=%B)" f',
+        'echo $(python3 -c "$(git log -1 --format=%B)")', "for f in $(git ls-files); do sh $f; done"]},
     # Review round 2: git output read by a program; no push of its own unless a message holds one.
     **{c: "reads git output; denied because only the listed filters may" for c in [
         "git log -1 --format=%B | python3", "git log -1 --format=%B | perl",
