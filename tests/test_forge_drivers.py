@@ -373,25 +373,25 @@ class StatusTest(ForgeProject):
                 ("github", gh_view, (("OPEN", "open"), ("MERGED", "merged"), ("CLOSED", "closed"))),
                 ("gitlab", gl_view, (("opened", "open"), ("merged", "merged"), ("closed", "closed"),
                                      ("locked", "open")))):
-            self.use_forge(forge_name)
+            with self.subTest(forge=forge_name):
+                self.use_forge(forge_name)
             for host, ours in states:
                 with self.subTest(forge=forge_name, host=host):
                     self.assertEqual(self.status(view(state=host))["state"], ours)
 
-    def test_review_decisions(self):
-        self.use_forge("github")
+    def test_review_decisions(self):  # setUp made the GitHub project
         for host, ours in (("APPROVED", "approved"), ("CHANGES_REQUESTED", "changes_requested"),
                            ("REVIEW_REQUIRED", "review_required"), ("", None), (None, None)):
             with self.subTest(forge="github", host=host):
                 self.assertEqual(self.status(gh_view(review=host))["review_decision"], ours)
-        self.use_forge("gitlab")
+        with self.subTest(forge="gitlab"):
+            self.use_forge("gitlab")
         for approvals, ours in ((gl_approvals(True, 0), "approved"), (gl_approvals(False, 1), "review_required"),
                                 (gl_approvals(False, 0), None)):
             with self.subTest(forge="gitlab", approvals=approvals):
                 self.assertEqual(self.status(gl_view(), approvals)["review_decision"], ours)
 
-    def test_ci(self):
-        self.use_forge("github")
+    def test_ci(self):  # setUp made the GitHub project
         cases = [
             ([], "none"),
             ([check_run()], "success"),
@@ -415,7 +415,8 @@ class StatusTest(ForgeProject):
         with self.subTest(forge="github", rollup=None):
             self.assertEqual(self.status(gh_view().replace('"statusCheckRollup": []',
                                                            '"statusCheckRollup": null'))["ci"], "none")
-        self.use_forge("gitlab")
+        with self.subTest(forge="gitlab"):
+            self.use_forge("gitlab")
         for pipeline, ci in ((None, "none"), ("success", "success"), ("failed", "failure"),
                              ("canceled", "failure"), ("running", "pending"), ("pending", "pending"),
                              ("created", "pending"), ("manual", "pending"), ("skipped", "none")):
