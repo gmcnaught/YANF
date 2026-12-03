@@ -8,6 +8,7 @@ when it can and is never refused for it. Outside git nothing new refuses.
 
 import argparse
 import json
+import re
 import subprocess
 import unittest
 from pathlib import Path
@@ -123,6 +124,67 @@ class VerifyBindingTest(ProjectTest):
         saved.pop("head")
         self.evidence.write_text(json.dumps(saved))
         self.refused("not-checked")
+
+    def test_clean_must_be_exactly_true(self):
+        for clean in (None, False, "true", 1, ...):
+            with self.subTest(clean=clean):
+                saved = json.loads(self.evidence.read_text())
+                saved.update(head=self.tip(), ok=True, clean=clean)
+                if clean is ...:
+                    saved.pop("clean")
+                self.evidence.write_text(json.dumps(saved))
+                self.refused("not-checked")
+
+    def test_check_of_another_branch_is_not_checked(self):
+        saved = json.loads(self.evidence.read_text())
+        self.assertEqual(saved["branch"], BRANCH)
+        saved.update(head=self.tip(), clean=True, ok=True, branch="other")
+        self.evidence.write_text(json.dumps(saved))
+        msg = self.refused("not-checked")
+        self.assertIn("other", msg)
+        self.assertIn(BRANCH, msg)
+
+    def test_check_with_detached_head_at_the_tip_counts(self):
+        saved = json.loads(self.evidence.read_text())
+        saved.update(head=self.tip(), clean=True, ok=True, branch=None)
+        self.evidence.write_text(json.dumps(saved))
+        self.record()
+        self.assertEqual(self.report()["commit"], self.tip())
+
+    def test_check_json_that_is_not_an_object_is_not_checked(self):
+        for text in ("[1, 2]", "null", "5", '"ok"', "{not json"):
+            with self.subTest(text=text):
+                self.evidence.write_text(text)
+                self.refused("not-checked")
+        self.record("--allow-unchecked")
+        meta = self.report()
+        self.assertIs(meta["unchecked"], True)
+        self.assertIsNone(meta["checks_passed"])
+        self.assertEqual(meta["commit"], self.tip())
+
+    def set_task_branch(self, branch):
+        p = self.tmp / ".yanf/epics/login/T-001.md"
+        text, n = re.subn(r"(?m)^branch: .*$", lambda m: f"branch: {json.dumps(branch)}", p.read_text(), count=1)
+        self.assertEqual(n, 1)
+        p.write_text(text)
+
+    def test_branch_names_that_are_not_plain_branches_are_no_branch(self):
+        self.commit_in_worktree()
+        self.ok("check", "--task", "T-001")  # a parent exists, so `~1` and `^` would resolve in git
+        for bad in (f"{BRANCH}~1", f"{BRANCH}^", f"{BRANCH}^{{commit}}", f"{BRANCH}@{{1}}", "HEAD",
+                    f"{BRANCH}:x", f"main..{BRANCH}", f"{BRANCH} x"):
+            with self.subTest(branch=bad):
+                self.set_task_branch(bad)
+                self.assertEqual(Repo(Config.load(self.tmp)).get("T-001").meta["branch"], bad)
+                msg = self.refused("no-branch")
+                self.assertIn("branch name", msg)
+                self.refused("no-branch", "--allow-unchecked")
+                self.set_task_branch(BRANCH)
+
+    def test_fail_with_a_bad_branch_name_records_null(self):
+        self.set_task_branch(f"{BRANCH}~1")
+        self.record(verdict="FAIL")
+        self.assertIsNone(self.report()["commit"])
 
     def test_failing_check_is_still_not_checked(self):
         saved = json.loads(self.evidence.read_text())
@@ -291,6 +353,25 @@ class BranchTipTest(ProjectTest):
         self.assertEqual(self.code(lambda: worktree.branch_tip(self.tmp, "")), "no-branch")
         self.assertEqual(self.code(lambda: worktree.branch_tip(self.tmp, None)), "no-branch")
 
+    def test_unsafe_names_are_refused_without_running_git(self):
+        bad = ["main~1", "main^", "main^0", "main^{commit}", "main:x", "main@{1}", "main@{u}", "@", "ma in",
+               "a..b", "main\t", "a\x7fb", "a\x01b", "a*b", "a?b", "a[b", "a\\b", "-main", "main.lock",
+               "a/b.lock/c", ".main", "a/.b", "main.", "/main", "main/", "a//b", "HEAD", "refs/heads/../x"]
+        with mock.patch("yanf.worktree.subprocess.run", side_effect=AssertionError("git ran")):
+            for name in bad:
+                with self.subTest(name=name):
+                    with self.assertRaises(YanfFail) as cm:
+                        worktree.branch_tip(self.tmp, name)
+                    self.assertEqual(cm.exception.code, "no-branch")
+                    self.assertIn("branch name", str(cm.exception))
+
+    def test_ordinary_names_resolve(self):
+        for name in ("yanf/login/T-001", "feature/a.b_c-d", "a@b", "x.y/z", "UPPER"):
+            with self.subTest(name=name):
+                subprocess.run(["git", "branch", name], cwd=self.tmp, check=True)
+                self.assertTrue(worktree.valid_branch_name(name))
+                self.assertEqual(worktree.branch_tip(self.tmp, name), self.head)
+
     def test_only_branches_resolve(self):
         subprocess.run(["git", "tag", "v1"], cwd=self.tmp, check=True)
         self.assertEqual(self.code(lambda: worktree.branch_tip(self.tmp, "v1")), "no-branch")
@@ -311,6 +392,27 @@ class BranchTipTest(ProjectTest):
             with self.subTest(out=out):
                 with mock.patch("yanf.worktree.subprocess.run", _git_failing("rev-parse", (0, out, ""))):
                     self.assertEqual(self.code(lambda: worktree.branch_tip(self.tmp, "main")), "git")
+
+
+class IsCleanStrictTest(ProjectTest):
+    def setUp(self):
+        super().setUp()
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=self.tmp, check=True)
+        subprocess.run(["git", *GIT_ID, "add", "-A"], cwd=self.tmp, check=True)
+        subprocess.run(["git", *GIT_ID, "commit", "-q", "-m", "x"], cwd=self.tmp, check=True)
+
+    def test_clean_and_dirty(self):
+        self.assertIs(worktree.is_clean_strict(self.tmp), True)
+        (self.tmp / "scratch.txt").write_text("x")
+        self.assertIs(worktree.is_clean_strict(self.tmp), False)
+
+    def test_git_failures_raise_git_never_clean(self):
+        for failure in (OSError("no git"), subprocess.TimeoutExpired(["git"], 120), (128, "", "fatal: x")):
+            with self.subTest(failure=failure):
+                with mock.patch("yanf.worktree.subprocess.run", _git_failing("status", failure)):
+                    with self.assertRaises(YanfFail) as cm:
+                        worktree.is_clean_strict(self.tmp)
+                    self.assertEqual(cm.exception.code, "git")
 
 
 class ShaTypeTest(unittest.TestCase):

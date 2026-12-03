@@ -77,16 +77,38 @@ def head_sha(path):
 
 
 _SHA = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
+# Characters git's check-ref-format forbids anywhere in a ref name.
+_REF_FORBIDDEN = re.compile(r"[\x00-\x20\x7f~^:?*\[\\]|\.\.|@\{")
+
+
+def valid_branch_name(name):
+    """True when `name` is a plain branch name: git check-ref-format --branch, in Python.
+
+    Revision syntax (`x~1`, `x^`, `x@{1}`, `a..b`, `x:y`) never passes, so a name
+    can only ever mean the tip of refs/heads/<name>.
+    """
+    if not isinstance(name, str) or not name or name in ("@", "HEAD") or name.startswith("-"):
+        return False
+    if _REF_FORBIDDEN.search(name) or name.endswith(".") or name.startswith("/") or name.endswith("/"):
+        return False
+    for part in name.split("/"):
+        if not part or part.startswith(".") or part.endswith(".lock"):
+            return False
+    return True
 
 
 def branch_tip(root, branch):
     """The full sha of `refs/heads/<branch>` in `root`.
 
-    Raises YanfFail `no-branch` when the branch doesn't exist and `git` when git
-    itself fails (missing, timed out, an error message, or output that isn't a sha).
+    Raises YanfFail `no-branch` when the branch doesn't exist or its name isn't a
+    plain branch name, and `git` when git itself fails (missing, timed out, an
+    error message, or output that isn't a sha).
     """
     if not branch:
         raise YanfFail("the task has no branch", code="no-branch")
+    if not valid_branch_name(branch):
+        raise YanfFail(f"{branch!r} is not a valid branch name; the task's `branch:` must name a branch, "
+                       "with no revision syntax (~ ^ : @{ ..)", code="no-branch")
     ref = f"refs/heads/{branch}"
     try:
         p = _git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", check=False)

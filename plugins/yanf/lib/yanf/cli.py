@@ -449,9 +449,12 @@ def cmd_review(args):
     if evidence.is_file():
         try:
             saved = json.loads(evidence.read_text())
+        except ValueError:
+            saved = None
+        if isinstance(saved, dict):
             check_ok = bool(saved.get("ok"))
-        except (ValueError, AttributeError):
-            check_ok, saved = None, {}
+        else:
+            saved = {}
     # In a git project the report binds the commit it reviewed: the tip of the
     # task's branch in the control checkout, always read from git (PRD R12).
     git = worktree_mod.is_git_project(repo.config)
@@ -462,14 +465,20 @@ def cmd_review(args):
         if wt.exists() and not worktree_mod.is_clean_strict(wt):
             raise YanfFail(f"{task.ref}'s worktree {wt} has uncommitted changes; commit or remove them, "
                            f"then run `yanf check --task {task.ref}` again", code="dirty", ref=task.ref)
-        head = saved.get("head")
-        bound = check_ok is True and saved.get("clean") is True and isinstance(head, str) and head == commit
+        head, branch, checked_branch = saved.get("head"), task.meta.get("branch"), saved.get("branch")
+        same_branch = checked_branch is None or checked_branch == branch  # None: a detached HEAD
+        bound = (check_ok is True and saved.get("clean") is True and isinstance(head, str) and head == commit
+                 and same_branch)
         if check_ok is True and not bound and not args.allow_unchecked:
-            why = ("was run with uncommitted changes" if head == commit
-                   else f"is for {head or 'no commit'}")
+            if head != commit:
+                why = f"is for {head or 'no commit'}"
+            elif not same_branch:
+                why = f"ran on branch {checked_branch!r}, not {branch!r}"
+            else:
+                why = "was run with uncommitted changes"
             raise YanfFail(
                 f"PASS needs check evidence for the branch tip: the check {why}, and "
-                f"{task.meta.get('branch')} is at {commit}. Run `yanf check --task {task.ref}` again",
+                f"{branch} is at {commit}. Run `yanf check --task {task.ref}` again",
                 code="not-checked", ref=task.ref,
             )
     elif git:
