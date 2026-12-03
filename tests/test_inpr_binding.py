@@ -226,6 +226,42 @@ class InPrBindingTest(ProjectTest):
         self.hosts.script("git", ["ls-remote"], stdout=f"nonsense\t{REF}\n")
         self.refused("git")
 
+    def test_get_url_failing_other_than_no_such_remote_is_git(self):
+        self.hosts.script("git", ["remote", "get-url", "origin"],
+                          stderr="fatal: bad config line 1 in file .git/config\n", code=128)
+        self.refused("git")
+        self.assertEqual(self.ls_remotes(), [])
+
+    def test_ls_remote_with_two_lines_for_the_exact_ref_is_git(self):
+        # Taking the first would pass: it is the verified commit.
+        self.hosts.script("git", ["ls-remote"], stdout=f"{self.verified}\t{REF}\n{'b' * 40}\t{REF}\n")
+        self.refused("git")
+
+    def test_origin_is_read_where_forge_open_pushes_from(self):
+        real = hostcli.run
+        cwds = []
+
+        def spy(argv, cwd=None, clock=None):
+            if list(argv[:2]) == ["git", "ls-remote"]:
+                cwds.append(Path(cwd).resolve())
+            return real(argv, cwd=cwd, clock=clock)
+
+        with mock.patch.object(hostcli, "run", spy):
+            self.ok("advance", "T-001", "in-progress")
+            self.ok("check", "--task", "T-001")
+            self.ok("advance", "T-001", "in-verify")
+            self.ok("review", "record", "T-001", "--verdict", "PASS")
+            self.ok("advance", "T-001", "in-pr")
+            self.assertEqual(cwds, [self.wt.resolve()])
+            self.ok("advance", "T-001", "in-progress")
+            self.g("worktree", "remove", str(self.wt))
+            self.ok("check", "--task", "T-001")
+            self.ok("advance", "T-001", "in-verify")
+            # Without a worktree the check runs in the root, not on the branch.
+            self.ok("review", "record", "T-001", "--verdict", "PASS", "--allow-unchecked")
+            self.ok("advance", "T-001", "in-pr")
+        self.assertEqual(cwds, [self.wt.resolve(), self.tmp.resolve()])
+
     # -- helpers T-021 reuses -----------------------------------------------
 
     def test_verified_commit_and_origin_tip(self):

@@ -154,9 +154,12 @@ def verified_commit(repo, task):
     return commit if isinstance(commit, str) and commit else None
 
 
-def origin_tip(config, branch):
+def origin_tip(config, branch, cwd=None):
     """The sha of `refs/heads/<branch>` on `origin`, or None when origin has no such branch
     or there is no `origin` remote (checked locally first: no host call then).
+
+    `cwd` is where git runs (default: the project root); pass the directory a push of
+    the branch would run in, so origin means the same remote for both.
 
     Reads origin with `git ls-remote` through hostcli, which raises YanfFail `auth`,
     `unreachable` or `rate-limited`. Any other failure, or output that isn't a sha,
@@ -164,8 +167,9 @@ def origin_tip(config, branch):
     """
     if not worktree.valid_branch_name(branch):
         raise YanfFail(f"{branch!r} is not a valid branch name", code="no-branch")
+    cwd = cwd or config.root
     try:
-        remote = worktree._git(config.root, "remote", "get-url", "origin", check=False)
+        remote = worktree._git(cwd, "remote", "get-url", "origin", check=False)
     except worktree._GIT_UNAVAILABLE as e:
         raise YanfFail(f"git remote get-url origin failed: {e}", code="git") from e
     if remote.returncode == 2:  # git's exit code for "No such remote"
@@ -174,7 +178,7 @@ def origin_tip(config, branch):
         raise YanfFail(f"git remote get-url origin failed: {hostcli.redact((remote.stderr or '').strip())}",
                        code="git")
     ref = f"refs/heads/{branch}"
-    p = hostcli.run(["git", "ls-remote", "origin", ref], cwd=config.root)
+    p = hostcli.run(["git", "ls-remote", "origin", ref], cwd=cwd)
     if not p.ok:
         raise YanfFail(f"git ls-remote origin {ref} failed: {(p.stderr or p.stdout).strip() or f'exit {p.code}'}",
                        code="git")
@@ -203,7 +207,9 @@ def _check_verified_commit(repo, task):
             code="not-verified",
             ref=ref,
         )
-    theirs = origin_tip(repo.config, branch)
+    # Read origin where `forge open` pushes from: the task's worktree, or the root without one.
+    wt = repo.config.worktree_for(ref)
+    theirs = origin_tip(repo.config, branch, cwd=wt if wt.is_dir() else repo.config.root)
     if theirs is not None and theirs != v:
         raise YanfFail(
             f"origin's {branch} is at {theirs}, not the verified commit {v}; a person must look at what was "
