@@ -18,9 +18,13 @@ Order, and what each step may run:
    any push. (GitLab's only native command, `glab stack sync`, does.)
 6. `hostcli.push`: the task's own branch, never forced. The only push.
 7. Create the pull request; or, with native stacking, run the driver's
-   non-rewriting submit (`gh stack submit`) and check that it moved no remote
-   branch: the task's branch must still be at the SHA just pushed and every
-   other branch where it was (else `needs-person`).
+   non-rewriting submit (`gh stack submit`). Submit may push the whole stack
+   from inside `gh`, outside `hostcli.push`, so first every ancestor branch in
+   the stack is pushed through `hostcli.push` (any refusal, such as a
+   diverged branch: `needs-person`, and submit doesn't run). Then the heads
+   and tags of every remote are listed before submit and again afterwards,
+   whether submit succeeded or not; if any ref moved, `needs-person` names
+   them.
 8. Write `pr` and save, then `lifecycle.advance(..., "in-pr")`. `pr` is saved
    first, so a refused advance still leaves the pull request recorded.
 
@@ -75,9 +79,10 @@ def run(repo, driver, task):
     # 4. The host: preflight, then any pull request already open for the branch.
     check = preflight(drv)
     existing = drv.find_pr(branch)
-    if existing and existing["state"] == "closed":
-        raise YanfFail(f"{ref}'s pull request {existing['url']} was closed; a person reopens it, or clears it "
-                       "and reruns `yanf forge open`", code="needs-person", ref=ref)
+    if existing and existing["state"] != "open":
+        raise YanfFail(f"{ref}'s branch already has a {existing['state']} pull request, {existing['url']}; "
+                       "YANF records only an open one. A person decides: reopen it, or record or open another",
+                       code="needs-person", ref=ref)
     native = existing is None and check["stacking"] == "native"
 
     # 5. Never run a native command that rewrites branches.
@@ -99,9 +104,21 @@ def run(repo, driver, task):
     if existing:
         url, created = existing["url"], False
     elif native:
-        before = _remote_heads(cwd, ref)
-        drv.run_native(drv.native_submit)
-        _check_remote_unchanged(before, _remote_heads(cwd, ref), branch, sha, drv.native_submit.command, ref)
+        _send_ancestors(repo, task, cwd, drv.native_submit.command)
+        command = drv.native_submit.command
+        before = _remote_refs(cwd, ref)
+        try:
+            drv.run_native(drv.native_submit)
+        finally:
+            # Runs on failure too: a submit that fails halfway may have pushed already.
+            moved = _moved(before, _remote_refs(cwd, ref))
+            if moved:
+                raise YanfFail(f"`{command}` moved refs that YANF didn't push: {', '.join(moved)}. "
+                               f"YANF pushes only through its own guarded push, so a person checks these refs "
+                               f"before {ref} goes further", code="needs-person", ref=ref)
+        if _remote_refs(cwd, ref).get(("origin", f"refs/heads/{branch}")) != sha:
+            raise YanfFail(f"{branch} on origin is no longer at {sha[:12]}, the commit just pushed; a person checks "
+                           "it", code="needs-person", ref=ref)
         found = drv.find_pr(branch)
         if not found:
             raise YanfFail(f"`{drv.native_submit.command}` ran but no pull request exists for {branch}",
@@ -183,25 +200,63 @@ def _local_sha(cwd, branch, ref):
     return sha
 
 
-def _remote_heads(cwd, ref):
-    r = hostcli.run(["git", "ls-remote", "--heads", "origin"], cwd=cwd)
+def _stack_ancestors(repo, task):
+    """The tasks below `task` in its stack, nearest first: each one's parent is
+    the dependency `lifecycle.stack_base` builds on (in-pr, with a branch)."""
+    out, seen, cur = [], {task.ref}, task
+    while True:
+        parent = None
+        for d in cur.meta.get("depends_on") or []:
+            dep = repo.find(str(d))
+            if dep is not None and dep.status == "in-pr" and dep.meta.get("branch"):
+                parent = dep
+                break
+        if parent is None or parent.ref in seen:
+            return out
+        out.append(parent)
+        seen.add(parent.ref)
+        cur = parent
+
+
+def _send_ancestors(repo, task, cwd, command):
+    """Push each ancestor's branch through hostcli.push, so submit has nothing of its own to push."""
+    pushed = []
+    for anc in _stack_ancestors(repo, task):
+        branch = anc.meta.get("branch")
+        try:
+            r = hostcli.push(repo.config, anc, cwd)
+        except YanfFail as e:
+            why = e.message
+        else:
+            if r.code == 0:
+                pushed.append(branch)
+                continue
+            why = (r.stderr or r.stdout).strip() or f"git exited {r.code}"
+        raise YanfFail(f"before `{command}`, YANF pushes the stack below {task.ref} itself, and pushing "
+                       f"{anc.ref}'s branch {branch} was refused ({why}); `{command}` did not run. A person "
+                       "brings that branch in line with origin", code="needs-person", ref=task.ref)
+    return pushed
+
+
+def _remote_refs(cwd, ref):
+    """{(remote, refname): sha} for the heads and tags of every remote."""
+    r = hostcli.run(["git", "remote"], cwd=cwd)
     if r.code != 0:
-        raise YanfFail(f"couldn't list origin's branches: {(r.stderr or r.stdout).strip()}", code="host-error",
-                       ref=ref)
-    heads = {}
-    for line in r.stdout.splitlines():
-        sha, _, name = line.partition("\t")
-        if name.startswith("refs/heads/"):
-            heads[name.removeprefix("refs/heads/")] = sha.strip()
-    return heads
+        raise YanfFail(f"couldn't list the remotes: {(r.stderr or r.stdout).strip()}", code="host-error", ref=ref)
+    refs = {}
+    for remote in r.stdout.split():
+        ls = hostcli.run(["git", "ls-remote", "--heads", "--tags", remote], cwd=cwd)
+        if ls.code != 0:
+            raise YanfFail(f"couldn't list {remote}'s refs: {(ls.stderr or ls.stdout).strip()}", code="host-error",
+                           ref=ref)
+        for line in ls.stdout.splitlines():
+            sha, _, name = line.partition("\t")
+            if name:
+                refs[(remote, name.strip())] = sha.strip()
+    return refs
 
 
-def _check_remote_unchanged(before, after, branch, sha, command, ref):
-    moved = sorted(b for b in set(before) | set(after) if before.get(b) != after.get(b))
-    if after.get(branch) != sha and branch not in moved:
-        moved.append(branch)
-    if moved:
-        raise YanfFail(f"`{command}` changed origin's branches ({', '.join(moved)}); {branch} should still be at "
-                       f"{sha[:12]}. YANF only pushes through its own push: a person checks the stack, and the "
-                       f"driver's declaration that `{command}` doesn't rewrite branches is wrong",
-                       code="needs-person", ref=ref)
+def _moved(before, after):
+    """Refs created, changed or deleted between two snapshots, as `remote refname`."""
+    return [f"{remote} {name}" for remote, name in sorted(set(before) | set(after))
+            if before.get((remote, name)) != after.get((remote, name))]

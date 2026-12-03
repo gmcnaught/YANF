@@ -3,10 +3,16 @@
 The test project's stacked tasks are A <- B: A is `in-pr`, B is `in-verify`
 with a PASS verify report and one commit in its worktree. Host CLIs are the
 doubles; `origin` is a local bare repository reached through the `git` double.
+
+Building that project takes a dozen yanf and git commands, so it is built once
+for the module and copied for each test (`git worktree repair` and
+`git remote set-url` point the copy at itself and its own remote).
 """
 
 import json
+import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from unittest import mock
 
@@ -39,11 +45,50 @@ def run_git(*args, cwd):
                           cwd=cwd, check=True, capture_output=True, text=True).stdout
 
 
+_TEMPLATE = {}
+
+
+def tearDownModule():
+    if _TEMPLATE:
+        shutil.rmtree(_TEMPLATE["dir"], ignore_errors=True)
+
+
 class OpenProject(ProjectTest):
     host = "github"
 
     def setUp(self):
         super().setUp()
+        self.bare = self.tmp.parent / (self.tmp.name + "-remote.git")
+        self.addCleanup(shutil.rmtree, self.bare, True)
+        if not _TEMPLATE:
+            self.build_project()
+            tpl = Path(tempfile.mkdtemp(prefix="yanf-open-template-"))
+            shutil.copytree(self.tmp, tpl / "project", symlinks=True)
+            shutil.copytree(self.bare, tpl / "remote.git", symlinks=True)
+            _TEMPLATE.update(dir=tpl, A=self.A, B=self.B)
+        else:
+            shutil.rmtree(self.tmp)
+            shutil.copytree(_TEMPLATE["dir"] / "project", self.tmp, symlinks=True)
+            shutil.copytree(_TEMPLATE["dir"] / "remote.git", self.bare, symlinks=True)
+            self.A, self.B = _TEMPLATE["A"], _TEMPLATE["B"]
+            wts = self.tmp / ".yanf" / "worktrees"
+            run_git("worktree", "repair", *(str(p) for p in sorted(wts.iterdir())), cwd=self.tmp)
+            run_git("remote", "set-url", "origin", str(self.bare), cwd=self.tmp)
+        if self.host != "github":
+            cfg = self.tmp / "yanf.toml"
+            cfg.write_text(cfg.read_text().replace('forge = "github"', f'forge = "{self.host}"', 1))
+        self.branch = self.task(self.B).meta["branch"]
+        self.a_branch = self.task(self.A).meta["branch"]
+        self.wt = self.tmp / ".yanf" / "worktrees" / self.B
+        self.assertEqual(run_git("rev-parse", "--show-toplevel", cwd=self.wt).strip(), str(self.wt.resolve()))
+
+        self.hosts = doubles.install(self)
+        self.clock = RecordingClock()
+        patcher = mock.patch.object(hostcli, "CLOCK", self.clock)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def build_project(self):
         self.set_feedback('test = "true"')
         self.approved_prd()
         self.ok("new", "epic", "login")
@@ -51,12 +96,7 @@ class OpenProject(ProjectTest):
         self.B = self.ok("new", "task", "login", "B", "--depends", self.A)["ref"]
         for t in (self.A, self.B):
             self.fill_task(t, "login")
-        if self.host != "github":
-            cfg = self.tmp / "yanf.toml"
-            cfg.write_text(cfg.read_text().replace('forge = "github"', f'forge = "{self.host}"', 1))
-        self.bare = self.tmp.parent / (self.tmp.name + "-remote.git")
         subprocess.run(["git", "init", "-q", "--bare", str(self.bare)], check=True)
-        self.addCleanup(subprocess.run, ["rm", "-rf", str(self.bare)])
         run_git("init", "-q", "-b", "main", cwd=self.tmp)
         run_git("add", "-A", cwd=self.tmp)
         run_git("commit", "-q", "-m", "start", cwd=self.tmp)
@@ -66,15 +106,6 @@ class OpenProject(ProjectTest):
         self.build(self.A, "a.txt")
         self.ok("advance", self.A, "in-pr")
         self.build(self.B, "b.txt")
-        self.branch = self.task(self.B).meta["branch"]
-        self.a_branch = self.task(self.A).meta["branch"]
-        self.wt = self.tmp / ".yanf" / "worktrees" / self.B
-
-        self.hosts = doubles.install(self)
-        self.clock = RecordingClock()
-        patcher = mock.patch.object(hostcli, "CLOCK", self.clock)
-        patcher.start()
-        self.addCleanup(patcher.stop)
 
     def build(self, ref, name):
         wt = Path(self.ok("start", ref)["worktree"])
@@ -264,6 +295,13 @@ class OpenGitHubTest(OpenProject):
         self.assertIn(GH_PR, res["errors"][0]["message"])
         self.assertEqual(self.pushes(), [])
 
+    def test_merged_pull_request_needs_a_person(self):
+        self.hosts.script("gh", ["pr", "list"], stdout=json.dumps([{"url": GH_PR, "number": 12, "state": "MERGED"}]))
+        res = self.fails("forge", "open", self.B, code=1, error="needs-person")
+        self.assertIn("merged", res["errors"][0]["message"])
+        self.assertEqual(self.pushes(), [])
+        self.assertIsNone(self.task(self.B).meta.get("pr"))
+
     def test_already_in_pr_returns_it_without_writing(self):
         self.gh_created()
         self.ok("forge", "open", self.B)
@@ -347,53 +385,134 @@ class NativeGitHubTest(OpenProject):
             {"stdout": "[]"}, {"stdout": json.dumps([{"url": GH_PR, "number": 12, "state": "OPEN"}])}])
         self.hosts.script("gh", ["stack", "submit"], stdout="submitted\n")
 
-    def test_pushes_then_submits_and_records(self):
+    def bare_git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.bare, check=True, capture_output=True, text=True).stdout.strip()
+
+    def with_submit(self, effect):
+        """Run `effect()` inside the native submit (after the doubles answer it)."""
+        real = GitHubDriver.run_native
+
+        def run_native(drv, command):
+            r = real(drv, command)
+            return effect(r)
+
+        p = mock.patch.object(GitHubDriver, "run_native", run_native)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def push_index(self, branch):
+        ref = f"refs/heads/{branch}"
+        return next(i for i, c in enumerate(self.all_calls())
+                    if c[0] == "git" and "push" in c and c[-1] == f"{ref}:{ref}")
+
+    def test_pushes_the_stack_then_submits_and_records(self):
+        self.assertIsNone(self.remote_sha(self.a_branch))  # A's branch was never pushed
         data = self.ok("forge", "open", self.B)
         self.assertEqual((data["pr"], data["created"], data["stacking"]), (GH_PR, True, "native"))
         gh = self.hosts.calls("gh")
         self.assertIn(["stack", "submit"], gh)
         self.assertFalse([c for c in gh if c[:2] == ["pr", "create"]])
         seq = self.all_calls()
-        push_at = next(i for i, c in enumerate(seq) if c[0] == "git" and "push" in c and "remote" not in c)
         submit_at = seq.index(["gh", "stack", "submit"])
-        self.assertLess(push_at, submit_at)
-        self.assertTrue(any(c[0] == "git" and "ls-remote" in c for c in seq[submit_at:]))
+        self.assertLess(self.push_index(self.branch), submit_at)
+        self.assertLess(self.push_index(self.a_branch), submit_at)  # the unpushed ancestor, through hostcli.push
+        self.assertEqual(self.remote_sha(self.a_branch), self.local_sha(self.a_branch))
+        self.assertTrue(any(c[:3] == ["git", "ls-remote", "--heads"] for c in seq[:submit_at]))
+        self.assertTrue(any(c[:3] == ["git", "ls-remote", "--heads"] for c in seq[submit_at:]))
         self.assertEqual(self.task(self.B).status, "in-pr")
-        self.assert_one_safe_push()
+        for c in self.pushes():
+            self.assertFalse(any(a.startswith(("--force", "+")) for a in c), c)
+
+    def test_diverged_ancestor_needs_a_person_and_submit_doesnt_run(self):
+        tree = self.bare_git("rev-parse", "main^{tree}")
+        other = self.bare_git("commit-tree", tree, "-p", "main", "-m", "someone else's commit")
+        self.bare_git("update-ref", f"refs/heads/{self.a_branch}", other)
+        res = self.fails("forge", "open", self.B, code=1, error="needs-person")
+        msg = res["errors"][0]["message"]
+        self.assertIn(self.a_branch, msg)
+        self.assertIn("did not run", msg)
+        self.assertNotIn(["stack", "submit"], self.hosts.calls("gh"))
+        self.assertEqual(self.remote_sha(self.a_branch), other)  # nothing forced
+        self.assertEqual(self.task(self.B).status, "in-verify")
+
+    def test_ancestor_refused_by_the_push_guard(self):
+        t = self.task(self.A)
+        t.meta["branch"] = "main"  # a protected branch: hostcli.push refuses without running git
+        t.save()
+        res = self.fails("forge", "open", self.B, code=1, error="needs-person")
+        self.assertIn("main", res["errors"][0]["message"])
+        self.assertNotIn(["stack", "submit"], self.hosts.calls("gh"))
 
     def test_remote_sha_changed_by_submit_needs_a_person(self):
-        real = GitHubDriver.run_native
-        bare, base = self.bare, self.local_sha("main")
-        branch = self.branch
+        base = self.local_sha("main")
 
-        def moving(drv, command):
-            r = real(drv, command)
-            subprocess.run(["git", "update-ref", f"refs/heads/{branch}", base], cwd=bare, check=True)
+        def effect(r):
+            subprocess.run(["git", "update-ref", f"refs/heads/{self.branch}", base], cwd=self.bare, check=True)
             return r
 
-        with mock.patch.object(GitHubDriver, "run_native", moving):
-            res = self.fails("forge", "open", self.B, code=1, error="needs-person")
-        self.assertIn(self.branch, res["errors"][0]["message"])
+        self.with_submit(effect)
+        res = self.fails("forge", "open", self.B, code=1, error="needs-person")
+        self.assertIn(f"origin refs/heads/{self.branch}", res["errors"][0]["message"])
+        self.assertNotIn("declaration", res["errors"][0]["message"])
         self.assertEqual(self.task(self.B).status, "in-verify")
         self.assertIsNone(self.task(self.B).meta.get("pr"))
 
-    def test_other_branch_moved_by_submit_needs_a_person(self):
-        real = GitHubDriver.run_native
-        bare, sha = self.bare, self.local_sha(self.branch)
+    def test_other_ref_moved_by_submit_needs_a_person(self):
+        sha = self.local_sha(self.branch)
 
-        def moving(drv, command):
-            r = real(drv, command)
-            subprocess.run(["git", "update-ref", "refs/heads/main", sha], cwd=bare, check=True)
+        def effect(r):
+            subprocess.run(["git", "update-ref", "refs/heads/main", sha], cwd=self.bare, check=True)
+            subprocess.run(["git", "update-ref", "refs/tags/v9", sha], cwd=self.bare, check=True)
             return r
 
-        with mock.patch.object(GitHubDriver, "run_native", moving):
-            res = self.fails("forge", "open", self.B, code=1, error="needs-person")
-        self.assertIn("main", res["errors"][0]["message"])
+        self.with_submit(effect)
+        msg = self.fails("forge", "open", self.B, code=1, error="needs-person")["errors"][0]["message"]
+        self.assertIn("origin refs/heads/main", msg)
+        self.assertIn("origin refs/tags/v9", msg)
+
+    def test_submit_that_fails_after_a_partial_push(self):
+        def effect(r):
+            subprocess.run(["git", "update-ref", "refs/heads/yanf/login/stray", self.local_sha("main")],
+                           cwd=self.bare, check=True)
+            raise YanfFail("`gh stack submit` failed: half done", code="host-error")
+
+        self.with_submit(effect)
+        msg = self.fails("forge", "open", self.B, code=1, error="needs-person")["errors"][0]["message"]
+        self.assertIn("origin refs/heads/yanf/login/stray", msg)
+        self.assertIsNone(self.task(self.B).meta.get("pr"))
+
+    def test_submit_that_fails_cleanly_reports_its_error(self):
+        self.hosts.script("gh", ["stack", "submit"], code=1, stderr="stack broke\n")
+        res = self.fails("forge", "open", self.B, code=1, error="host-error")
+        self.assertIn("stack broke", res["errors"][0]["message"])
+        self.assertEqual(self.task(self.B).status, "in-verify")
+
+    def test_every_remote_is_watched(self):
+        other = self.tmp.parent / (self.tmp.name + "-mirror.git")
+        self.addCleanup(shutil.rmtree, other, True)
+        subprocess.run(["git", "init", "-q", "--bare", str(other)], check=True)
+        run_git("remote", "add", "mirror", str(other), cwd=self.tmp)
+
+        def effect(r):
+            subprocess.run(["git", "--git-dir", str(other), "fetch", "-q", str(self.bare), "main:refs/heads/main"],
+                           check=True)
+            return r
+
+        self.with_submit(effect)
+        msg = self.fails("forge", "open", self.B, code=1, error="needs-person")["errors"][0]["message"]
+        self.assertIn("mirror refs/heads/main", msg)
 
     def test_existing_pr_skips_submit(self):
         self.hosts.script("gh", ["pr", "list"], stdout=json.dumps([{"url": GH_PR, "number": 12, "state": "OPEN"}]))
         self.assertEqual(self.ok("forge", "open", self.B)["reused"], True)
         self.assertNotIn(["stack", "submit"], self.hosts.calls("gh"))
+
+
+class StackAncestorsTest(OpenProject):
+    def test_ancestors_follow_stack_base(self):
+        repo = Repo(Config.load(self.tmp))
+        self.assertEqual([t.ref for t in forge_open._stack_ancestors(repo, repo.get(self.B))], [self.A])
+        self.assertEqual(forge_open._stack_ancestors(repo, repo.get(self.A)), [])
 
 
 class OpenGitLabTest(OpenProject):
