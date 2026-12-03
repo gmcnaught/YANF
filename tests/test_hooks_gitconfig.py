@@ -65,6 +65,21 @@ ALLOWED = [
         "clone", "pull", "rebase", "revert", "reflog", "gc", "help", "version", "var", "cat-file")],
     "git --version",
     "git",
+    # Principal review: git's global options before a builtin.
+    "git --no-pager log",
+    "git -P diff",
+    "git -p log",
+    "git --literal-pathspecs status",
+    "git --no-optional-locks status",
+    "git --attr-source HEAD log",
+    "git --attr-source=HEAD log",
+    "git --bare log",
+    # Principal review: a variable from the inherited environment, or assigned a plain value here.
+    'out=/tmp/x.txt; echo hi > "$out"',
+    'echo hi > "$TMPDIR/x"',
+    'git log > "$out"',
+    "echo x > $HOME/notes.txt",
+    'for f in a b; do git show HEAD:$f > "$f"; done',
 ]
 
 DENIED_CONFIG = [
@@ -139,6 +154,9 @@ DENIED_NOT_BUILTIN = [
     "sudo git p",
     "git status && git st",
     "git lfs ls-files",
+    # Principal review: a global option's value read as the subcommand, and options the hook doesn't know.
+    "git --attr-source status p",
+    "git --frobnicate status p",
     "(cd /tmp/evil && git p)",
     "echo $(git p)",
 ]
@@ -165,6 +183,16 @@ DENIED_FILES = [
     "cp /tmp/config .git/",
     "cp -t .git /tmp/config",
     "dd if=/tmp/x of=.git/config",
+    # Principal review: brace expansion, HOME-like variables, and variables assigned here.
+    "tee .git/{config,x} < x",
+    "echo x > ${XDG_CONFIG_HOME}/git/config",
+    'echo x > "$GIT_DIR/config"',
+    'echo x > "$GIT_COMMON_DIR/config.worktree"',
+    "d=.git; echo x >> $d/config",
+    'f=$(git rev-parse --git-path config); echo x >> "$f"',
+    'for f in .git/config; do echo x > "$f"; done',
+    "echo x > ${out:-.git/config}",
+    'echo x > "$TMPDIR/.git/config"',
 ]
 
 # Without `git` in the text: decided outside the push check.
@@ -172,8 +200,9 @@ DENIED_FILES_NO_GIT = [
     "cp /tmp/x .g?t/config",
     "echo x >> .g[i]t/config",
     "echo x > ~/.config/g*/config",
-    'cat x > "$f"',
-    'echo x > "$d/config"',
+    'f=$(mktemp); cat x > "$f"',
+    'd=.g?t; echo x > "$d/config"',
+    "tee ~/.{gitconfig,x} < x",
     "sed -i s/a/b/ .g*/config",
 ]
 
@@ -267,6 +296,7 @@ class ConfigBashTest(GitConfigCase):
             "cp /tmp/x .g?t/config": "git config file",
             "git -C /tmp/evil p": "aliases and external git commands",
             "git psuh origin a:main": "`git psuh`",
+            "git --frobnicate status p": "`--frobnicate`",
         }
         for command, needle in cases.items():
             with self.subTest(command=command):
