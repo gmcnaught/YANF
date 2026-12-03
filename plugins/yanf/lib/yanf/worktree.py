@@ -61,14 +61,27 @@ def is_git_project(config):
     return (config.root / ".git").exists()
 
 
+# git can be missing (OSError) or hang past _git's timeout (SubprocessError).
+_GIT_UNAVAILABLE = (OSError, subprocess.SubprocessError)
+
+
 def head_sha(path):
-    """The full sha of HEAD in `path`, or None (no commits yet, not a repo, no git)."""
+    """The full sha of HEAD in `path`, or None (no commits yet, not a repo, git unavailable)."""
     try:
         p = _git(path, "rev-parse", "--verify", "-q", "HEAD", check=False)
-    except OSError:
+    except _GIT_UNAVAILABLE:
         return None
     sha = p.stdout.strip()
     return sha if p.returncode == 0 and sha else None
+
+
+def tracked_changes(path):
+    """`git status --porcelain` for tracked files only, or None if git can't say."""
+    try:
+        p = _git(path, "status", "--porcelain", "--untracked-files=no", check=False)
+    except _GIT_UNAVAILABLE:
+        return None
+    return p.stdout if p.returncode == 0 else None
 
 
 def head_state(path):
@@ -82,7 +95,7 @@ def head_state(path):
         branch = b.stdout.strip() if b.returncode == 0 else ""
         s = _git(path, "status", "--porcelain", check=False)
         clean = s.stdout.strip() == "" if s.returncode == 0 else None
-    except OSError:
+    except _GIT_UNAVAILABLE:
         return {"head": None, "branch": None, "clean": None}
     return {"head": head, "branch": branch or None, "clean": clean}
 

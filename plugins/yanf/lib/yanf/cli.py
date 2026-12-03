@@ -360,17 +360,19 @@ def cmd_check(args):
     if cwd is None:
         cwd = str(repo.config.work_dir)
     # Task evidence (R11): what was checked, read before the run in the directory it runs in.
-    state = None
+    state = tracked = None
     if task is not None:
         state = {"head": None, "branch": None, "clean": None}
         if worktree_mod.is_git_project(repo.config):
             state = worktree_mod.head_state(cwd)
+            tracked = worktree_mod.tracked_changes(cwd)
     rep = check_mod.run(repo.config, suite=args.suite, only=as_list(args.only) or None, cwd=cwd)
     rep["cwd"] = cwd
     saved = None
     if task is not None:
-        if state["head"] is not None and worktree_mod.head_sha(cwd) != state["head"]:
-            state["head"] = None  # HEAD moved during the run: no single commit was checked
+        if state["head"] is not None and (worktree_mod.head_sha(cwd) != state["head"] or tracked is None
+                                          or worktree_mod.tracked_changes(cwd) != tracked):
+            state["head"] = None  # HEAD or tracked files changed during the run: no single commit was checked
         rep.update(state)
         saved = _rel(repo, check_mod.save_for_task(repo, task, rep))
         rep["saved_to"] = saved
