@@ -10,10 +10,13 @@ Order, and what each step may run:
 1. A PASS verify report (reads `.yanf/` only; no subprocess) -> `not-verified`.
    A task already `in-pr` with `pr` set returns it here, after a read-only
    preflight: no push, no write to the host.
-2. The `in-pr` preconditions (`lifecycle._preconditions`: a local read-only
-   `git diff`) -> `risk-raised`, `gated`.
-3. A clean worktree (local `git status`) -> `dirty`.
-4. Preflight, the first host call; then look up a pull request for the branch.
+2. A clean worktree (local `git status`) -> `dirty`.
+3. The `in-pr` preconditions (`lifecycle._preconditions`: a local read-only
+   `git diff` -> `risk-raised`, `gated`; the PASS report's `commit` at the
+   local tip -> `not-verified`, `no-branch`, `git`; then origin's branch, read
+   with `git ls-remote`, absent or at that commit -> `not-verified`, `auth`,
+   `unreachable`, `rate-limited`).
+4. Preflight; then look up a pull request for the branch.
    Only one whose head is in this repository counts: the drivers drop a
    fork's pull request with the same branch name, and `_ours` drops any match
    not reported as same-repository. Such a match is ignored, not refused: it
@@ -65,10 +68,7 @@ def run(repo, driver, task):
     if why:
         raise YanfFail(f"can't open a pull request for {ref}: {why}", code="unsafe-push", ref=ref)
 
-    # 2. Risk floors and plan approval (local read-only git diff).
-    lifecycle._preconditions(repo, task, task.status, "in-pr", None)
-
-    # 3. Nothing uncommitted would be left out of the pull request.
+    # 2. Nothing uncommitted would be left out of the pull request (local `git status`).
     wt = repo.config.worktree_for(ref)
     if wt.is_dir():
         if not worktree.is_clean(wt):
@@ -77,6 +77,10 @@ def run(repo, driver, task):
         cwd = wt
     else:
         cwd = repo.config.root  # the worktree is gone: push the branch from the control checkout
+
+    # 3. The in-pr preconditions: risk floors and plan approval (local read-only git diff), then
+    #    the verified commit at the local tip and on origin (`git ls-remote`, the first host call).
+    lifecycle._preconditions(repo, task, task.status, "in-pr", None)
     base = lifecycle.stack_base(task, repo)
     drv = type(driver)(cwd=str(cwd), clock=driver.clock)
 

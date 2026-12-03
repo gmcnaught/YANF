@@ -19,7 +19,10 @@ them.
 The call log is test-only and unredacted (see `Doubles.calls`).
 
 The `git` double records argv and runs the real git, so tests can push to a
-local bare repository and then assert on what was pushed and how.
+local bare repository and then assert on what was pushed and how. A test can
+also script `git` the same way (`hosts.script("git", ["ls-remote"], ...)`):
+a call matching a scripted prefix gets the response; every other call still
+runs the real git.
 
 The doubles are `/bin/sh` scripts, not Python, because the suite runs a few
 thousand of them and a shell starts about ten times faster. `script()`
@@ -94,11 +97,12 @@ class Doubles:
         (self.dir / LOG).write_bytes(b"")
         for cli in HOST_CLIS:
             self._write_host(cli)
+        self._real_git = None
         if git:
-            real = shutil.which("git")
-            if real is None:
+            self._real_git = shutil.which("git")
+            if self._real_git is None:
                 raise RuntimeError("the git double needs a real git on PATH")
-            self._script_file("git", _GIT_SCRIPT.format(name="git", env=ENV, log=LOG, git=_q(real)))
+            self._script_file("git", _GIT_SCRIPT.format(name="git", env=ENV, log=LOG, git=_q(self._real_git)))
         self._saved = {k: os.environ.get(k) for k in ("PATH", ENV)}
         os.environ["PATH"] = str(self.bin) + os.pathsep + os.environ.get("PATH", "")
         os.environ[ENV] = str(self.dir)
@@ -116,7 +120,9 @@ class Doubles:
         os.replace(tmp, p)
 
     def _write_host(self, cli):
-        """Generate the double for `cli`: one branch per prefix, longest first."""
+        """Generate the double for `cli`: one branch per prefix, longest first.
+
+        An unmatched call is unscripted, except for `git`, which runs the real git."""
         lines = ["#!/bin/sh", _RECORD.format(name=cli, env=ENV, log=LOG).rstrip("\n")]
         entries = sorted(self._table.get(cli, []), key=lambda e: -len(e["prefix"]))  # stable: first wins a tie
         for i, e in enumerate(entries):
@@ -138,7 +144,10 @@ class Doubles:
                 lines += ["  " + s for s in _emit(resp)]
         if entries:
             lines.append("fi")
-        lines.append(_UNSCRIPTED.format(python=_q(sys.executable), name=cli).rstrip("\n"))
+        if cli == "git":
+            lines.append(f'exec {_q(self._real_git)} "$@"')
+        else:
+            lines.append(_UNSCRIPTED.format(python=_q(sys.executable), name=cli).rstrip("\n"))
         self._script_file(cli, "\n".join(lines) + "\n")
 
     def script(self, cli, prefix, response=None, *, stdout="", stderr="", code=0):
@@ -148,7 +157,8 @@ class Doubles:
         entries = [e for e in self._table.setdefault(cli, []) if e["prefix"] != list(prefix)]
         entries.append({"prefix": list(prefix), "response": _normalize(response), "counter": self._counter()})
         self._table[cli] = entries
-        if cli in HOST_CLIS and (self.bin / cli).exists():  # a test may have removed a double
+        scriptable = cli in HOST_CLIS or (cli == "git" and self._real_git)
+        if scriptable and (self.bin / cli).exists():  # a test may have removed a double
             self._write_host(cli)
 
     def all_calls(self):
