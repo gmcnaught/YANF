@@ -1,6 +1,7 @@
 """Shared test helpers: run yanf in-process against a temporary project."""
 
 import contextlib
+import functools
 import io
 import json
 import os
@@ -393,3 +394,130 @@ def fresh_raise(exc_type, *args):
         raise exc_type(*args)
 
     return side_effect
+
+
+# -- subprocess guard (PRD R9) -------------------------------------------------------
+#
+# Importing this module wraps subprocess.Popen.__init__ to count the subprocesses
+# each test starts (setUp, body, tearDown and cleanups; not class or module
+# fixtures), and unittest.TestCase.run to fail a test that starts more than its
+# limit. It only counts: every subprocess starts as it would without it. A test
+# that replaces subprocess.run or subprocess.Popen with a mock starts no real
+# Popen, so its mock calls aren't counted. There is no switch to turn it off.
+
+SUBPROCESS_LIMIT = 100
+
+#: Tests that may start more than SUBPROCESS_LIMIT subprocesses: test id -> (limit, reason).
+#: Each limit is about 10% over the count measured when the guard landed (the count in the
+#: comment), so real growth still fails. Frozen (R9): ids may be removed, but a new one needs a
+#: person's approval; test_subprocess_guard pins the set.
+SUBPROCESS_ALLOWANCE = {
+    # The hook tables (R11 keeps them whole): hooks.handle runs git for each case.
+    "test_hooks_gitconfig.FailClosedConfigTest.test_push_check_error_denies_config_commands": (
+        860, "every DENIED config command through hooks.handle with the push check failing (776)"),
+    "test_hooks_push.FailClosedTest.test_hook_runs_no_git": (
+        860, "the unpatched pass runs every push case through hooks.handle with real git (774)"),
+    "test_hooks_push.NoBaseBranchTest.test_hook_runs_no_git": (
+        860, "the unpatched pass runs every push case through hooks.handle with real git (774)"),
+    "test_hooks_gitconfig.FailClosedConfigTest.test_hook_runs_no_subprocess": (
+        680, "the unpatched pass runs every config case through hooks.handle with real git (618)"),
+    "test_hooks_push.AllowListTest.test_denied_pushes_show_the_allowed_form": (
+        510, "every DENIED_PUSH case through hooks.handle, which runs git for each (462)"),
+    "test_hooks_gitconfig.ConfigBashTest.test_denied_with_the_rule_and_the_allowed_form": (
+        350, "every DENIED and DENIED_FILES_NO_GIT case through hooks.handle (318)"),
+    "test_hooks_gitconfig.ConfigBashTest.test_allowed": (
+        350, "every ALLOWED config command through hooks.handle, which runs git for each (312)"),
+    "test_hooks_push.AllowListTest.test_allowed": (
+        210, "every ALLOWED command through hooks.handle, which runs git for each (189)"),
+    "test_hooks_push.NoBaseBranchTest.test_allowed_push_needs_the_base_branch_set": (
+        210, "every ALLOWED command through hooks.handle without a base branch (189)"),
+    "test_hooks_push.AllowListTest.test_fallback_denies_and_says_how_to_get_around_it": (
+        140, "every DENIED_FALLBACK case through hooks.handle (123)"),
+    "test_hooks_evidence.EvidenceHookTest.test_shell_writes_denied": (
+        210, "each shell write to the evidence files through hooks.handle (186)"),
+    # Real git against a bare origin, plus the gh/glab doubles.
+    "test_forge_restack.RestackMergeOptionsTest.test_merge_options_dont_change_the_merges": (
+        300, "a full restack of a fresh chain for each of four merge options (268)"),
+    "test_forge_restack.RestackChainTest.test_restacks_the_chain": (
+        200, "one full restack of the chain on GitHub and again on GitLab (180)"),
+    "test_forge_restack.RestackChainTest.test_already_retargeted_makes_no_retarget_call": (
+        120, "a full restack, and the first test in its class, so it builds the class template (105)"),
+    "test_forge_drivers.StatusTest.test_ci": (
+        150, "every CI rollup case through the gh and glab doubles (136)"),
+    "test_forge_open.NativeGitHubTest.test_an_ancestor_without_a_verified_commit_proceeds_only_when_on_origin": (
+        130, "forge open with real git for each way an ancestor lacks a verified commit (115)"),
+    "test_forge_open.NativeGitHubTest.test_a_host_failure_reading_an_ancestors_origin_keeps_its_code": (
+        120, "forge open with real git, and the first test in its class, so it builds the stack (105)"),
+}
+
+
+class _SubprocessGuard:
+    """The count for the test now running and the limits to check it against."""
+
+    def __init__(self, allowance):
+        self.allowance = allowance
+        self.test = None
+        self.count = 0
+
+    def limit(self, test_id):
+        entry = self.allowance.get(test_id)
+        return SUBPROCESS_LIMIT if entry is None else entry[0]
+
+    def check(self, test, result, test_id, count):
+        limit = self.limit(test_id)
+        if count <= limit:
+            return
+        try:
+            raise AssertionError(f"{test_id} started {count} subprocesses; limit {limit} "
+                                 "(see SUBPROCESS_ALLOWANCE in tests/helpers.py)")
+        except AssertionError:
+            result.addFailure(test, sys.exc_info())
+
+
+def _install_subprocess_guard():
+    """Install the guard once per process, whatever name this module was imported under."""
+    guard = unittest.TestCase.__dict__.get("_yanf_subprocess_guard")
+    if guard is not None:
+        return guard
+    guard = _SubprocessGuard(SUBPROCESS_ALLOWANCE)
+    popen_init = subprocess.Popen.__init__
+    test_run = unittest.TestCase.run
+
+    @functools.wraps(popen_init)
+    def __init__(self, *args, **kwargs):
+        guard.count += 1
+        popen_init(self, *args, **kwargs)
+
+    @functools.wraps(test_run)
+    def run(self, result=None):
+        if result is None:  # as TestCase.run does, so an overflow has a result to go to
+            result = self.defaultTestResult()
+            getattr(result, "startTestRun", lambda: None)()
+            try:
+                return run(self, result)
+            finally:
+                getattr(result, "stopTestRun", lambda: None)()
+        # A test run inside another test (a scratch test case) is counted on its own, and
+        # what it starts isn't charged to the outer test.
+        outer = guard.test, guard.count
+        guard.test, guard.count = self.id(), 0
+        try:
+            return test_run(self, result)
+        finally:
+            test_id, count = guard.test, guard.count
+            guard.test, guard.count = outer
+            guard.check(self, result, test_id, count)
+
+    subprocess.Popen.__init__ = __init__
+    unittest.TestCase.run = run
+    unittest.TestCase._yanf_subprocess_guard = guard
+    return guard
+
+
+def subprocesses_started():
+    """How many subprocesses the test now running has started so far."""
+    return _GUARD.count
+
+
+_GUARD = _install_subprocess_guard()
+SUBPROCESS_ALLOWANCE = _GUARD.allowance  # the table the guard reads, if another import installed it
