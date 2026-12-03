@@ -359,3 +359,4 @@
 {"ts": "2026-12-03T21:57:05Z", "actor": "Claude", "event": "new", "ref": "T-034", "type": "task"}
 {"ts": "2026-12-03T21:57:11Z", "actor": "Claude", "event": "advance", "ref": "T-034", "frm": "open", "to": "in-progress", "why": null}
 {"ts": "2026-12-03T22:01:11Z", "actor": "Claude", "event": "advance", "ref": "T-034", "frm": "in-progress", "to": "in-verify", "why": "bare_git now passes -c user.name/user.email like the file's other helpers; with GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 test_forge_open failed before (same error as CI) and the whole suite passes after (616 OK); ledger 0 findings; yanf check passes on 21caafb"}
+{"ts": "2026-12-03T22:02:59Z", "actor": "Claude", "event": "review", "ref": "T-034", "result": "PASS"}
