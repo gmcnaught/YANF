@@ -181,3 +181,4 @@
 {"ts": "2026-12-03T02:53:31Z", "actor": "Claude", "event": "review", "ref": "T-016", "result": "PASS"}
 {"ts": "2026-12-03T02:56:13Z", "actor": "Claude", "event": "review", "ref": "T-018", "result": "FAIL"}
 {"ts": "2026-12-03T02:56:13Z", "actor": "Claude", "event": "advance", "ref": "T-018", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
+{"ts": "2026-12-03T02:58:13Z", "actor": "Claude", "event": "advance", "ref": "T-018", "frm": "in-progress", "to": "in-verify", "why": "Round-1 fix: any write-mode string literal or os.O_* flag in a command naming the evidence counts as a write (no paren matching); call-wrapped open() and os.O_* now tested; yanf check passes"}
