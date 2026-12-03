@@ -179,3 +179,5 @@
 {"ts": "2026-12-03T02:51:11Z", "actor": "Claude", "event": "advance", "ref": "T-018", "frm": "in-verify", "to": "in-progress", "why": "fixing harness findings"}
 {"ts": "2026-12-03T02:52:59Z", "actor": "Claude", "event": "advance", "ref": "T-018", "frm": "in-progress", "to": "in-verify", "why": "Harness findings fixed: write-mode-only open(), NotebookEdit deny tested, only frontmatter commit: compared; yanf check passes"}
 {"ts": "2026-12-03T02:53:31Z", "actor": "Claude", "event": "review", "ref": "T-016", "result": "PASS"}
+{"ts": "2026-12-03T02:56:13Z", "actor": "Claude", "event": "review", "ref": "T-018", "result": "FAIL"}
+{"ts": "2026-12-03T02:56:13Z", "actor": "Claude", "event": "advance", "ref": "T-018", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
