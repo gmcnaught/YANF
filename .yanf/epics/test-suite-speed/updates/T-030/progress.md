@@ -115,3 +115,40 @@
 - Proofs: discover passes (609 tests, 59.6s); every module passes alone;
   `suite_ledger.py check` finds 0; `git diff 809bc6c -- plugins yanf.toml`
   is empty; `yanf check --task T-030` PASS (65.0s).
+
+## 2026-12-03 (principal review 2 of 3: [high] the template exemption was a loophole)
+- Fixed. A template build is exempt only when all of these hold:
+  (1) its key is declared: bound at module level, directly or in a
+  module-level dict, list or tuple, in the tests/ module that defines it.
+  `template_steps` records its caller's module as `__module__`. The guard
+  scans newly imported tests/ modules before each top-level test, never
+  during one, so a binding made in a test isn't declared.
+  (2) It is the first build of that key in its scope: the running test's
+  module, or its class (the `cls` given must be in the test's MRO). A
+  rebuild in a live scope is charged. A scope is reset only by its own
+  class or module cleanup.
+  (3) The build stays within its own limit: 100, or a `template:<name>`
+  allowance entry. Over it, the build fails with
+  "template:<name> started N subprocesses; limit L".
+  A fixture-time build (setUpClass or setUpModule) is shared and capped the
+  same way. Any other build is charged to the running test. `shared_fixture`
+  is removed.
+- Tests (TemplateBuildTest): a declared first build isn't charged, in
+  either order ([50, 50]), for class and module templates; over the cap
+  fails naming the template (also for a dict-held key) and passes with a
+  patched `template:` entry. Each of these is charged and fails at 110: a
+  template made in the test, a lambda, a module-level binding made mid-test,
+  a rebuild of a declared key, a template for another class. Also tested:
+  the helpers module no longer exposes any "shared" helper.
+- Measured template builds: the largest is test_forge_open.BUILD at 76, so
+  no `template:` entries are needed. The table stays at 15 entries with the
+  same limits.
+- Proofs: per-test counts from the full run, the full run in reverse, and
+  each of the 617 ids alone are identical, and so are the template build
+  counts. The forge modules and hostcli reversed: 0 failures, 0 diffs.
+  Allowance ids alone: all pass, within their limits. discover passes (617
+  tests); every module passes alone; `python3 tests/test_hooks_push.py`
+  passes; `suite_ledger.py check` finds 0; plugins and yanf.toml unchanged;
+  `yanf check --task T-030` PASS. Guard overhead is about 10µs per test (a
+  benchmark of 2,000 empty tests); suite wall time follows machine load (base
+  checkout 67s, this branch 70–75s in the same window).
