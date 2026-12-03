@@ -248,3 +248,4 @@
 {"ts": "2026-12-03T15:31:32Z", "actor": "Claude", "event": "new", "ref": "I-017", "type": "intake"}
 {"ts": "2026-12-03T15:31:49Z", "actor": "Claude", "event": "advance", "ref": "T-021", "frm": "in-verify", "to": "in-progress", "why": "fixing harness findings"}
 {"ts": "2026-12-03T15:35:33Z", "actor": "Claude", "event": "advance", "ref": "T-021", "frm": "in-progress", "to": "in-verify", "why": "harness findings fixed: ancestors checked before any push, host-failure codes tested and name the ancestor, main/master refspec assertion, one-setup test; yanf check passes (suite 80.3s)"}
+{"ts": "2026-12-03T15:44:07Z", "actor": "Claude", "event": "review", "ref": "T-021", "result": "PASS"}
