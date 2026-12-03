@@ -75,9 +75,9 @@ class Normaliser:
     """Canonical text for a value, with per-run values replaced by a small, explicit rule list.
 
     Rules, in order: the repo root -> <repo>; a path component under the temp dir -> <tmp>;
-    64- and 40-hex shas, and 7-12 hex abbreviations with a digit and a letter -> <sha>; other
-    hex runs of 13 or more with a digit and a letter -> <hexN>; measured seconds -> <secs>; ISO
-    timestamps -> <ts>; the run's own dates -> <today>.
+    40- and 64-hex shas and 7-12 lowercase hex words (abbreviations) -> <sha>; other hex runs of
+    13 or more with a digit and a letter -> <hexN>; measured seconds -> <secs>; ISO timestamps
+    -> <ts>; the run's own dates -> <today>.
     Everything else stays literal, so reason text compares exactly. Sets and dict items are
     sorted and object addresses dropped, so a value's text doesn't depend on hashing or memory.
     """
@@ -91,8 +91,7 @@ class Normaliser:
         # Commits carry their time, so their ids change per run: full ids, git's and yanf's
         # abbreviations, and test inputs cut from or padded onto a real id (kept apart by length).
         rules.append((re.compile(r"(?<![0-9A-Za-z])(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})(?![0-9A-Za-z])"), "<sha>"))
-        rules.append((re.compile(r"(?<![0-9A-Za-z])(?=[0-9a-f]*[a-f])(?=[0-9a-f]*[0-9])[0-9a-f]{7,12}(?![0-9A-Za-z])"),
-                      "<sha>"))
+        rules.append((re.compile(r"(?<![0-9A-Za-z])[0-9a-f]{7,12}(?![0-9A-Za-z])"), "<sha>"))
         rules.append((re.compile(r"(?<![0-9A-Za-z])(?=[0-9a-f]*[a-f])(?=[0-9a-f]*[0-9])[0-9a-f]{13,}(?![0-9A-Za-z])"),
                       lambda m: f"<hex{len(m.group(0))}>"))
         # Measured durations in check evidence.

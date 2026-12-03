@@ -57,9 +57,9 @@ class NormaliserTest(unittest.TestCase):
         self.assertEqual(n.text("'-" + "ab12" * 10 + "0'"), "'-<hex41>'")
         self.assertEqual(n.text('"total_seconds": 0.05, "budget_seconds": 120, | 0.04s |, 2.5 s'),
                          '"total_seconds": <secs>, "budget_seconds": 120, | <secs>s |, 2.5 s')
-        # Not a sha: no digit, no letter, too short, or part of a word.
-        self.assertEqual(n.text("defaced 1234567 abc123 x8334ec9 " + "a" * 63),
-                         "defaced 1234567 abc123 x8334ec9 " + "a" * 63)
+        self.assertEqual(n.text("[main 8659238] at 155366552150, 2025-01, 123456"), "[main <sha>] at <sha>, 2025-01, 123456")
+        # Not a sha: too short, part of a word, or a long run without a digit.
+        self.assertEqual(n.text("abc123 x8334ec9 8334ec9x " + "a" * 63), "abc123 x8334ec9 8334ec9x " + "a" * 63)
         self.assertEqual(n.text("at 2026-01-05T16:57:23Z, 2026-01-05T16:57:23.123+00:00"), "at <ts>, <ts>")
         self.assertEqual(n.text("created 2026-12-03, due 2027-01-01"), "created <today>, due 2027-01-01")
         self.assertEqual(n.text("Push denied: `git push origin a:main`."), "Push denied: `git push origin a:main`.")
