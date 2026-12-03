@@ -215,6 +215,7 @@ class OpenProject(ProjectTest):
         for a in argv:
             self.assertFalse(a.startswith("--force") or a.startswith("+") or a in ("-f", "--mirror", "--all"), a)
             self.assertNotIn(a, ("main", "refs/heads/main", "refs/heads/main:refs/heads/main"))
+        self.assertFalse(argv[-1].endswith((":refs/heads/main", ":refs/heads/master")), argv[-1])
         self.assertEqual(self.remote_sha(self.branch), self.local_sha(self.branch))
 
     def assert_no_sentinel(self):
@@ -677,8 +678,8 @@ class NativeGitHubTest(OpenProject):
     def test_origin_moved_off_the_verified_sha_outside_submit_needs_a_person(self):
         real = forge_open._send_ancestors
 
-        def send(repo, task, cwd, command):
-            out = real(repo, task, cwd, command)
+        def send(*args):
+            out = real(*args)
             new = self.commit_in_worktree()  # the local tip moves, and origin follows it, before the snapshot
             self.bare_fetch(new, self.branch)
             return out
@@ -694,7 +695,8 @@ class NativeGitHubTest(OpenProject):
         for part in (self.A, self.a_branch, *shas):
             self.assertIn(part, msg)
         self.assertNotIn(["stack", "submit"], self.hosts.calls("gh"))
-        self.assertEqual(self.ancestor_pushes(), [])
+        self.assertEqual(self.pushes(), [])  # checked before any push: the task's own branch isn't sent either
+        self.assertIsNone(self.remote_sha(self.branch))
         self.assertIsNone(self.task(self.B).meta.get("pr"))
         self.assertEqual(self.task(self.B).status, "in-verify")
         return msg
@@ -734,25 +736,59 @@ class NativeGitHubTest(OpenProject):
             report.save()
         self.assertIsNone(self.verified(self.A))
 
+    def ancestor_sha(self):
+        repo = Repo(Config.load(self.tmp))
+        return forge_open._ancestor_sha(repo, repo.get(self.A), self.wt)
+
+    def fresh_pr_list(self):
+        """The pull request lookup as a first run sees it: none, then the one submit made."""
+        self.hosts.script("gh", ["pr", "list"], [{"stdout": "[]"}, {"stdout": json.dumps([gh_pr("OPEN")])}])
+
     def test_an_ancestor_without_a_verified_commit_proceeds_only_when_on_origin(self):
-        for how in ("no report", "no commit"):
+        # One project for every case: the refusals change nothing, so they run first.
+        la = self.local_sha(self.a_branch)
+        for how in ("no commit", "no report"):
             with self.subTest(how=how):
-                self.setUp_again()
+                self.fresh_pr_list()
                 self.drop_ancestor_commit(how)
-                la = self.local_sha(self.a_branch)
                 msg = self.assert_ancestor_refused(la)
                 self.assertIn("none recorded", msg)
                 self.assertIn("absent", msg)
-
                 self.bare_fetch(la, self.a_branch)
-                self.assertEqual(self.ok("forge", "open", self.B)["pr"], GH_PR)
-                self.assertEqual(self.ancestor_pushes(), [])
-                self.assertEqual(self.task(self.B).status, "in-pr")
+                self.assertIsNone(self.ancestor_sha())  # L = O: nothing to send
+                setup_git("update-ref", "-d", f"refs/heads/{self.a_branch}", cwd=self.bare)
 
-    def setUp_again(self):
-        """A fresh copy of the project for a subtest."""
-        self.doCleanups()
-        self.setUp()
+        self.fresh_pr_list()
+        self.bare_fetch(la, self.a_branch)
+        self.assertEqual(self.ok("forge", "open", self.B)["pr"], GH_PR)
+        self.assertEqual(self.ancestor_pushes(), [])
+        self.assertEqual(self.task(self.B).status, "in-pr")
+
+    def test_a_host_failure_reading_an_ancestors_origin_keeps_its_code(self):
+        self.commit_on(self.a_branch)  # L != V, so origin is read
+        self.hosts.script("git", ["ls-remote", "origin", f"refs/heads/{self.a_branch}"], code=128,
+                          stderr="remote: HTTP 401: not logged in\n")
+        res = self.fails("forge", "open", self.B, code=1, error="auth")
+        msg = res["errors"][0]["message"]
+        self.assertIn(self.A, msg)
+        self.assertIn(self.a_branch, msg)
+        self.assertNotIn(["stack", "submit"], self.hosts.calls("gh"))
+        self.assertEqual(self.pushes(), [])
+        self.assertIsNone(self.remote_sha(self.a_branch))
+        self.assertEqual(self.task(self.B).status, "in-verify")
+
+    def test_a_host_failure_sending_an_ancestor_keeps_its_code(self):
+        va = self.verified(self.A)
+        self.hosts.script("git", ["-c", "push.pushOption=", "push", "--no-follow-tags", "--no-recurse-submodules",
+                                  "origin", f"{va}:refs/heads/{self.a_branch}"], code=128,
+                          stderr="remote: HTTP 401: not logged in\n")
+        res = self.fails("forge", "open", self.B, code=1, error="auth")
+        msg = res["errors"][0]["message"]
+        self.assertIn(self.A, msg)
+        self.assertIn(self.a_branch, msg)
+        self.assertNotIn(["stack", "submit"], self.hosts.calls("gh"))
+        self.assertIsNone(self.remote_sha(self.a_branch))
+        self.assertEqual(self.task(self.B).status, "in-verify")
 
 
 class StackAncestorsTest(OpenProject):
