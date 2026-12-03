@@ -2,7 +2,7 @@
 `commit:` are written only by `yanf check --task` and `yanf review record`."""
 
 import test_hooks
-from helpers import ProjectTest
+from helpers import ProjectTest, module_template
 
 IMPL = test_hooks.IMPL
 PM = test_hooks.PM
@@ -29,13 +29,11 @@ class EvidenceHookTest(ProjectTest):
     pre = test_hooks.HookTest.pre
     bash = test_hooks.HookTest.bash
 
+    init = False  # the template is an initialized project
+
     def setUp(self):
         super().setUp()
-        self.set_feedback('test = "true"')
-        self.approved_prd()
-        self.ok("new", "epic", "login")
-        self.ok("new", "task", "login", "Model", "--scope", "src/models/**,tests/*.py")
-        self.fill_task("T-001", "login")
+        self.use_template(module_template(test_hooks.LOGIN))
         (self.tmp / UPD).mkdir(parents=True, exist_ok=True)
 
     def path(self, rel):
@@ -202,6 +200,8 @@ class EvidenceHookTest(ProjectTest):
             # a check.json that isn't lifecycle evidence
             "echo '{}' > check.json",
             "echo '{}' > build/check.json",
+            # a read after a `cd` into the updates directory
+            f"cd {UPD} && cat check.json",
         ):
             self.assertBash("allow", command)
 

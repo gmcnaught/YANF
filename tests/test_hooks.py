@@ -3,7 +3,7 @@
 import json
 import subprocess
 
-from helpers import BIN, ProjectTest
+from helpers import BIN, ProjectTest, module_template, template_project
 
 from yanf import hooks
 
@@ -11,14 +11,39 @@ IMPL = "yanf-sdlc:implementer"
 PM = "yanf-sdlc:senior-product-manager"
 
 
+def login_project(base=None):
+    """A template build function for the hook tests' project: `test = "true"` feedback, `[git] base`
+    when given, an approved PRD `login`, epic `login` and task T-001. It runs ProjectTest's own helpers
+    on the template, so their checks still run, once per module instead of once per test."""
+
+    def build(path):
+        builder = ProjectTest()  # not run as a test; lends its helpers to the build
+        builder.tmp = template_project(path)
+        builder.tmp.mkdir()
+        builder.ok("init")
+        builder.set_feedback('test = "true"')
+        if base:
+            cfg = builder.tmp / "yanf.toml"
+            cfg.write_text(cfg.read_text() + f'\n[git]\nbase = "{base}"\n')
+        builder.approved_prd()
+        builder.ok("new", "epic", "login")
+        builder.ok("new", "task", "login", "Model", "--scope", "src/models/**,tests/*.py")
+        builder.fill_task("T-001", "login")
+
+    build.__name__ = f"login_project(base={base!r})"
+    return build
+
+
+LOGIN = login_project()
+LOGIN_DEVELOP = login_project("develop")
+
+
 class HookTest(ProjectTest):
+    init = False  # the template is an initialized project
+
     def setUp(self):
         super().setUp()
-        self.set_feedback('test = "true"')
-        self.approved_prd()
-        self.ok("new", "epic", "login")
-        self.ok("new", "task", "login", "Model", "--scope", "src/models/**,tests/*.py")
-        self.fill_task("T-001", "login")
+        self.use_template(module_template(LOGIN))
 
     def pre(self, tool, agent=None, **tool_input):
         payload = {"hook_event_name": "PreToolUse", "cwd": str(self.tmp), "tool_name": tool,

@@ -6,6 +6,10 @@ from config). The hook denies config overrides (`-c`, `--config-env`,
 `GIT_CONFIG*`), `git config` writes of those keys, and edits of git's config
 files. Every case runs through `hooks.handle` in T-013's test project, as the
 main conversation and as the implementer, with the same decision for both.
+The config rules don't read the caller, so the command tables run as the main
+conversation only, except for the AGREE cases; the `test_hook_runs_no_subprocess`
+pass without subprocesses still runs every case as both. File edits go through
+`_edit`, which reads the caller, so they always run as both.
 """
 
 import os
@@ -208,8 +212,16 @@ DENIED_FILES_NO_GIT = [
 
 DENIED = DENIED_CONFIG + DENIED_FILES + DENIED_NOT_BUILTIN
 
+# Cases that run as both callers inside main_caller_only() (PRD test-suite-speed R11): the first case of
+# each table, and a read of a config file that isn't git. Every case of the tables runs as both callers in
+# test_hook_runs_no_subprocess's pass without subprocesses, so each rule path keeps both callers there.
+AGREE = {ALLOWED[0], "cat .git/config", DENIED_CONFIG[0], DENIED_FILES[0], DENIED_NOT_BUILTIN[0],
+         DENIED_FILES_NO_GIT[0]}
+
 
 class GitConfigCase(PushHookCase):
+    agree = AGREE
+
     def setUp(self):
         super().setUp()
         self.home = Path(tempfile.mkdtemp(prefix="yanf-home-"))
@@ -266,17 +278,19 @@ class GitConfigCase(PushHookCase):
 
 class ConfigBashTest(GitConfigCase):
     def test_allowed(self):
-        for command in ALLOWED:
-            with self.subTest(command=command):
-                self.assertEqual(self.decide(command), ("allow", ""))
+        with self.main_caller_only():
+            for command in ALLOWED:
+                with self.subTest(command=command):
+                    self.assertEqual(self.decide(command), ("allow", ""))
 
     def test_denied_with_the_rule_and_the_allowed_form(self):
-        for command in DENIED + DENIED_FILES_NO_GIT:
-            with self.subTest(command=command):
-                decision, reason = self.decide(command)
-                self.assertEqual(decision, "deny")
-                self.assertIn(FORM, reason)
-                self.assertIn("yanf forge open", reason)
+        with self.main_caller_only():
+            for command in DENIED + DENIED_FILES_NO_GIT:
+                with self.subTest(command=command):
+                    decision, reason = self.decide(command)
+                    self.assertEqual(decision, "deny")
+                    self.assertIn(FORM, reason)
+                    self.assertIn("yanf forge open", reason)
 
     def test_each_rule_is_named(self):
         cases = {
@@ -364,7 +378,10 @@ class FailClosedConfigTest(GitConfigCase):
     def test_hook_runs_no_subprocess(self):
         expected = {c: "allow" for c in ALLOWED}
         expected.update({c: "deny" for c in DENIED + DENIED_FILES_NO_GIT})
-        self.assertEqual({c: self.decide(c)[0] for c in expected}, expected)
+        # Subprocesses run in this pass, so only the AGREE cases run as both callers; the pass without
+        # subprocesses below runs every case as both.
+        with self.main_caller_only():
+            self.assertEqual({c: self.decide(c)[0] for c in expected}, expected)
 
         def boom(*a, **k):
             raise FileNotFoundError("no subprocess in the hook")
