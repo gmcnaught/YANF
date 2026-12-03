@@ -211,3 +211,5 @@
 {"ts": "2026-12-03T05:30:15Z", "actor": "Claude", "event": "review", "ref": "T-013", "result": "FAIL"}
 {"ts": "2026-12-03T05:30:15Z", "actor": "Claude", "event": "advance", "ref": "T-013", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
 {"ts": "2026-12-03T05:30:51Z", "actor": "Claude", "event": "new", "ref": "I-016", "type": "intake"}
+{"ts": "2026-12-03T05:42:45Z", "actor": "Claude", "event": "advance", "ref": "T-019", "frm": "in-verify", "to": "in-pr", "why": "merged into claude/pensive-tesla-1bkdrq on the owner's word"}
+{"ts": "2026-12-03T05:42:45Z", "actor": "Claude", "event": "advance", "ref": "T-019", "frm": "in-pr", "to": "done", "why": "merged; full suite passes (483 tests)"}
