@@ -243,3 +243,5 @@
 {"ts": "2026-12-03T15:22:32Z", "actor": "Claude", "event": "advance", "ref": "T-021", "frm": "blocked", "to": "in-progress", "why": "Coordinator approved changing the two forge open test helpers to the verified-sha push argv; resuming to finish"}
 {"ts": "2026-12-03T15:24:02Z", "actor": "Claude", "event": "review", "ref": "T-017", "result": "PASS"}
 {"ts": "2026-12-03T15:24:03Z", "actor": "Claude", "event": "advance", "ref": "T-021", "frm": "in-progress", "to": "in-verify", "why": "forge open pushes the verified sha (R14) and checks stack ancestors' L/V/O (R15); every acceptance criterion tested; yanf check passes (suite 85.5s)"}
+{"ts": "2026-12-03T15:31:25Z", "actor": "Claude", "event": "advance", "ref": "T-017", "frm": "in-verify", "to": "in-pr", "why": "merged into claude/pensive-tesla-1bkdrq on the owner's word"}
+{"ts": "2026-12-03T15:31:25Z", "actor": "Claude", "event": "advance", "ref": "T-017", "frm": "in-pr", "to": "done", "why": "merged; full suite passes (555 tests)"}
