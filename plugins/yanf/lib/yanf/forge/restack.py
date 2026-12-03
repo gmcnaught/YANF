@@ -339,10 +339,24 @@ def _tree_of(cwd, commit):
 def _expected_tree(cwd, a, b):
     """(tree, clean): what a plain merge of a and b gives, computed without
     touching the worktree."""
-    r = hostcli.run(["git", "merge-tree", "--write-tree", "--no-messages", a, b], cwd=str(cwd))
-    if r.code not in (0, 1) or not r.stdout.strip():
+    tree, conflicted = _expected_merge(cwd, a, b)
+    return tree, not conflicted
+
+
+def _expected_merge(cwd, a, b):
+    """(tree, conflicted paths) of a plain merge of a and b, from git itself
+    (`git merge-tree`); the tree holds conflict markers where it conflicts."""
+    r = hostcli.run(["git", "merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", a, b],
+                    cwd=str(cwd))
+    out = [f for f in (r.stdout or "").split("\0") if f]
+    if r.code not in (0, 1) or not out or (r.code == 1) != (len(out) > 1):
         raise YanfFail(f"git merge-tree failed: {(r.stderr or r.stdout).strip()[:500]}", code="git")
-    return r.stdout.split()[0], r.code == 0
+    return out[0], set(out[1:])
+
+
+def _changed_paths(cwd, tree_a, tree_b):
+    r = _git(cwd, "diff-tree", "-r", "--no-renames", "--name-only", "-z", tree_a, tree_b)
+    return {f for f in r.stdout.split("\0") if f}
 
 
 def _undo(path, before):
@@ -371,6 +385,9 @@ def _catch_up(path, task, remote_ref, onto_ref, resolving=False):
     if local == remote:
         return
     if _is_ancestor(path, local, remote):
+        if not worktree.is_clean(path):  # so _undo's reset can only discard the fast-forward
+            raise YanfFail(f"{task.ref}'s worktree {path} has uncommitted changes; commit or stash them first",
+                           code="dirty", ref=task.ref)
         _git(path, *_pin(branch), "merge", "--ff-only", remote_ref)
         if _rev(path, "HEAD") != remote:
             _undo(path, local)
@@ -393,10 +410,17 @@ def _local_commit_problem(path, commit, onto_ref, resolving):
         return "it isn't a merge"
     if not _is_ancestor(path, parents[1], onto_ref):
         return "it merges something that isn't on the base it is stacked on"
-    tree, clean = _expected_tree(path, *parents)
-    if clean:
+    tree, conflicted = _expected_merge(path, *parents)
+    if not conflicted:
         return None if tree == _tree_of(path, commit) else "it changes more than the merge itself"
-    return None if resolving else "it resolves a conflict that no restack recorded (no restack.json)"
+    if not resolving:
+        return "it resolves a conflict that no restack recorded (no restack.json)"
+    # A person's resolution may differ from git's merge only in the paths git
+    # says conflict (from merge-tree, not from restack.json, which anyone can write).
+    extra = sorted(_changed_paths(path, tree, _tree_of(path, commit)) - conflicted)
+    if extra:
+        return "its conflict resolution also changes " + ", ".join(extra[:10]) + (" …" if len(extra) > 10 else "")
+    return None
 
 
 def _merge(path, task, onto_ref, message):

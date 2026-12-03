@@ -591,6 +591,21 @@ class RestackRefusalTest(RestackProject):
         self.assertEqual(self.errors(res), [("needs-person", self.ref["B"])])
         self.assertEqual(self.pushes(), [])
 
+    def test_worktree_dirtied_before_the_fast_forward_is_left_alone(self):
+        clone = self.other_clone()
+        self.rgit(clone, "checkout", "-q", self.branch["B"])
+        self.commit_file(clone, "b2.txt", "more\n", "more B")
+        self.rgit(clone, "push", "-q", "origin", self.branch["B"])
+        (self.worktree("B") / "b.txt").write_text("work in progress\n")
+        with mock.patch.object(restack_mod, "_check_worktrees"):  # dirtied after the up-front check
+            code, res = self.restack()
+        self.assertEqual(code, 1, res)
+        self.assertEqual(self.errors(res), [("dirty", self.ref["B"])])
+        self.assertEqual((self.worktree("B") / "b.txt").read_text(), "work in progress\n")
+        self.assertEqual(self.local_sha("B"), self.old["B"])
+        self.assertEqual(self.git_calls("merge", "--ff-only"), [])
+        self.assertEqual(self.pushes(), [])
+
     def test_branch_behind_its_remote_is_fast_forwarded_first(self):
         clone = self.other_clone()
         self.rgit(clone, "checkout", "-q", self.branch["B"])
@@ -741,6 +756,33 @@ class RestackConflictTest(RestackProject):
         kinds = [(i["kind"], i["ref"]) for i in self.ok("inbox")]
         self.assertIn(("review-pr", self.ref["B"]), kinds)
         self.assertNotIn("restack-conflict", [k for k, _ in kinds])
+
+    def test_resolution_of_only_the_conflicted_file_is_pushed(self):
+        self.conflict()
+        self.assertFalse(self.local_merge("B", extra={"b.txt": "b\nmain's b\n"}))
+        local = self.local_sha("B")
+        code, res = self.restack()
+        self.assertEqual(code, 0, res)
+        self.assertEqual(self.remote_sha("B"), local)
+        self.assertFalse(self.restack_note("B").exists())
+
+    def resolution_is_refused(self, extra, path):
+        self.conflict()
+        self.assertFalse(self.local_merge("B", extra={"b.txt": "b\nmain's b\n", **extra}))
+        local = self.local_sha("B")
+        code, res = self.restack()
+        self.assertEqual(code, 1, res)
+        self.assertEqual(self.errors(res), [("needs-person", self.ref["B"])])
+        self.assertIn(path, res["errors"][0]["message"])
+        self.assertEqual(self.pushes(), [])
+        self.assertEqual((self.remote_sha("B"), self.local_sha("B")), (self.old["B"], local))
+        self.assertEqual(self.remote_sha("C"), self.old["C"])
+
+    def test_resolution_that_adds_an_unrelated_file_is_refused(self):
+        self.resolution_is_refused({"sneaky.txt": "extra\n"}, "sneaky.txt")
+
+    def test_resolution_that_edits_a_file_without_a_conflict_is_refused(self):
+        self.resolution_is_refused({"base.txt": "changed\n"}, "base.txt")
 
     def advances(self, k):
         log = (self.tmp / ".yanf" / "log.jsonl").read_text().splitlines()
