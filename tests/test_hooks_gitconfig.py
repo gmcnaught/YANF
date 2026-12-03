@@ -206,7 +206,7 @@ class ConfigBashTest(GitConfigCase):
             "export GIT_CONFIG_PARAMETERS=\"'alias.p=push'\"; git p": "`GIT_CONFIG",
             "git config -e": "editor",
             "git config --comment c alias.p x": "`alias.p`",
-            "git config --repl remote.origin.push x:main": "`--repl`",
+            "git config --ad core.x y": "`--ad`",
             'git config "$k" x': "the shell",
             "echo '[alias] p = push' >> .git/config": "git config file",
         }
