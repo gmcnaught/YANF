@@ -287,3 +287,5 @@
 {"ts": "2026-12-03T17:19:58Z", "actor": "Claude", "event": "review", "ref": "T-023", "result": "PASS"}
 {"ts": "2026-12-03T17:20:04Z", "actor": "Claude", "event": "review", "ref": "T-025", "result": "PASS"}
 {"ts": "2026-12-03T17:41:29Z", "actor": "Claude", "event": "advance", "ref": "T-024", "frm": "in-progress", "to": "in-verify", "why": "suite_ledger.py capture/check/mutate built; baselines from cc7c068 (576 ids, two identical captures); scratch checks: clean tree 0 findings, each injected change and refusal reported, assertBash caller-drop accepted; mutate catches allow-main in test_hooks_push; yanf check passes"}
+{"ts": "2026-12-03T17:53:21Z", "actor": "Claude", "event": "review", "ref": "T-024", "result": "FAIL"}
+{"ts": "2026-12-03T17:53:21Z", "actor": "Claude", "event": "advance", "ref": "T-024", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
