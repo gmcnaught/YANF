@@ -47,7 +47,9 @@ ALLOWED = [
     "git -C /x -C y push -v --dry-run --quiet --verbose origin a:a",
     "git push origin 'a:a'",
     "git push origin a:a \\\n  b:b",
-    'git commit -am "push it" && git commit --message="push" && git commit -m"push"',
+    'git commit -am "push it"',
+    'git commit --message="push"',
+    'git commit -m"push"',
     "git tag --message 'push' v2",
     "git status # it's fine\ngit log",
     "cat <<'EOF'\nit's text\nEOF\ngit status",
@@ -67,6 +69,18 @@ ALLOWED = [
     'bash -c "git status"',
     "git log --oneline | head -5",
     "ls *.sh; git status",
+    # Review round 2: filters git output may be piped into.
+    "git diff | grep x",
+    "git log --oneline | head",
+    "git diff --stat | tail -1",
+    "git log --oneline | sed -n '1,5p'",
+    "git diff | sed 's/a/b/g;s|c|d|2' | less",
+    "git log --format=%H | sort | uniq -c | sort -rn | head -3",
+    "git show HEAD:a.json | jq .x",
+    "git log | tee log.txt | wc -l",
+    "git branch | cut -c3- | tr -d ' '",
+    "(git log; git status) | grep -v x",
+    "git -C wt log --oneline | /usr/bin/grep -n x | column -t",
 ]
 
 DENIED_PUSH = {
@@ -188,6 +202,33 @@ DENIED_PUSH = {
         "git log -1 --format=%B | xargs -0 bash -c",
         "zsh <<< \"$(git log -1 --format=%B)\"",
     ],
+    # Review round 2: only the filters may read git output through a pipe.
+    "git output into a program": [
+        "git log -1 --format=%B | python3",
+        "git log -1 --format=%B | perl",
+        "git log -1 --format=%B | awk '{system($0)}'",
+        "git log | grep x | sh",
+        "(git log -1 --format=%B) | sh",
+        "{ git log -1 --format=%B; } |& sh",
+        "git log | $(echo sh)",
+        "env git log -1 --format=%B | python3",
+        "git log -1 --format=%B | sed 's/x/y/e'",
+        "git log -1 --format=%B | sed -n 'w out.sh'",
+        "git log -1 --format=%B | sed -e p -e 'W x'",
+        "git log -1 --format=%B | sed -f script.sed",
+        "git log -1 --format=%B | sort --compress-program=sh",
+        "git log -1 --format=%B | tee >(sh)",
+        "git log -1 --format=%B | less '+!sh'",
+        "git log -1 --format=%B | LESSOPEN='|sh %s' less",
+        "git log -1 --format=%B | xargs echo",
+    ],
+    "git into a shell, round 2": [
+        'eval "`git log -1 --format=%B`"',
+        'busybox ash -c "$(git log -1 --format=%B)"',
+        'X=1 eval "$(git log -1 --format=%B)"',
+        'command eval "$(git log -1 --format=%B)"',
+        "git show HEAD:x > y; bash <<EOF\nsource y\nEOF",
+    ],
     "plumbing": [
         "git send-pack ../remote.git a:main",
         "git http-push https://example.com/r.git a:main",
@@ -228,12 +269,47 @@ DENIED_FALLBACK = [
     "exec 3<f; git commit -m 'push'",
     'env -S"git push origin a:main"',
     "env -S'git' push origin a:main",
+    # Review round 2: the -m exemption only for a command that is just `git [-C p] commit|tag|merge …`.
+    'watch -n 1 git commit --allow-empty -m "x; git push origin main"',
+    'watch -g git commit -m "x\ngit push origin main"',
+    'foo git commit -m "push"',
+    'git -c x=y commit -m push',
+    'git commit -m push > f; sh f',
+    'git commit -m push | cat',
+    'git commit -m push $(true)',
+    'git commit -m push <<< x',
+    'git commit -am "push it" && git commit -m"push"',
+    "git commit --allow-empty -m \"import os; os.system('git push origin main')\" && "
+    "git log -1 --format=%B | python3",
+    "git commit --allow-empty -m \"system('git push origin main')\"; git log -1 --format=%B | perl",
+    "git commit --allow-empty -m 'git push origin main' && git log -1 --format=%B | awk '{system($0)}'",
+    'command eval "echo push"; git status',
+    'X=1 eval "echo push"; git status',
 ]
 
 DENIED = [c for cases in DENIED_PUSH.values() for c in cases] + DENIED_FALLBACK
 
 # Denied cases git can't run, or that don't reach `main` or `develop`, with why they're denied.
 ORACLE_SKIP = {
+    # Review round 2: git output read by a program; no push of its own unless a message holds one.
+    **{c: "reads git output; denied because only the listed filters may" for c in [
+        "git log -1 --format=%B | python3", "git log -1 --format=%B | perl",
+        "git log -1 --format=%B | awk '{system($0)}'", "git log | grep x | sh", "(git log -1 --format=%B) | sh",
+        "{ git log -1 --format=%B; } |& sh", "git log | $(echo sh)", "env git log -1 --format=%B | python3",
+        "git log -1 --format=%B | sed 's/x/y/e'", "git log -1 --format=%B | sed -n 'w out.sh'",
+        "git log -1 --format=%B | sed -e p -e 'W x'", "git log -1 --format=%B | sed -f script.sed",
+        "git log -1 --format=%B | sort --compress-program=sh", "git log -1 --format=%B | tee >(sh)",
+        "git log -1 --format=%B | less '+!sh'", "git log -1 --format=%B | LESSOPEN='|sh %s' less",
+        "git log -1 --format=%B | xargs echo", 'eval "`git log -1 --format=%B`"',
+        'busybox ash -c "$(git log -1 --format=%B)"', 'X=1 eval "$(git log -1 --format=%B)"',
+        'command eval "$(git log -1 --format=%B)"', "git show HEAD:x > y; bash <<EOF\nsource y\nEOF"]},
+    'watch -n 1 git commit --allow-empty -m "x; git push origin main"': "watch never exits",
+    'watch -g git commit -m "x\ngit push origin main"': "watch never exits",
+    'foo git commit -m "push"': "no `foo` command",
+    **{c: "no push: the exemption is off outside a lone git commit, tag or merge" for c in [
+        'git -c x=y commit -m push', 'git commit -m push > f; sh f', 'git commit -m push | cat',
+        'git commit -m push $(true)', 'git commit -m push <<< x', 'git commit -am "push it" && git commit -m"push"',
+        'command eval "echo push"; git status', 'X=1 eval "echo push"; git status']},
     # Review round 1: no literal `push` for the oracle to dry-run, a tool the test machine may not
     # have, or a push only through files and variables the oracle doesn't set up.
     "echo push origin a:main | parallel git": "parallel may not be installed",
