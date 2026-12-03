@@ -129,3 +129,4 @@
 {"ts": "2026-12-03T01:19:41Z", "actor": "Claude", "event": "review", "ref": "T-010", "result": "PASS"}
 {"ts": "2026-12-03T01:23:56Z", "actor": "Claude", "event": "advance", "ref": "T-010", "frm": "in-verify", "to": "in-pr", "why": "merged locally into claude/pensive-tesla-1bkdrq on the owner's chat word (no forge yet)"}
 {"ts": "2026-12-03T01:23:56Z", "actor": "Claude", "event": "advance", "ref": "T-010", "frm": "in-pr", "to": "done", "why": "merged into claude/pensive-tesla-1bkdrq; owner said 'merge T-010' in chat"}
+{"ts": "2026-12-03T01:24:16Z", "actor": "Claude", "event": "new", "ref": "I-014", "type": "intake"}
