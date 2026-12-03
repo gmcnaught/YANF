@@ -205,6 +205,17 @@ class EvidenceHookTest(ProjectTest):
         ):
             self.assertBash("allow", command)
 
+    def test_shell_deny_reason_points_to_reads(self):
+        from yanf import hooks
+        for command in (f"grep 'a' {CHECK}", f'grep "a" {CHECK}', f"echo x > {CHECK}"):
+            with self.subTest(command=command):
+                out, _ = hooks.handle("pre-tool-use", {"hook_event_name": "PreToolUse", "cwd": str(self.tmp),
+                                                       "tool_name": "Bash", "tool_input": {"command": command}})
+                reason = out["hookSpecificOutput"]["permissionDecisionReason"]
+                self.assertIn("looks like a write", reason)
+                self.assertIn("Read", reason)
+                self.assertIn("Grep", reason)
+
     def test_existing_approval_rule_unchanged(self):
         self.assertBash("deny", "sed -i 's/approved_by: null/approved_by: me/' .yanf/prds/x.md")
         self.assertBash("allow", "grep -n approved_by .yanf/prds/login.md")
