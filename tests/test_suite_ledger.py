@@ -54,9 +54,12 @@ class NormaliserTest(unittest.TestCase):
         self.assertEqual(n.text("cd /tmp/yanf-test-ab12_x/.yanf && ls"), "cd <tmp>/.yanf && ls")
         self.assertEqual(n.text("commit " + "a" * 40 + " and " + "b" * 64), "commit <sha> and <sha>")
         self.assertEqual(n.text("A" * 40 + " 8334ec9..950e8fb at 858d9b46e96e"), "<sha> <sha>..<sha> at <sha>")
-        # Not a sha: no digit, no letter, too long or short, or part of a word.
-        self.assertEqual(n.text("defaced 1234567 abc123 " + "a1" * 7 + " x8334ec9"),
-                         "defaced 1234567 abc123 " + "a1" * 7 + " x8334ec9")
+        self.assertEqual(n.text("'-" + "ab12" * 10 + "0'"), "'-<hex41>'")
+        self.assertEqual(n.text('"total_seconds": 0.05, "budget_seconds": 120, | 0.04s |, 2.5 s'),
+                         '"total_seconds": <secs>, "budget_seconds": 120, | <secs>s |, 2.5 s')
+        # Not a sha: no digit, no letter, too short, or part of a word.
+        self.assertEqual(n.text("defaced 1234567 abc123 x8334ec9 " + "a" * 63),
+                         "defaced 1234567 abc123 x8334ec9 " + "a" * 63)
         self.assertEqual(n.text("at 2026-01-05T16:57:23Z, 2026-01-05T16:57:23.123+00:00"), "at <ts>, <ts>")
         self.assertEqual(n.text("created 2026-12-03, due 2027-01-01"), "created <today>, due 2027-01-01")
         self.assertEqual(n.text("Push denied: `git push origin a:main`."), "Push denied: `git push origin a:main`.")
