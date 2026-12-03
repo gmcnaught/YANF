@@ -1,10 +1,21 @@
 import unittest
 
-from helpers import ProjectTest
+from helpers import PROJECT_TEMPLATE, ProjectTest, module_template
 from yanf import cli, components
 
 
-class CheckTest(ProjectTest):
+class TemplateTest(ProjectTest):
+    """Each test's project is a copy of an initialized project, built once per module."""
+
+    init = False
+
+    def setUp(self):
+        template = module_template(PROJECT_TEMPLATE)  # before super().setUp(): a failed build leaves no dirs
+        super().setUp()
+        self.use_template(template)
+
+
+class CheckTest(TemplateTest):
     def test_no_checks_is_a_failure(self):
         self.fails("check", error="no-checks")
 
@@ -33,7 +44,7 @@ class CheckTest(ProjectTest):
         self.assertTrue(self.ok("check")["over_budget"])
 
 
-class InboxTest(ProjectTest):
+class InboxTest(TemplateTest):
     def test_order_and_kinds(self):
         self.ok("new", "prd", "a")
         self.fill_sections(".yanf/prds/a.md", __import__("helpers").FILLED_PRD)
@@ -69,7 +80,7 @@ class InboxTest(ProjectTest):
         self.assertEqual(self.ok("inbox"), [])
 
 
-class ReadinessTest(ProjectTest):
+class ReadinessTest(TemplateTest):
     def test_bare_project_scores_low_with_fixes(self):
         d = self.ok("readiness")
         self.assertLess(d["score"], 50)
@@ -95,7 +106,7 @@ class ReadinessTest(ProjectTest):
         self.assertEqual(self.ok("readiness")["score"], 100)  # same answer via git ls-files
 
 
-class ComponentsTest(ProjectTest):
+class ComponentsTest(TemplateTest):
     def test_default_template_has_no_errors(self):
         rep = self.ok("components")
         self.assertEqual([i for i in rep["issues"] if i["severity"] == "error"], [])

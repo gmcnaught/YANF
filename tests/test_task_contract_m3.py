@@ -7,13 +7,38 @@ else about the task contract changes.
 import unittest
 from unittest import mock
 
-from helpers import ProjectTest
+from helpers import (
+    ProjectTest,
+    approve_prd,
+    fill_sections_in,
+    init_project,
+    module_template,
+    run_yanf,
+    template_project,
+    template_steps,
+)
 from yanf import frontmatter, schemas, validate
 from yanf.artifacts import Repo
 from yanf.config import Config
 from yanf.validate import validate_artifact
 
 PR = "https://github.com/acme/app/pull/7?w=1#discussion_r1"
+
+
+def model_task(path):
+    """PrFieldTest's project: test = "true", and task Model (T-001) under the epic `login`, filled."""
+    root = template_project(path)
+    cfg = root / "yanf.toml"
+    cfg.write_text(cfg.read_text().replace("[feedback]\nbudget_seconds = 120\n",
+                                           '[feedback]\nbudget_seconds = 120\ntest = "true"\n', 1))
+    approve_prd(path)
+    run_yanf(root, "new", "epic", "login")
+    run_yanf(root, "new", "task", "login", "Model")
+    fill_sections_in(root / ".yanf/epics/login/T-001.md",
+                     {"Description": "Build it.", "Acceptance Criteria": "- [ ] It works"})
+
+
+MODEL_TEMPLATE = template_steps(init_project, model_task)  # built once per module, copied per test
 
 
 class SchemaTest(unittest.TestCase):
@@ -74,13 +99,12 @@ class SchemaTest(unittest.TestCase):
 
 
 class PrFieldTest(ProjectTest):
+    init = False  # the template is an initialized project
+
     def setUp(self):
+        template = module_template(MODEL_TEMPLATE)  # before super().setUp(): a failed build leaves no dirs
         super().setUp()
-        self.set_feedback('test = "true"')
-        self.approved_prd()
-        self.ok("new", "epic", "login")
-        self.ok("new", "task", "login", "Model")
-        self.fill_task("T-001", "login")
+        self.use_template(template)
         self.task = self.tmp / ".yanf/epics/login/T-001.md"
 
     def set_pr_line(self, raw):

@@ -2,7 +2,54 @@ import json
 import os
 
 import helpers
-from helpers import ProjectTest
+from helpers import (
+    ProjectTest,
+    approve_prd,
+    fill_sections_in,
+    init_project,
+    module_template,
+    run_yanf,
+    template_project,
+    template_steps,
+)
+
+
+# -- cached projects (helpers.module_template): built once, copied into each test ---
+
+
+def feedback_true(path):
+    """`[feedback] test = "true"`, as ProjectTest.set_feedback writes it."""
+    cfg = template_project(path) / "yanf.toml"
+    cfg.write_text(cfg.read_text().replace("[feedback]\nbudget_seconds = 120\n",
+                                           '[feedback]\nbudget_seconds = 120\ntest = "true"\n', 1))
+
+
+def epic_login(path):
+    run_yanf(template_project(path), "new", "epic", "login")
+
+
+def model(path):
+    """Task Model (T-001), filled."""
+    root = template_project(path)
+    run_yanf(root, "new", "task", "login", "Model")
+    fill_sections_in(root / ".yanf/epics/login/T-001.md",
+                     {"Description": "Build it.", "Acceptance Criteria": "- [ ] It works"})
+
+
+PLANNING_TEMPLATE = template_steps(init_project, approve_prd, epic_login)
+BUILD_TEMPLATE = template_steps(init_project, feedback_true, approve_prd, epic_login, model)
+
+
+class TemplateTest(ProjectTest):
+    """Each test's project is a copy of the module template `build` makes."""
+
+    init = False  # the template is an initialized project
+    build = None
+
+    def setUp(self):
+        template = module_template(self.build)  # before super().setUp(): a failed build leaves no dirs
+        super().setUp()
+        self.use_template(template)
 
 
 class PrdGateTest(ProjectTest):
@@ -44,11 +91,8 @@ class PrdGateTest(ProjectTest):
         self.fails("new", "prd", "Bad Name", code=2, error="bad-name")
 
 
-class PlanningTest(ProjectTest):
-    def setUp(self):
-        super().setUp()
-        self.approved_prd()
-        self.ok("new", "epic", "login")
+class PlanningTest(TemplateTest):
+    build = staticmethod(PLANNING_TEMPLATE)  # the approved PRD and the epic `login`
 
     def test_waves_and_conflicts(self):
         self.ok("new", "task", "login", "Model")
@@ -84,16 +128,14 @@ class PlanningTest(ProjectTest):
         self.assertIn("risk-mismatch", [i["code"] for i in res["data"]["issues"]])
 
 
-class BuildToShipTest(ProjectTest):
+class BuildToShipTest(TemplateTest):
+    build = staticmethod(BUILD_TEMPLATE)  # test = "true"; task Model (T-001), filled
+
     def setUp(self):
         super().setUp()
-        self.set_feedback('test = "true"')
-        self.approved_prd()
-        self.ok("new", "epic", "login")
-        self.ok("new", "task", "login", "Model")
+        # Made here, not in the template, so this setup check stays in a fixture the ledger sees.
         self.ok("new", "task", "login", "API", "--depends", "T-001")
-        for t in ("T-001", "T-002"):
-            self.fill_task(t, "login")
+        self.fill_task("T-002", "login")
 
     def stages(self):
         return [(a["stage"], a["ref"]) for a in self.ok("next")]

@@ -3,7 +3,15 @@
 import subprocess
 from pathlib import Path
 
-from helpers import ProjectTest
+from helpers import (
+    ProjectTest,
+    approve_prd,
+    init_project,
+    module_template,
+    run_yanf,
+    template_project,
+    template_steps,
+)
 
 from yanf import hooks, risk
 
@@ -20,6 +28,20 @@ why   = "docs"
 '''
 
 
+def rules_and_epic(path):
+    """RiskRuleTest's project: RULES, test = "true", the approved PRD and the epic `login`."""
+    root = template_project(path)
+    cfg = root / "yanf.toml"
+    cfg.write_text(cfg.read_text() + RULES)
+    cfg.write_text(cfg.read_text().replace("[feedback]\nbudget_seconds = 120\n",
+                                           '[feedback]\nbudget_seconds = 120\ntest = "true"\n', 1))
+    approve_prd(path)
+    run_yanf(root, "new", "epic", "login")
+
+
+RULES_TEMPLATE = template_steps(init_project, rules_and_epic)  # built once per module, copied per test
+
+
 class GlobOverlapTest(ProjectTest):
     init = False
 
@@ -34,13 +56,12 @@ class GlobOverlapTest(ProjectTest):
 
 
 class RiskRuleTest(ProjectTest):
+    init = False  # the template is an initialized project
+
     def setUp(self):
+        template = module_template(RULES_TEMPLATE)  # before super().setUp(): a failed build leaves no dirs
         super().setUp()
-        p = self.tmp / "yanf.toml"
-        p.write_text(p.read_text() + RULES)
-        self.set_feedback('test = "true"')
-        self.approved_prd()
-        self.ok("new", "epic", "login")
+        self.use_template(template)
 
     def test_new_task_is_raised_to_the_floor(self):
         d = self.ok("new", "task", "login", "Session", "--scope", "src/auth/**,tests/**",

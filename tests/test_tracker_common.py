@@ -15,7 +15,7 @@ import types
 import unittest
 from unittest import mock
 
-from helpers import ProjectTest
+from helpers import PROJECT_TEMPLATE, ProjectTest, module_template
 from yanf import trackers
 from yanf.artifacts import Repo
 from yanf.config import Config
@@ -55,6 +55,13 @@ def fake_module(cls=FakeTracker):
 
 
 class TrackerTest(ProjectTest):
+    init = False  # the template is an initialized project
+
+    def setUp(self):
+        template = module_template(PROJECT_TEMPLATE)  # before super().setUp(): a failed build leaves no dirs
+        super().setUp()
+        self.use_template(template)
+
     def set_tracker(self, toml):
         """Replace the tracker setting: a top-level line in place, a table at the end."""
         cfg = self.tmp / "yanf.toml"

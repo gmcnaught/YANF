@@ -5,25 +5,68 @@ import subprocess
 from pathlib import Path
 from unittest import mock
 
-from helpers import ProjectTest
+from helpers import (
+    ProjectTest,
+    approve_prd,
+    fill_sections_in,
+    init_project,
+    module_template,
+    run_yanf,
+    template_project,
+    template_steps,
+)
 
 from yanf import worktree
 
 GIT_ID = ["-c", "user.name=T", "-c", "user.email=t@example.com"]
 
 
+# -- cached projects (helpers.module_template): built once, copied into each test ---
+
+
+def _git(root, *args):
+    subprocess.run(["git", *GIT_ID, *args], cwd=root, check=True, capture_output=True)
+
+
+def feedback_true(path):
+    """`[feedback] test = "true"`, as ProjectTest.set_feedback writes it."""
+    cfg = template_project(path) / "yanf.toml"
+    cfg.write_text(cfg.read_text().replace("[feedback]\nbudget_seconds = 120\n",
+                                           '[feedback]\nbudget_seconds = 120\ntest = "true"\n', 1))
+
+
+def started_task(path):
+    """Task T-001 (Model) under the epic `login`, committed on main and started in its worktree."""
+    root = template_project(path)
+    run_yanf(root, "new", "epic", "login")
+    run_yanf(root, "new", "task", "login", "Model")
+    fill_sections_in(root / ".yanf/epics/login/T-001.md",
+                     {"Description": "Build it.", "Acceptance Criteria": "- [ ] It works"})
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "start")
+    run_yanf(root, "start", "T-001")
+
+
+def empty_commit(path):
+    """A git repo on main with one empty commit; the project's files stay untracked."""
+    root = template_project(path)
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=root, check=True)
+    subprocess.run(["git", *GIT_ID, "commit", "-q", "--allow-empty", "-m", "start"], cwd=root, check=True)
+
+
+STARTED_TEMPLATE = template_steps(init_project, feedback_true, approve_prd, started_task)
+EMPTY_COMMIT_TEMPLATE = template_steps(init_project, empty_commit)
+
+
 class CheckEvidenceGitTest(ProjectTest):
+    init = False  # the template is an initialized project
+
     def setUp(self):
+        template = module_template(STARTED_TEMPLATE)  # before super().setUp(): a failed build leaves no dirs
         super().setUp()
-        self.set_feedback('test = "true"')
-        self.approved_prd()
-        self.ok("new", "epic", "login")
-        self.ok("new", "task", "login", "Model")
-        self.fill_task("T-001", "login")
-        self.g("init", "-q", "-b", "main")
-        self.g("add", "-A")
-        self.g("commit", "-q", "-m", "start")
-        self.wt = Path(self.ok("start", "T-001")["worktree"])
+        self.use_template(template)
+        self.wt = (self.tmp / ".yanf/worktrees/T-001").resolve()
         self.saved = self.tmp / ".yanf/epics/login/updates/T-001/check.json"
 
     def g(self, *args, cwd=None):
@@ -117,10 +160,12 @@ class CheckEvidenceNoGitTest(ProjectTest):
 class HeadStateFailureTest(ProjectTest):
     """When git can't answer, the fields are null, never a guess."""
 
+    init = False  # the template is an initialized project
+
     def setUp(self):
+        template = module_template(EMPTY_COMMIT_TEMPLATE)  # before super().setUp(): a failed build leaves no dirs
         super().setUp()
-        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=self.tmp, check=True)
-        subprocess.run(["git", *GIT_ID, "commit", "-q", "--allow-empty", "-m", "start"], cwd=self.tmp, check=True)
+        self.use_template(template)
 
     def test_status_failure_gives_null_clean(self):
         real = worktree._git

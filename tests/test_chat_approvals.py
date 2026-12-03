@@ -1,16 +1,37 @@
 """Chat approvals: opt-in, main conversation only, always recorded as such."""
 
-from helpers import FILLED_PRD, ProjectTest
+from helpers import (
+    FILLED_PRD,
+    ProjectTest,
+    fill_sections_in,
+    init_project,
+    module_template,
+    run_yanf,
+    template_project,
+    template_steps,
+)
 
 from yanf import hooks
 
 
+def prd_in_review(path):
+    """The PRD `login`, filled and in review."""
+    root = template_project(path)
+    run_yanf(root, "new", "prd", "login")
+    fill_sections_in(root / ".yanf/prds/login.md", FILLED_PRD)
+    run_yanf(root, "advance", "prd/login", "in-review")
+
+
+IN_REVIEW_TEMPLATE = template_steps(init_project, prd_in_review)  # built once per module, copied per test
+
+
 class ChatApprovalTest(ProjectTest):
+    init = False  # the template is an initialized project
+
     def setUp(self):
+        template = module_template(IN_REVIEW_TEMPLATE)  # before super().setUp(): a failed build leaves no dirs
         super().setUp()
-        self.ok("new", "prd", "login")
-        self.fill_sections(".yanf/prds/login.md", FILLED_PRD)
-        self.ok("advance", "prd/login", "in-review")
+        self.use_template(template)
 
     def enable(self):
         p = self.tmp / "yanf.toml"
