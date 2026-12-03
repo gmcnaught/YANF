@@ -16,10 +16,13 @@ YANF's own unit suite now takes about 99s of the 120s `[feedback]
 budget_seconds`, so a few more test files will push `yanf check` over budget
 and every builder and verifier run gets slower. This PRD makes the suite fast
 again without testing less: the full suite must finish in 60s or less (50% of
-the budget) on the dev container, with the same 576 test ids, the same
-assertions, and no change to engine or hook code. The work is test-side only:
-shared fixtures, cached project templates, fewer git subprocesses, and
-optionally a stdlib-only parallel runner. It also adds a deterministic guard so
+the budget) on the dev container. It must cover the same behaviours (no lost
+line or branch coverage, and no lost table case), and it must not change
+engine or hook code. The work is test-side only: cached project templates,
+shared fixtures, fresh mock exceptions, and condensing redundant tests (the
+owner chose "condense"). Redundant tests are removed, merged into subTests, or
+trimmed from caller loops, each with a written mapping. A stdlib-only parallel
+runner is optional. It also adds a deterministic guard so
 the next slowdown is caught by a failing test, not by someone noticing a
 number. Why now: I-017 (promoted by the owner) records the suite doubling from
 about 46s after T-012 to about 92s during epic/guardrails-push-verify, and
@@ -83,6 +86,27 @@ subprocesses by wrapping `subprocess.Popen.__init__`.
      per test, about 10s of the file. test_hooks_push `setUp` is about 3.2s
      over 33 tests. test_forge_restack already copies a per-host fixture; its
      time is in the test bodies (real restacks against a local remote).
+- **Redundancy measured** by a read-only analysis that recorded each test's
+  line and branch coverage of `plugins/yanf/lib` with `sys.monitoring`
+  (7,858 items; scripts such as covrun.py and analyze.py in the session's
+  scratchpad). Estimated savings:
+  - 8 tests can go with no lost coverage and no lost assertion (about 1s).
+    Examples: the three `NoBaseBranchTest` tests inherited from
+    `FailClosedTest`, and `test_hooks.test_git_push_rules`, whose commands
+    belong in `DENIED_PUSH`.
+  - About 55 tests can merge into subTests (about 6s): the GitHub/GitLab
+    twins in forge_drivers, the hostcli error cases, the verify and in-pr
+    refusals, and similar.
+  - The two-caller loops in hooks_push, hooks_gitconfig and hooks_evidence
+    add no coverage for rules that don't read `agent_type` (about 10s). Only
+    `_gate_approve_violation`, `_edit`'s role checks and `subagent_stop`
+    read it.
+  - Cached templates and fresh mock exceptions: about 22s.
+  - Together that is about 39s, which takes the 99s run to about 60s before
+    any parallelism.
+  - Caution: coverage alone flags 328 tests as redundant. It can't see table
+    rows, reason text, the doubles or the real-git oracle, so coverage is
+    necessary evidence but not sufficient (see R2, R11).
 
 ## Users
 - **Builder and verifier agents** run `yanf check` and the suite on every
@@ -104,16 +128,31 @@ R1. **Target.** Median `total_seconds` over 3 consecutive `yanf check` runs
   ≤ 50% of `budget_seconds = 120`. Serial `python3 -m unittest discover -s
   tests` (median of 3) is ≤ 80s, so contributors and CI benefit even
   without parallelism.
-R2. **Same tests.** The set of test ids from `unittest discover -s tests` is
-  identical before and after: 576 ids, compared against a list saved from
-  the pre-change tree. No test is removed, renamed, merged, skipped or marked
-  `expectedFailure`. No test gains a `skipIf`/`skipUnless` condition.
-R3. **Same assertions.** Every `self.assert*` and `self.fail` call in
-  `tests/` before the change still exists after it, compared as a multiset of
-  AST-unparsed call sources. Moving a call (for example from `setUp` into a
-  fixture builder) is allowed. Removing or loosening one is not, for example
-  `assertEqual` becoming `assertIn`. The subTest cases of each parametrized
-  loop (`DENIED`, `ALLOWED`, `expected`, …) are unchanged.
+R2. **Same behaviours covered.** Tests may be removed or merged, but no
+  behaviour loses its test. All three proofs are required:
+  - (a) **No coverage lost.** The set of line and branch items that
+    `sys.monitoring` records over `plugins/yanf/lib` for the whole suite after
+    the change is a superset of the set recorded before it (7,858 items at
+    baseline). The same script measures both, on Python 3.12 or later.
+  - (b) **Every case kept and mapped.** Every subTest and table case from
+    before the change is still present, with the same expected result
+    (decision, error code, reason text). A mapping file,
+    `tests/condensed.txt`, lists each removed or merged test id with the
+    test id or subTest that now covers it. Every id in the baseline list is
+    either still discovered or listed in the mapping, and every mapping
+    target exists.
+  - (c) **Mutation spot check.** For each rule whose tests were merged or
+    trimmed, a mutation of that rule in a scratch copy (flip a decision,
+    drop a branch) makes at least one test fail. The list of mutations and
+    the tests that failed is attached to the verify report.
+  No test is skipped or marked `expectedFailure`, and none gains a
+  `skipIf`/`skipUnless` condition.
+R3. **Same assertions, unless mapped.** The multiset of AST-unparsed
+  `self.assert*` and `self.fail` call sources in `tests/` may shrink only
+  where `tests/condensed.txt` maps the removed test or case under R2(b).
+  Moving a call (for example from `setUp` into a fixture builder, or into a
+  subTest loop over a table) is allowed. Loosening one is not, for example
+  `assertEqual` becoming `assertIn`, or a reason-text check dropped.
 R4. **No product change.** No file under `plugins/`, `yanf.toml` excepted as
   in R7, changes. That includes `hooks.py`, `config.py`, `check.py` and
   `readiness.py`. Hook and engine behaviour, and each subprocess they start,
@@ -134,6 +173,10 @@ R6. **Allowed techniques.**
     which the patched pass can't (R3).
   - Fresh exception instances in mocks (`side_effect` as a function that
     raises a new exception) in place of one reused instance.
+  - Condensing, within R2, R3 and R11: removing tests whose coverage and
+    cases another test already holds, merging near-identical tests (for
+    example GitHub/GitLab twins) into one test with subTests, and running
+    caller-independent rules under one caller.
   - Parallelism only through the standard library, for example a runner
     module under `tests/` that runs discovered modules in worker processes
     with `concurrent.futures` or `multiprocessing`.
@@ -171,12 +214,27 @@ R10. **Regression report.** A stdlib script `tests/timings.py` (not
   It exits 1 when wall time exceeds 50% of `budget_seconds` read from
   `yanf.toml`, and 0 otherwise. `yanf check` keeps reporting `total_seconds`
   against `budget_seconds` as it does today (check.py:58-65).
+R11. **Kept explicit and un-merged.** These stay separate tests with all
+  their cases:
+  - the push, config and evidence case tables (`DENIED_PUSH`, `DENIED`,
+    `ALLOWED` and the like);
+  - the fail-closed tests and the no-git/no-subprocess tests;
+  - the real-git oracle (`OracleTest`);
+  - the e2e tests (`test_e2e_fixture`, `tests/e2e`).
+  Rules that read `agent_type` (`_gate_approve_violation`, `_edit`'s role
+  checks, `subagent_stop`) keep every caller in their loops. Each
+  caller-independent hook rule keeps at least one case that runs under both
+  callers, so a rule that starts reading the caller is still caught.
 
 ## Acceptance Criteria
 - [ ] Median `total_seconds` of 3 consecutive `yanf check --json` runs in the dev container is ≤ 60s; all three runs are `ok: true`
-- [ ] Median of 3 serial `python3 -m unittest discover -s tests` runs is ≤ 80s and reports `Ran 576 tests` and `OK`
-- [ ] The sorted list of discovered test ids is byte-identical to the list saved before the change (576 ids)
-- [ ] An AST comparison script finds every pre-change `assert*`/`fail` call source in `tests/` present after the change (multiset superset), and the diff adds no `skip`, `skipIf`, `skipUnless` or `expectedFailure`
+- [ ] Median of 3 serial `python3 -m unittest discover -s tests` runs is ≤ 80s and reports `OK`, with N tests where N is 576 minus the ids `tests/condensed.txt` lists as removed or merged
+- [ ] The after-change `sys.monitoring` line+branch set over `plugins/yanf/lib` contains every item of the before-change set (7,858 at baseline); the comparison prints 0 lost items
+- [ ] Every baseline test id is either discovered after the change or listed in `tests/condensed.txt`, and every mapping target names a test or subTest that exists
+- [ ] Every baseline subTest/table case (input and expected decision, code or reason text) appears after the change with the same expected result
+- [ ] An AST comparison of `assert*`/`fail` call sources shows no removal outside tests or cases mapped in `tests/condensed.txt`, and the diff adds no `skip`, `skipIf`, `skipUnless` or `expectedFailure`
+- [ ] For each rule whose tests were merged or trimmed, a scratch mutation of that rule makes at least one test fail; the list is attached to the verify report
+- [ ] The case tables, fail-closed tests, no-git/no-subprocess tests, `OracleTest` and e2e tests are still separate tests with all their cases, and each caller-independent hook rule has at least one case run under both callers
 - [ ] `git diff <base> -- plugins/` is empty; any `yanf.toml` diff touches only the `[feedback] test` line
 - [ ] `grep` of new or changed test code finds only standard-library imports, and the suite passes on Python 3.11 and 3.13 in CI
 - [ ] Each of test_hooks_push, test_forge_restack, test_inpr_binding, test_hooks_gitconfig and test_forge_open passes alone, in reverse method order, and for one sampled test id each run alone
@@ -207,20 +265,34 @@ R10. **Regression report.** A stdlib script `tests/timings.py` (not
 - **A new slow test:** the subprocess guard (R9) fails it at once,
   regardless of machine speed, until its cost is reduced or it gets a
   reasoned allowance entry that a reviewer sees in the diff.
-- **Abuse:** an agent can't buy speed by skipping tests. R2 and R3 are
-  checked in review against saved baselines, and no environment flag or
-  alternate default suite exists.
+- **Abuse:** an agent can't buy speed by quietly dropping tests. Every
+  removal must appear in `tests/condensed.txt`. The coverage, case and
+  mutation proofs (R2) are checked in review against saved baselines, and no
+  environment flag or alternate default suite exists.
+- **A condensed test hides a behaviour that coverage can't see** (a table
+  row, reason text, a double's call, oracle agreement): R2(b) keeps every
+  case, R11 keeps those tests explicit, and R2(c) mutation checks catch a
+  merge that stopped asserting.
+- **A merged subTest fails:** the failure names the subTest parameters, so
+  the original case is identifiable from `tests/condensed.txt`.
 
 ## Verification Plan
 - **Before any change**, save the baselines: the sorted test-id list from
-  discovery, the multiset of assert-call sources (an AST script under the
-  task's scratch area), and the timing table above.
+  discovery, the `sys.monitoring` line+branch set over `plugins/yanf/lib`,
+  every subTest/table case with its expected result, the multiset of
+  assert-call sources (an AST script under the task's scratch area), and the
+  timing table above.
+- **Expected savings to check against:** templates and fresh mock
+  exceptions about 22s, caller-loop trimming about 10s, about 55 merges
+  about 6s, 8 removals about 1s (see Problem). A step that saves much less
+  is investigated before parallelism is added.
 - **Unit level:** the suite itself, including the guard's own tests for the
   >100 failure and the allowance path (R9), and tests for the parallel
   runner if one is added (R7): missing id, failing test, worker crash.
-- **Comparisons:** the test-id diff (R2), the assert multiset check (R3),
-  and `git diff -- plugins/` (R4), with results attached to the verify
-  report.
+- **Comparisons:** coverage superset (R2a), id mapping and case check
+  (R2b), mutation spot checks (R2c), the assert multiset check against the
+  mapping (R3), and `git diff -- plugins/` (R4), with results attached to
+  the verify report.
 - **Timing:** 3 consecutive `yanf check --json` runs and 3 serial discovery
   runs in the dev container, medians recorded in the task's check evidence
   (R1). `tests/timings.py` output is attached.
@@ -241,6 +313,9 @@ R10. **Regression report.** A stdlib script `tests/timings.py` (not
   intake item and high-risk review.
 - Splitting a fast default suite from a slow one, or any opt-out flag. The
   default `[feedback]` run keeps all tests (option rejected from I-017).
+- Condensing beyond what the measured analysis supports. Coverage alone
+  flags 328 tests, but only removals and merges that meet R2 and R11 are in
+  scope.
 - Raising or lowering `budget_seconds`, or changing how `check` and
   readiness judge the budget.
 - Third-party runners or plugins (pytest, pytest-xdist).
