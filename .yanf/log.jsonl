@@ -294,3 +294,6 @@
 {"ts": "2026-12-03T18:36:17Z", "actor": "Claude", "event": "advance", "ref": "T-024", "frm": "in-verify", "to": "in-progress", "why": "fix review findings before merge"}
 {"ts": "2026-12-03T18:47:16Z", "actor": "Claude", "event": "advance", "ref": "T-024", "frm": "in-progress", "to": "in-verify", "why": "Second-review findings fixed (5377c48, baseline 1cae127): <n> only for numeric measured values, R11 follows defining class into subclasses, caller-drop must name a real baseline caller; each has a unit test; scenarios A/C/D confirm; check passes"}
 {"ts": "2026-12-03T18:53:03Z", "actor": "Claude", "event": "review", "ref": "T-024", "result": "PASS"}
+{"ts": "2026-12-03T19:14:19Z", "actor": "Claude", "event": "gate-approve", "ref": "T-026", "by": "gmcnaught", "via": "chat", "quote": "approve T-026 T-028 T-032"}
+{"ts": "2026-12-03T19:14:19Z", "actor": "Claude", "event": "gate-approve", "ref": "T-028", "by": "gmcnaught", "via": "chat", "quote": "approve T-026 T-028 T-032"}
+{"ts": "2026-12-03T19:14:19Z", "actor": "Claude", "event": "gate-approve", "ref": "T-032", "by": "gmcnaught", "via": "chat", "quote": "approve T-026 T-028 T-032"}
