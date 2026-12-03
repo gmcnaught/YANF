@@ -291,3 +291,4 @@
 {"ts": "2026-12-03T17:53:21Z", "actor": "Claude", "event": "advance", "ref": "T-024", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
 {"ts": "2026-12-03T18:27:36Z", "actor": "Claude", "event": "advance", "ref": "T-024", "frm": "in-progress", "to": "in-verify", "why": "review fixes ev1-ev5: callers compared per case, own-id matching (R11 never cross-matched), live+source assert multisets, full R11 list incl. NoGit and table tests, normaliser fixes; unchanged tree 0 findings idle and under load; scratch evasions all reported; yanf check passes"}
 {"ts": "2026-12-03T18:36:03Z", "actor": "Claude", "event": "review", "ref": "T-024", "result": "PASS"}
+{"ts": "2026-12-03T18:36:17Z", "actor": "Claude", "event": "advance", "ref": "T-024", "frm": "in-verify", "to": "in-progress", "why": "fix review findings before merge"}
