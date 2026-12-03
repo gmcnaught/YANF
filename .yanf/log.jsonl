@@ -316,3 +316,9 @@
 {"ts": "2026-12-03T19:56:53Z", "actor": "Claude", "event": "review", "ref": "T-029", "result": "PASS"}
 {"ts": "2026-12-03T19:57:06Z", "actor": "Claude", "event": "new", "ref": "I-020", "type": "intake"}
 {"ts": "2026-12-03T20:02:38Z", "actor": "Claude", "event": "advance", "ref": "T-026", "frm": "in-verify", "to": "in-progress", "why": "harness finding: evidence caller coverage"}
+{"ts": "2026-12-03T20:03:45Z", "actor": "Claude", "event": "review", "ref": "T-027", "result": "FAIL"}
+{"ts": "2026-12-03T20:03:45Z", "actor": "Claude", "event": "advance", "ref": "T-027", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
+{"ts": "2026-12-03T20:08:45Z", "actor": "Claude", "event": "advance", "ref": "T-028", "frm": "in-verify", "to": "in-pr", "why": "merged into claude/pensive-tesla-1bkdrq on the owner's word"}
+{"ts": "2026-12-03T20:08:45Z", "actor": "Claude", "event": "advance", "ref": "T-028", "frm": "in-pr", "to": "done", "why": "merged; full suite passes (631 tests, 71-76s) apart from the known I-019 flake"}
+{"ts": "2026-12-03T20:08:45Z", "actor": "Claude", "event": "advance", "ref": "T-029", "frm": "in-verify", "to": "in-pr", "why": "merged into claude/pensive-tesla-1bkdrq on the owner's word"}
+{"ts": "2026-12-03T20:08:45Z", "actor": "Claude", "event": "advance", "ref": "T-029", "frm": "in-pr", "to": "done", "why": "merged; full suite passes (631 tests, 71-76s) apart from the known I-019 flake"}
