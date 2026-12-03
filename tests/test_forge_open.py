@@ -608,7 +608,8 @@ class NativeGitHubTest(OpenProject):
         self.hosts.script("gh", ["stack", "submit"], stdout="submitted\n")
 
     def bare_git(self, *args):
-        return subprocess.run(["git", *args], cwd=self.bare, check=True, capture_output=True, text=True).stdout.strip()
+        return subprocess.run(["git", "-c", "user.name=T", "-c", "user.email=t@example.com", *args],
+                              cwd=self.bare, check=True, capture_output=True, text=True).stdout.strip()
 
     def with_submit(self, effect):
         """Run `effect()` inside the native submit (after the doubles answer it)."""
