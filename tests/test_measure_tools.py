@@ -95,9 +95,55 @@ class TimingsBudgetTest(unittest.TestCase):
         path = self.write('[feedback]\nbudget_seconds = 120\ntest = "x"\n')
         self.assertEqual(timings.read_budget(path), 120)
 
-    def test_missing_budget_or_file_is_none(self):
-        self.assertIsNone(timings.read_budget(self.write("[pm]\nx = 1\n")))
-        self.assertIsNone(timings.read_budget(Path(tempfile.gettempdir()) / "no-such-yanf.toml"))
+    def test_float_budget_is_read(self):
+        self.assertEqual(timings.read_budget(self.write("[feedback]\nbudget_seconds = 90.5\n")), 90.5)
+
+    def assertConfigError(self, path, *words):
+        with self.assertRaises(timings.ConfigError) as raised:
+            timings.read_budget(path)
+        message = str(raised.exception)
+        self.assertNotIn("\n", message)
+        self.assertIn(str(path), message)
+        for word in words:
+            self.assertIn(word, message)
+
+    def test_missing_file_is_an_error(self):
+        path = Path(self.write("")).parent / "no-such-yanf.toml"
+        self.assertConfigError(path, "no such file")
+
+    def test_unreadable_file_is_an_error(self):
+        directory = Path(self.write("")).parent / "yanf.toml.d"
+        directory.mkdir()
+        self.assertConfigError(directory, "can't read")
+
+    def test_malformed_toml_is_an_error(self):
+        self.assertConfigError(self.write("[feedback\nbudget_seconds = 120\n"), "malformed TOML")
+
+    def test_non_utf8_file_is_malformed(self):
+        path = self.write("")
+        path.write_bytes(b"[feedback]\nbudget_seconds = 120 # \xff\n")
+        self.assertConfigError(path, "malformed TOML")
+
+    def test_missing_feedback_table_is_an_error(self):
+        self.assertConfigError(self.write("[pm]\nx = 1\n"), "[feedback]")
+
+    def test_feedback_that_is_not_a_table_is_an_error(self):
+        self.assertConfigError(self.write("feedback = 3\n"), "[feedback]")
+
+    def test_missing_budget_is_an_error(self):
+        self.assertConfigError(self.write('[feedback]\ntest = "x"\n'), "budget_seconds", "not set")
+
+    def test_non_numeric_budget_is_an_error(self):
+        for value in ('"120"', "true", "[120]"):
+            with self.subTest(value=value):
+                self.assertConfigError(self.write(f"[feedback]\nbudget_seconds = {value}\n"),
+                                       "budget_seconds", "not a number")
+
+    def test_budget_of_zero_or_less_is_an_error(self):
+        for value in ("0", "0.0", "-5", "nan"):
+            with self.subTest(value=value):
+                self.assertConfigError(self.write(f"[feedback]\nbudget_seconds = {value}\n"),
+                                       "budget_seconds", "greater than 0")
 
 
 class TimingsThresholdTest(unittest.TestCase):
@@ -196,6 +242,34 @@ class TimingsMainTest(unittest.TestCase):
         code, out = self.run_main([], wall=1.0)
         self.assertEqual(code, 0)
         self.assertIn(f"budget_seconds = {timings.read_budget()}", out)
+
+    def test_bad_config_exits_two_before_running_tests(self):
+        cases = {
+            "missing": self.dir / "missing.toml",
+            "malformed": "[feedback\n",
+            "no budget": '[feedback]\ntest = "x"\n',
+            "not a number": '[feedback]\nbudget_seconds = "fast"\n',
+            "zero": "[feedback]\nbudget_seconds = 0\n",
+            "negative": "[feedback]\nbudget_seconds = -1\n",
+        }
+        for name, content in cases.items():
+            with self.subTest(case=name):
+                if isinstance(content, Path):
+                    path = content
+                else:
+                    path = self.dir / "bad.toml"
+                    path.write_text(content)
+                out, err = io.StringIO(), io.StringIO()
+                with mock.patch.object(timings, "prepare") as prepare, \
+                        mock.patch.object(timings, "load_suite") as load_suite, \
+                        contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = timings.main(["--config", str(path)])
+                self.assertEqual(code, 2)
+                self.assertEqual(out.getvalue(), "")
+                self.assertEqual(len(err.getvalue().splitlines()), 1)
+                self.assertIn(str(path), err.getvalue())
+                load_suite.assert_not_called()
+                prepare.assert_not_called()
 
     def test_append_needs_save(self):
         err = io.StringIO()

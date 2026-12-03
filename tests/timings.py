@@ -12,7 +12,9 @@ totals; with ``--append`` it adds them as a new section after what PATH holds.
 
 Exits 1 when any test fails or errors, or when the wall time is over 50% of
 ``budget_seconds`` (exactly 50% passes; it then names the slowest files).
-Exits 0 otherwise, including when no budget is set.
+Exits 0 otherwise. Exits 2, before running any test, when the yanf.toml is
+missing, unreadable or malformed, or its budget is missing, not a number, or
+not greater than 0.
 
 Not collected by unittest discovery: the file name doesn't start with "test".
 Standard library only.
@@ -20,6 +22,7 @@ Standard library only.
 
 import argparse
 import io
+import math
 import os
 import platform
 import subprocess
@@ -57,14 +60,38 @@ def top(seconds_by_name, n=TOP):
     return sorted(seconds_by_name.items(), key=lambda kv: (-kv[1], kv[0]))[:n]
 
 
+class ConfigError(Exception):
+    """The yanf.toml can't give a usable budget; main() prints it on one line and exits 2."""
+
+
 def read_budget(path=TOML):
-    """``[feedback] budget_seconds`` from a yanf.toml, or None."""
+    """``[feedback] budget_seconds`` from a yanf.toml: a finite number greater than 0.
+
+    Raises ConfigError, naming the path, when the file is missing or unreadable, isn't
+    valid TOML, or has no ``[feedback]`` table or no usable ``budget_seconds``.
+    """
     try:
         with open(path, "rb") as f:
             data = tomllib.load(f)
     except FileNotFoundError:
-        return None
-    return data.get("feedback", {}).get("budget_seconds")
+        raise ConfigError(f"{path}: no such file") from None
+    except OSError as e:
+        raise ConfigError(f"{path}: can't read: {e.strerror or e}") from None
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+        reason = " ".join(str(e).split())
+        raise ConfigError(f"{path}: malformed TOML: {reason}") from None
+    feedback = data.get("feedback")
+    if not isinstance(feedback, dict):
+        raise ConfigError(f"{path}: no [feedback] table")
+    if "budget_seconds" not in feedback:
+        raise ConfigError(f"{path}: [feedback] budget_seconds is not set")
+    budget = feedback["budget_seconds"]
+    if isinstance(budget, bool) or not isinstance(budget, (int, float)):
+        raise ConfigError(f"{path}: [feedback] budget_seconds is not a number: {budget!r}")
+    if not 0 < budget < math.inf:
+        raise ConfigError(f"{path}: [feedback] budget_seconds must be a finite number greater than 0, "
+                          f"not {budget!r}")
+    return budget
 
 
 def over_budget(wall, budget, share=BUDGET_SHARE):
@@ -206,8 +233,13 @@ def main(argv=None, clock=time.perf_counter):
     save = Path(args.save).resolve() if args.save else None
     config = Path(args.config).resolve()
 
+    try:
+        budget = read_budget(config)
+    except ConfigError as e:
+        sys.stderr.write(f"timings.py: {e}\n")
+        return 2
+
     prepare()
-    budget = read_budget(config)
     started = clock()
     result, times = run(load_suite())
     wall = clock() - started
