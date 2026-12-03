@@ -152,35 +152,59 @@ class VerifyBindingTest(CachedFixtureTest):
         self.assertEqual(saved["head"], self.tip())
         self.refused("not-checked")
 
-    def test_null_or_missing_head_is_not_checked(self):
-        for head in (None, "", self.tip()[:12], self.tip().upper()):
-            with self.subTest(head=head):
-                saved = json.loads(self.evidence.read_text())
-                saved.update(head=head, clean=True, ok=True)
-                self.evidence.write_text(json.dumps(saved))
-                self.refused("not-checked")
-        saved.pop("head")
-        self.evidence.write_text(json.dumps(saved))
-        self.refused("not-checked")
+    def test_evidence_that_does_not_bind_the_tip_is_not_checked(self):
+        """Each way saved check evidence can fail to bind the tip refuses with `not-checked`.
 
-    def test_clean_must_be_exactly_true(self):
-        for clean in (None, False, "true", 1, ...):
-            with self.subTest(clean=clean):
-                saved = json.loads(self.evidence.read_text())
-                saved.update(head=self.tip(), ok=True, clean=clean)
-                if clean is ...:
-                    saved.pop("clean")
-                self.evidence.write_text(json.dumps(saved))
-                self.refused("not-checked")
-
-    def test_check_of_another_branch_is_not_checked(self):
-        saved = json.loads(self.evidence.read_text())
-        self.assertEqual(saved["branch"], BRANCH)
-        saved.update(head=self.tip(), clean=True, ok=True, branch="other")
-        self.evidence.write_text(json.dumps(saved))
-        msg = self.refused("not-checked")
-        self.assertIn("other", msg)
-        self.assertIn(BRANCH, msg)
+        Merged from five tests (T-028); each subTest starts from the class fixture's evidence
+        and is named by `old`, the test it was."""
+        original = self.evidence.read_text()
+        with self.subTest(old="test_null_or_missing_head_is_not_checked"):
+            self.evidence.write_text(original)
+            for head in (None, "", self.tip()[:12], self.tip().upper()):
+                with self.subTest(head=head):
+                    saved = json.loads(self.evidence.read_text())
+                    saved.update(head=head, clean=True, ok=True)
+                    self.evidence.write_text(json.dumps(saved))
+                    self.refused("not-checked")
+            saved.pop("head")
+            self.evidence.write_text(json.dumps(saved))
+            self.refused("not-checked")
+        with self.subTest(old="test_clean_must_be_exactly_true"):
+            self.evidence.write_text(original)
+            for clean in (None, False, "true", 1, ...):
+                with self.subTest(clean=clean):
+                    saved = json.loads(self.evidence.read_text())
+                    saved.update(head=self.tip(), ok=True, clean=clean)
+                    if clean is ...:
+                        saved.pop("clean")
+                    self.evidence.write_text(json.dumps(saved))
+                    self.refused("not-checked")
+        with self.subTest(old="test_check_of_another_branch_is_not_checked"):
+            self.evidence.write_text(original)
+            saved = json.loads(self.evidence.read_text())
+            self.assertEqual(saved["branch"], BRANCH)
+            saved.update(head=self.tip(), clean=True, ok=True, branch="other")
+            self.evidence.write_text(json.dumps(saved))
+            msg = self.refused("not-checked")
+            self.assertIn("other", msg)
+            self.assertIn(BRANCH, msg)
+        with self.subTest(old="test_failing_check_is_still_not_checked"):
+            self.evidence.write_text(original)
+            saved = json.loads(self.evidence.read_text())
+            saved["ok"] = False
+            self.evidence.write_text(json.dumps(saved))
+            self.refused("not-checked")
+        with self.subTest(old="test_check_json_that_is_not_an_object_is_not_checked"):  # last: it records
+            self.evidence.write_text(original)
+            for text in ("[1, 2]", "null", "5", '"ok"', "{not json"):
+                with self.subTest(text=text):
+                    self.evidence.write_text(text)
+                    self.refused("not-checked")
+            self.record("--allow-unchecked")
+            meta = self.report()
+            self.assertIs(meta["unchecked"], True)
+            self.assertIsNone(meta["checks_passed"])
+            self.assertEqual(meta["commit"], self.tip())
 
     def test_check_with_detached_head_at_the_tip_counts(self):
         saved = json.loads(self.evidence.read_text())
@@ -189,65 +213,75 @@ class VerifyBindingTest(CachedFixtureTest):
         self.record()
         self.assertEqual(self.report()["commit"], self.tip())
 
-    def test_check_json_that_is_not_an_object_is_not_checked(self):
-        for text in ("[1, 2]", "null", "5", '"ok"', "{not json"):
-            with self.subTest(text=text):
-                self.evidence.write_text(text)
-                self.refused("not-checked")
-        self.record("--allow-unchecked")
-        meta = self.report()
-        self.assertIs(meta["unchecked"], True)
-        self.assertIsNone(meta["checks_passed"])
-        self.assertEqual(meta["commit"], self.tip())
-
     def set_task_branch(self, branch):
         p = self.tmp / ".yanf/epics/login/T-001.md"
         text, n = re.subn(r"(?m)^branch: .*$", lambda m: f"branch: {json.dumps(branch)}", p.read_text(), count=1)
         self.assertEqual(n, 1)
         p.write_text(text)
 
-    def test_branch_names_that_are_not_plain_branches_are_no_branch(self):
-        self.commit_in_worktree()
-        self.ok("check", "--task", "T-001")  # a parent exists, so `~1` and `^` would resolve in git
-        for bad in (f"{BRANCH}~1", f"{BRANCH}^", f"{BRANCH}^{{commit}}", f"{BRANCH}@{{1}}", "HEAD",
-                    f"{BRANCH}:x", f"main..{BRANCH}", f"{BRANCH} x"):
-            with self.subTest(branch=bad):
-                self.set_task_branch(bad)
-                self.assertEqual(Repo(Config.load(self.tmp)).get("T-001").meta["branch"], bad)
-                msg = self.refused("no-branch")
-                self.assertIn("branch name", msg)
-                self.refused("no-branch", "--allow-unchecked")
-                self.set_task_branch(BRANCH)
+    def test_bad_or_missing_branch_is_no_branch(self):
+        """A task branch that isn't a plain branch name, or doesn't exist, refuses with `no-branch`.
+
+        Merged from two tests (T-028); `old` names the test each subTest was."""
+        with self.subTest(old="test_branch_names_that_are_not_plain_branches_are_no_branch"):
+            self.commit_in_worktree()
+            self.ok("check", "--task", "T-001")  # a parent exists, so `~1` and `^` would resolve in git
+            for bad in (f"{BRANCH}~1", f"{BRANCH}^", f"{BRANCH}^{{commit}}", f"{BRANCH}@{{1}}", "HEAD",
+                        f"{BRANCH}:x", f"main..{BRANCH}", f"{BRANCH} x"):
+                with self.subTest(branch=bad):
+                    self.set_task_branch(bad)
+                    self.assertEqual(Repo(Config.load(self.tmp)).get("T-001").meta["branch"], bad)
+                    msg = self.refused("no-branch")
+                    self.assertIn("branch name", msg)
+                    self.refused("no-branch", "--allow-unchecked")
+                    self.set_task_branch(BRANCH)
+        with self.subTest(old="test_missing_branch_is_no_branch"):
+            self.g("update-ref", "-d", REF)
+            self.refused("no-branch")
+            self.refused("no-branch", "--allow-unchecked")
+            (self.wt / "scratch.txt").write_text("x")
+            self.refused("no-branch")  # checked before dirty
 
     def test_fail_with_a_bad_branch_name_records_null(self):
         self.set_task_branch(f"{BRANCH}~1")
         self.record(verdict="FAIL")
         self.assertIsNone(self.report()["commit"])
 
-    def test_failing_check_is_still_not_checked(self):
-        saved = json.loads(self.evidence.read_text())
-        saved["ok"] = False
-        self.evidence.write_text(json.dumps(saved))
-        self.refused("not-checked")
+    def test_dirty_worktree_refuses(self):
+        """Uncommitted changes in the task's worktree refuse a PASS with `dirty`.
 
-    def test_dirty_worktree_refuses_with_and_without_allow_unchecked(self):
-        (self.wt / "yanf.toml").write_text((self.wt / "yanf.toml").read_text() + "\n# edit\n")
-        self.refused("dirty")
-        self.refused("dirty", "--allow-unchecked")
+        Merged from three tests (T-028); `old` names the test each subTest was, and each
+        undoes its change before the next."""
+        with self.subTest(old="test_dirty_worktree_refuses_with_and_without_allow_unchecked"):
+            (self.wt / "yanf.toml").write_text((self.wt / "yanf.toml").read_text() + "\n# edit\n")
+            self.refused("dirty")
+            self.refused("dirty", "--allow-unchecked")
+            self.g("checkout", "-q", "--", "yanf.toml", cwd=self.wt)
+        with self.subTest(old="test_untracked_file_is_dirty"):
+            (self.wt / "scratch.txt").write_text("x")
+            self.refused("dirty")
+            (self.wt / "scratch.txt").unlink()
+        with self.subTest(old="test_dirty_is_checked_before_not_checked"):  # last: it commits
+            self.commit_in_worktree()
+            (self.wt / "scratch.txt").write_text("x")
+            self.refused("dirty")
 
-    def test_untracked_file_is_dirty(self):
-        (self.wt / "scratch.txt").write_text("x")
-        self.refused("dirty")
+    def test_git_failures_are_git(self):
+        """git failing to report the worktree's status or the branch tip refuses with `git`.
 
-    def test_dirty_is_checked_before_not_checked(self):
-        self.commit_in_worktree()
-        (self.wt / "scratch.txt").write_text("x")
-        self.refused("dirty")
-
-    def test_worktree_git_failure_is_git_not_clean(self):
-        with mock.patch("yanf.worktree.subprocess.run",
-                        _git_failing("status", (128, "", "fatal: broken"))):
-            self.refused("git")
+        Merged from two tests (T-028); `old` names the test each subTest was."""
+        with self.subTest(old="test_worktree_git_failure_is_git_not_clean"):
+            with mock.patch("yanf.worktree.subprocess.run",
+                            _git_failing("status", (128, "", "fatal: broken"))):
+                self.refused("git")
+        with self.subTest(old="test_git_failing_rev_parse_is_git"):
+            failures = [(128, "", "fatal: bad object"), OSError("no git"),
+                        subprocess.TimeoutExpired(["git"], 120)]
+            for failure in failures:
+                with self.subTest(failure=failure):
+                    with mock.patch("yanf.worktree.subprocess.run", _git_failing(REF, failure)):
+                        self.refused("git")
+                        self.refused("git", "--allow-unchecked")
 
     def test_no_worktree_is_not_dirty(self):
         self.g("worktree", "remove", str(self.wt))
@@ -269,22 +303,6 @@ class VerifyBindingTest(CachedFixtureTest):
         meta = self.report()
         self.assertEqual(meta["commit"], new)
         self.assertIs(meta["unchecked"], True)
-
-    def test_missing_branch_is_no_branch(self):
-        self.g("update-ref", "-d", REF)
-        self.refused("no-branch")
-        self.refused("no-branch", "--allow-unchecked")
-        (self.wt / "scratch.txt").write_text("x")
-        self.refused("no-branch")  # checked before dirty
-
-    def test_git_failing_rev_parse_is_git(self):
-        failures = [(128, "", "fatal: bad object"), OSError("no git"),
-                    subprocess.TimeoutExpired(["git"], 120)]
-        for failure in failures:
-            with self.subTest(failure=failure):
-                with mock.patch("yanf.worktree.subprocess.run", _git_failing(REF, failure)):
-                    self.refused("git")
-                    self.refused("git", "--allow-unchecked")
 
     def test_existing_report_is_still_exists(self):
         self.record()

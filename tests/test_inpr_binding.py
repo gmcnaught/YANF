@@ -275,42 +275,53 @@ class InPrBindingTest(CachedFixtureTest):
         self.g("push", "-q", str(self.bare), f"main:refs/x/{REF}")
         self.ok("advance", "T-001", "in-pr")
 
-    def test_ls_remote_unreachable_refuses(self):
-        self.hosts.script("git", ["ls-remote"], stderr="fatal: unable to access: Could not resolve host: x\n",
-                          code=128)
-        msg = self.refused("unreachable")
-        self.assertIn("Could not resolve host", msg)
-        self.assertEqual(len(self.ls_remotes()), 1)
+    def forget_host_calls(self):
+        """Start the doubles' call log and the clock's sleeps afresh, for the next subTest."""
+        (self.hosts.dir / doubles.LOG).write_bytes(b"")
+        self.clock.sleeps.clear()
 
-    def test_ls_remote_auth_refuses(self):
-        self.hosts.script("git", ["ls-remote"], stderr="remote: HTTP 401\n", code=128)
-        self.refused("auth")
+    def test_ls_remote_failures_refuse(self):
+        """Each way `git ls-remote` on origin fails refuses in-pr with its own code, writing nothing.
 
-    def test_ls_remote_rate_limited_refuses_after_retries(self):
-        self.hosts.script("git", ["ls-remote"], stderr="error: 429 Too Many Requests\n", code=128)
-        self.refused("rate-limited")
-        self.assertEqual(self.clock.sleeps, list(hostcli.BACKOFF))
-        self.assertEqual(len(self.ls_remotes()), len(hostcli.BACKOFF) + 1)
-
-    def test_ls_remote_other_failure_is_git(self):
-        self.hosts.script("git", ["ls-remote"], stderr="fatal: '/nowhere' does not appear to be a git repository\n",
-                          code=128)
-        self.refused("git")
-
-    def test_ls_remote_output_that_is_not_a_sha_is_git(self):
-        self.hosts.script("git", ["ls-remote"], stdout=f"nonsense\t{REF}\n")
-        self.refused("git")
+        Merged from six tests (T-028). Each subTest, named by `old` (the test it was), scripts
+        ls-remote afresh and starts with an empty call log; a refusal leaves the task in-verify."""
+        with self.subTest(old="test_ls_remote_unreachable_refuses"):
+            self.forget_host_calls()
+            self.hosts.script("git", ["ls-remote"], stderr="fatal: unable to access: Could not resolve host: x\n",
+                              code=128)
+            msg = self.refused("unreachable")
+            self.assertIn("Could not resolve host", msg)
+            self.assertEqual(len(self.ls_remotes()), 1)
+        with self.subTest(old="test_ls_remote_auth_refuses"):
+            self.forget_host_calls()
+            self.hosts.script("git", ["ls-remote"], stderr="remote: HTTP 401\n", code=128)
+            self.refused("auth")
+        with self.subTest(old="test_ls_remote_rate_limited_refuses_after_retries"):
+            self.forget_host_calls()
+            self.hosts.script("git", ["ls-remote"], stderr="error: 429 Too Many Requests\n", code=128)
+            self.refused("rate-limited")
+            self.assertEqual(self.clock.sleeps, list(hostcli.BACKOFF))
+            self.assertEqual(len(self.ls_remotes()), len(hostcli.BACKOFF) + 1)
+        with self.subTest(old="test_ls_remote_other_failure_is_git"):
+            self.forget_host_calls()
+            self.hosts.script("git", ["ls-remote"],
+                              stderr="fatal: '/nowhere' does not appear to be a git repository\n", code=128)
+            self.refused("git")
+        with self.subTest(old="test_ls_remote_output_that_is_not_a_sha_is_git"):
+            self.forget_host_calls()
+            self.hosts.script("git", ["ls-remote"], stdout=f"nonsense\t{REF}\n")
+            self.refused("git")
+        with self.subTest(old="test_ls_remote_with_two_lines_for_the_exact_ref_is_git"):
+            # Taking the first would pass: it is the verified commit.
+            self.forget_host_calls()
+            self.hosts.script("git", ["ls-remote"], stdout=f"{self.verified}\t{REF}\n{'b' * 40}\t{REF}\n")
+            self.refused("git")
 
     def test_get_url_failing_other_than_no_such_remote_is_git(self):
         self.hosts.script("git", ["remote", "get-url", "origin"],
                           stderr="fatal: bad config line 1 in file .git/config\n", code=128)
         self.refused("git")
         self.assertEqual(self.ls_remotes(), [])
-
-    def test_ls_remote_with_two_lines_for_the_exact_ref_is_git(self):
-        # Taking the first would pass: it is the verified commit.
-        self.hosts.script("git", ["ls-remote"], stdout=f"{self.verified}\t{REF}\n{'b' * 40}\t{REF}\n")
-        self.refused("git")
 
     def test_origin_is_read_where_forge_open_pushes_from(self):
         real = hostcli.run
