@@ -211,7 +211,7 @@ class OpenProject(ProjectTest):
         self.assertEqual(len(pushes), 1, pushes)
         argv = pushes[0]
         ref = f"refs/heads/{self.branch}"
-        self.assertEqual(argv[-1], f"{ref}:{ref}")
+        self.assertEqual(argv[-1], f"{self.verified(self.B)}:{ref}")
         for a in argv:
             self.assertFalse(a.startswith("--force") or a.startswith("+") or a in ("-f", "--mirror", "--all"), a)
             self.assertNotIn(a, ("main", "refs/heads/main", "refs/heads/main:refs/heads/main"))
@@ -538,8 +538,9 @@ class NativeGitHubTest(OpenProject):
 
     def push_index(self, branch):
         ref = f"refs/heads/{branch}"
+        v = self.verified({self.branch: self.B, self.a_branch: self.A}[branch])
         return next(i for i, c in enumerate(self.all_calls())
-                    if c[0] == "git" and "push" in c and c[-1] == f"{ref}:{ref}")
+                    if c[0] == "git" and "push" in c and c[-1] == f"{v}:{ref}")
 
     def test_pushes_the_stack_then_submits_and_records(self):
         self.assertIsNone(self.remote_sha(self.a_branch))  # A's branch was never pushed
