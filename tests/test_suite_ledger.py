@@ -2,6 +2,7 @@
 the real suite or `capture`/`check`/`mutate` against the repo."""
 
 import collections
+import os
 import shutil
 import tempfile
 import textwrap
@@ -72,6 +73,7 @@ class NormaliserTest(unittest.TestCase):
         self.assertEqual(n.value(ValueError("boom")), "ValueError('boom')")
         self.assertEqual(n.value(object()), "<object object>")
         self.assertEqual(n.value(len), "<fn builtins.len>")
+        self.assertEqual(n.call(("X", os.environ), {}), "('X', <os.environ>)")
         loop = []
         loop.append(loop)
         self.assertEqual(n.value(loop), "[<cycle>]")

@@ -77,7 +77,7 @@ class Normaliser:
     Rules, in order: the repo root -> <repo>; a path component under the temp dir -> <tmp>;
     40- and 64-hex shas and 7-12 lowercase hex words (abbreviations) -> <sha>; other hex runs of
     13 or more with a digit and a letter -> <hexN>; measured seconds -> <secs>; ISO timestamps
-    -> <ts>; the run's own dates -> <today>.
+    -> <ts>; the run's own dates -> <today>; os.environ itself -> <os.environ>.
     Everything else stays literal, so reason text compares exactly. Sets and dict items are
     sorted and object addresses dropped, so a value's text doesn't depend on hashing or memory.
     """
@@ -123,6 +123,8 @@ class Normaliser:
             return repr(self.text(o))
         if isinstance(o, (bytes, bytearray)):
             return self.text(repr(bytes(o)))
+        if o is os.environ:
+            return "<os.environ>"  # the whole environment differs per process
         if isinstance(o, PurePath):
             return f"Path({self.value(str(o))})"
         if isinstance(o, type):
@@ -532,8 +534,10 @@ def snapshot(root, base=None):
     root = Path(root).resolve()
     with tempfile.TemporaryDirectory(prefix="suite-ledger-") as d:
         out = Path(d) / "ledger.json"
+        # A fixed hash seed: some hook reasons name the first item of a set of strings.
+        env = {**os.environ, "PYTHONHASHSEED": "0"}
         p = subprocess.run([sys.executable, str(Path(__file__).resolve()), "_record", str(root), str(out)],
-                           cwd=root, capture_output=True, text=True)
+                           cwd=root, capture_output=True, text=True, env=env)
         if p.returncode != 0 or not out.exists():
             raise SystemExit(f"recording the suite failed:\n{p.stdout}\n{p.stderr}")
         data = json.loads(out.read_text())
@@ -937,12 +941,12 @@ def mutate(root, file, old, new, tests, out=print):
     with tempfile.TemporaryDirectory(prefix="yanf-mutate-") as d:
         copy = Path(d) / "repo"
         def ignore(d, names):
-            skip = {"__pycache__"} & set(names)
+            left_out = {"__pycache__"} & set(names)
             if Path(d) == root:
-                skip |= {".git"} & set(names)
+                left_out |= {".git"} & set(names)
             elif Path(d) == root / ".yanf":
-                skip |= {"worktrees", "cache"} & set(names)
-            return skip
+                left_out |= {"worktrees", "cache"} & set(names)
+            return left_out
 
         shutil.copytree(root, copy, symlinks=True, ignore=ignore)
         # A fresh repository, so tests that need a work tree run, and nothing reaches the real .git.
