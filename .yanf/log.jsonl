@@ -233,3 +233,5 @@
 {"ts": "2026-12-03T14:42:05Z", "actor": "Claude", "event": "advance", "ref": "T-017", "frm": "in-progress", "to": "in-verify", "why": "R5-R7 config rules added inside the fail-closed push check and at the top of _edit; tests/test_hooks_gitconfig.py covers every acceptance case; T-013/T-018 tests unchanged; yanf check passes"}
 {"ts": "2026-12-03T14:54:00Z", "actor": "Claude", "event": "advance", "ref": "T-017", "frm": "in-verify", "to": "in-progress", "why": "fixing harness findings"}
 {"ts": "2026-12-03T14:59:13Z", "actor": "Claude", "event": "advance", "ref": "T-017", "frm": "in-progress", "to": "in-verify", "why": "harness findings fixed: builtin-only git subcommands (2.43 snapshot), shell-built config targets denied, file and GIT_CONFIG rules narrowed to targets and assignments, -f mutant test; yanf check passes"}
+{"ts": "2026-12-03T15:05:39Z", "actor": "Claude", "event": "review", "ref": "T-017", "result": "FAIL"}
+{"ts": "2026-12-03T15:05:39Z", "actor": "Claude", "event": "advance", "ref": "T-017", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}

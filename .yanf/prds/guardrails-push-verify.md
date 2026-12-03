@@ -402,6 +402,8 @@ Hook cases run through `hooks.handle` in a test project with
   (§8.1, §11.1).
 
 ## Out of Scope
+
+- **Owner decision, 2026-12-03 (chat): "I think we're putting too much effort into per push controls - we'll disallow pushes to main and reset reviews on prs on changes".** The push hook is defense in depth, not the control. The control is server-side: branch protection that disallows pushes to `main`, and pull-request reviews dismissed when new commits arrive. Routes that attach config the hook can't see to an otherwise allowed push (a crafted repo's config, `git clone -c`, `init --template`, shell-built `GIT_CONFIG_*` names) are accepted residuals and tracked in I-016; no further per-push hardening is planned in this PRD.
 - **I-012 (re-verify a child after a restack conflict resolution).** Left
   out because it is a second feature, not the false allow these gaps are
   about:
