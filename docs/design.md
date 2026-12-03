@@ -1,6 +1,6 @@
 # YANF design (draft v1)
 
-Status: M1 (engine core) and M2 (conductor, default roles, hooks) are built, and M2.5's tooling is in place: YANF now runs its own lifecycle, starting with M3. See `docs/cli.md`. The rest is design.
+Status: M1 (engine core) and M2 (conductor, default roles, hooks) are built, and M2.5's tooling is in place: YANF now runs its own lifecycle, starting with M3. M3 adds the GitHub tracker and `yanf forge` for GitHub and GitLab; the Jira tracker is deferred (§12). See `docs/cli.md`. The rest is design.
 
 ## 1. Goal
 
@@ -62,7 +62,7 @@ The **conductor never does stage work itself.** It loops:
 yanf next --json            # script: which stage, which component, which inputs
 → invoke that component     # skill / role / script
 → yanf validate <artifact>  # script: does the output meet the contract?
-→ yanf advance <ref>        # script: record the transition; mirror it to the tracker
+→ yanf advance <ref>        # script: record the transition (`yanf tracker sync` mirrors it)
 ```
 
 You can also skip the conductor and call any stage directly
@@ -292,7 +292,8 @@ from cron, CI or a terminal.
 | `yanf advance <ref> <status>` | Change an artifact's status; enforces allowed transitions; logs it |
 | `yanf gate check <ref>` / `gate approve <ref>` | Gate state; **approve is human-only** (see §8) |
 | `yanf deps <epic>` | Dependency order and parallel groups for an epic's tasks |
-| `yanf tracker sync / pull / comment` | Tracker adapter operations (§7) |
+| `yanf tracker preflight / sync / record` | Tracker adapter operations (§7). `pull` and `comment` are planned for the PM loop (§9.1) |
+| `yanf forge preflight / status / open / restack` | The code host (§7): pull request state and CI, opening a task's pull request, restacking after a merge. No merge command |
 | `yanf report standup / digest` | Material for the PM loop |
 | `yanf proposal new / accept / reject` | Record a proposed change to plan, priority or scope; **accept and reject are human-only** and apply or discard it through scripts |
 | `yanf pm commit` | Markdown-only projects: commit PM-loop changes and push to the `yanf/pm` branch, opening or updating the rolling pull request; refuses any other branch |
@@ -322,10 +323,11 @@ schemas defined in the engine:
 | intake item | `.yanf/intake/I-NNN.md` | source, kind (idea/bug), triage status |
 | PRD | `.yanf/prds/<name>.md` | status, approved_by, approved_at; required sections include acceptance criteria, failure behavior and a verification plan |
 | epic | `.yanf/epics/<name>/epic.md` | prd, status, tracker_ref |
-| task | `.yanf/epics/<name>/T-NNN.md` | status, depends_on, conflicts_with, parallel, tracker_ref, branch, `scope` (path globs it may edit), `impact`, `likelihood`, `risk` (tier from the matrix), `risk_why` (§8.1) |
+| task | `.yanf/epics/<name>/T-NNN.md` | status, depends_on, conflicts_with, parallel, tracker_ref, branch, `pr` (its pull request's http(s) URL, written by `yanf forge open`), `scope` (path globs it may edit), `impact`, `likelihood`, `risk` (tier from the matrix), `risk_why` (§8.1) |
 | decision | `.yanf/epics/<name>/decisions/D-NNN.md` | the variants built, evidence for each, choice, chosen_by |
 | contract | `.yanf/contracts/<name>.md` | edge tests (end-to-end, load) and the commands that run them; outlives rewrites |
 | verify report | `.yanf/epics/<name>/updates/T-NNN/verify.md` | result PASS/FAIL, `yanf check` output, contract results, evidence links |
+| restack conflict note | `.yanf/epics/<name>/updates/T-NNN/restack.json` | `{parent, base, files, at}`: written by `yanf forge restack` when merging the new base into the task's branch conflicts, deleted when a later restack of it succeeds. While it exists, `yanf inbox` shows a `restack-conflict` item. A JSON file, like `check.json`, not frontmatter |
 | learning | `.yanf/learnings/<slug>.md` | applies_to (stage or path glob), rule, created, last_fired, fire_count |
 | proposal | `.yanf/proposals/P-NNN.md` (or a labelled tracker comment) | kind (reprioritize/split/close/scope/learning), target refs, rationale, evidence, status (open/accepted/rejected), decided_by |
 | report | `.yanf/reports/YYYY-MM-DD.md` (markdown-only projects) | the digest for that day |
@@ -435,11 +437,14 @@ would run, before anything does.
 
 ## 7. Tracker adapters
 
-The tracker adapter is a Python module with a fixed interface:
+The tracker adapter is a Python module in `trackers/` with a fixed interface
+(`trackers/base.py`):
 
 ```python
 class Tracker(Protocol):
-    def preflight(self) -> Report: ...
+    def preflight(self) -> dict: ...
+    def sync(self, repo) -> dict: ...                          # created, updated, closed, operations, warnings
+    def record(self, art, key, replace=False) -> dict: ...     # save a tracker key on an epic or task
     def create_epic(self, epic) -> Ref: ...
     def create_task(self, task, parent: Ref) -> Ref: ...
     def comment(self, ref: Ref, body_md: str) -> None: ...
@@ -448,53 +453,114 @@ class Tracker(Protocol):
     def is_approved(self, ref: Ref) -> Approval: ...           # who approved, when
 ```
 
+`sync` is the operation that matters in M3: it brings the tracker in line
+with the local files. The local files stay the source of truth, and nothing
+flows back from the tracker yet. An adapter saves each `tracker_ref` right
+after the item is created, so an interrupted sync keeps what it made.
+
 | Adapter | How it talks to the tracker |
 |---|---|
 | `markdown` | No-op: the local files are the record |
-| `github` | `gh` CLI via `subprocess` |
-| `jira` | **ccpm-jira's approach:** the Atlassian MCP connector. The script prints the operations as JSON (create, comment, transition, with ADF bodies already built), the agent performs them through MCP, then `yanf tracker record` saves the resulting keys. Used interactively and in scheduled sessions; the scheduled task is granted the Atlassian connector |
-| `jira-rest` (optional) | Jira REST with an API token from the environment, for runs with no agent at all (CI, cron). Same operations, applied directly |
+| `github` (M3) | `gh` CLI, through `hostcli` (rate-limit retries after 2, 4 and 8 seconds; auth and network failures mapped to `auth` and `unreachable`; tokens and URL credentials redacted). One issue per epic and task, task issues linked to their epic as sub-issues (or listed in the epic's body when GitHub refuses), status and risk as `yanf:<status>` and `risk:<tier>` labels, closed when done, discarded or archived. Bodies carry the title, status, risk and a link; artifact text only with `[tracker] sync_bodies = true`, since issues are often wider-shared than the repository. `preflight` warns when the repository is public |
+| `jira` | **Deferred by the owner; not in M3's release.** `tracker = "jira"` exits 2 with `not-implemented`. The design stands: **ccpm-jira's approach**, through the Atlassian MCP connector. The script prints the operations as JSON (a `yanf-ref` search, then create, comment and transition, with ADF bodies already built), the agent performs them through MCP, then `yanf tracker record` saves the resulting keys |
+| `jira-rest` (optional) | Jira REST with an API token from the environment, for runs with no agent at all (CI, cron). Same operations, applied directly. Reserved; a later PRD |
 
-Adapters are chosen in `yanf.toml` (`tracker = "jira"`) and can come from a
-project or another plugin (`tracker = "./.yanf/adapters/linear.py"`), so
-adding Linear later doesn't touch the engine. Status mappings live in config,
-as in v0.
+Adapters are chosen by name in `yanf.toml` (`tracker = "github"`). A project
+that needs settings writes a `[tracker]` table with `type = "github"` instead
+(TOML can't hold both): `sync_bodies`, `[tracker.status_map]` (YANF status to
+the tracker's name for it, overriding only what it names) and
+`[tracker.jira]` (reserved). Credentials never come from `yanf.toml`;
+credential-like keys there are ignored with a warning. Loading an adapter
+from a project or another plugin (`tracker = "./.yanf/adapters/linear.py"`),
+so that adding Linear doesn't touch the engine, is still design.
+
+**The `yanf-ref` label.** Every issue the GitHub tracker manages carries two
+labels: `yanf-ref`, so one `gh issue list --label yanf-ref` read finds them
+all, and `yanf-ref:<ref>` (`yanf-ref:T-004`, `yanf-ref:epic/login`), which
+says which artifact the issue mirrors. Sync reads them this way:
+
+- An artifact with a `tracker_ref` is matched to that issue number. If that
+  issue isn't in the read (it lost its `yanf-ref` label, or was deleted or
+  transferred), or its `yanf-ref:<ref>` label names a different artifact, the
+  artifact is skipped with a warning and never created again; a person fixes
+  the labels or runs `yanf tracker record <ref> <n> --replace`.
+- An artifact with no `tracker_ref` is matched by its `yanf-ref:<ref>` label,
+  and that number is recorded: an issue created by a run that stopped before
+  saving its key is found, not duplicated. If several carry the label, the
+  lowest number wins, with a warning.
+- Only YANF's own labels (`yanf-ref`, `yanf-ref:*`, `yanf:*`, `risk:*`) are
+  added or removed; other labels on an issue are left alone.
+
+The label is a pointer from the issue to the local artifact. It carries no
+state and no approval: a label a person adds in the tracker changes nothing
+in `.yanf/` (approvals given in the tracker are a later PRD).
 
 ### Code-host adapters (pull requests)
 
 Where pull requests live is configured separately from where issues live,
 because the two are often different (e.g. Jira issues, GitHub pull requests).
 `yanf.toml` sets `forge = "github" | "gitlab"` independently of `tracker`.
+`yanf forge` (the `forge/` package) has a thin driver per host, one method
+per host call, all through `hostcli`:
 
 | Operation | github | gitlab |
 |---|---|---|
-| `open_pr(task, base)` | `gh pr create` | `glab mr create` |
-| `stack_submit(tasks)` | `gh stack submit` (native stacked pull requests) | `glab stack sync` (stacked diffs) |
-| `stack_sync()` | `gh stack sync` / `gh stack rebase` | `glab stack sync` |
-| `pr_status(ref)` | `gh pr view --json` | `glab mr view` |
-| `ci_status(sha)` | Check runs and commit statuses for the commit (`gh api …/commits/<sha>/check-runs`, `…/status`) | Pipelines for the commit on `main` (`glab api projects/:id/pipelines?sha=<sha>`) |
-| `deploy_status(sha, env)` | Deployments and their statuses (`gh api …/deployments?sha=<sha>&environment=<env>`) | Deployments for the environment (`glab api projects/:id/deployments?environment=<env>`) |
+| auth | `gh auth status` | `glab auth status` |
+| stacking | `gh stack --help`, and `gh extension list` to rule out a third-party `stack` extension | `glab stack --help` |
+| find a pull request for a branch | `gh pr list --head <b> --state all` (this repository's only, not a fork's) | `glab mr list --source-branch <b> --all` |
+| view (state, review, CI, base) | `gh pr view --json …` (check runs and commit statuses) | `glab mr view -F json` (head pipeline) and the approvals API |
+| create | `gh pr create --base --head --title --body-file` | `glab mr create --target-branch --source-branch --description` |
+| retarget | `gh pr edit --base` | `glab mr update --target-branch` |
+| native submit | `gh stack submit`: declared non-rewriting, so YANF runs it | `glab stack sync`: force-pushes, so never run (`needs-person`) |
+| native restack | `gh stack sync`: rewrites, never run (`needs-person`) | `glab stack sync`: rewrites, never run (`needs-person`) |
+| `deploy_status(sha, env)` | Planned for the watch stage (M4, §9.2) | Planned for the watch stage (M4, §9.2) |
+
+A driver has no merge method and no push method.
 
 One pull request per task. Dependent tasks are submitted as a stack, so each
-pull request shows only its own task's changes, and the host retargets the
-rest of the stack when the bottom one merges. `yanf deps` gives the stack
-order from `depends_on`.
+pull request shows only its own task's changes. `yanf forge open` bases each
+task's pull request on its stack base: the branch of a prerequisite still in
+review (`in-pr`), else the base branch.
 
 Native stacking isn't stable on either host yet: GitHub's `gh stack` is in
 preview and GitLab's `glab stack` is experimental. So:
 
-- `yanf forge preflight` detects whether native stacking is available.
-- **Fallback:** plain chained branches, with each pull request's base set to
-  its prerequisite's branch, plus `yanf forge restack`. After a merge, it
-  retargets the children and **merges** the new base into their branches.
+- `yanf forge preflight` detects whether native stacking is available, and
+  every `forge` command checks again rather than caching it.
+- **Fallback (chained):** plain chained branches, with each pull request's
+  base set to its prerequisite's branch, plus `yanf forge restack`. After a
+  merge, it reads the merged pull request's actual base from the host, moves
+  the task to `done`, then for each dependent **merges** the new base into
+  its branch (never a rebase), pushes it and retargets its pull request. On a
+  conflict it aborts the merge, pushes nothing for that branch or anything
+  stacked on it, and writes the `restack.json` note (§5), which `yanf inbox`
+  shows until a person resolves the merge and reruns restack.
 - **YANF never force-pushes** (decided for M3). Restack merges rather than
   rebases, so the hook's force-push denial needs no exception. Native stack
   steps that would rewrite branches are handed to a person as a command
-  (`needs-person`). That includes GitLab's stacked diffs, which squash each
-  diff to one commit.
-- **Merging stays with people.** Agents may submit and sync stacks; the
-  merge commands (`gh stack merge`, `gh pr merge`, `glab mr merge`) are
-  denied to agents by hook and permission rules.
+  (`needs-person`). That includes everything native on GitLab (`glab stack
+  sync` force-pushes) and, on GitHub, `gh stack sync`: with native stacking,
+  restack runs nothing and returns `needs-person`.
+- **One guarded push.** Every push YANF makes goes through `hostcli.push`:
+  the task's own branch only, as `refs/heads/<b>:refs/heads/<b>`, never
+  forced, never to `main`, `master` or the base branch, with no tags,
+  submodules or push options, and only when `origin` has exactly one fetch
+  URL and one push URL, the same one. These pushes run inside `yanf`, so Claude Code's hooks
+  don't see them; the guard enforces the same limits the hooks do.
+- **The one push YANF can't guard.** With native stacking on GitHub,
+  `yanf forge open` pushes the stack's branches through the guard first and
+  then runs `gh stack submit`, which can still push from inside `gh`. YANF
+  detects that only afterwards, by comparing every remote's branches and tags
+  with before, and stops with `needs-person`.
+- **Push reach (declared).** Any agent allowed `Bash(yanf *)`, including the
+  conductor, can push task branches through `yanf forge` without a prompt:
+  its own branch on `open`, and dependents' branches (merge commits only) on
+  `restack`. The conductor runs restack without asking, once
+  `yanf forge status` shows the parent merged; the owner approved this.
+- **Merging stays with people.** Agents may open and restack pull requests;
+  `yanf forge` has no merge command, and the merge commands (`gh stack
+  merge`, `gh pr merge`, `glab mr merge`) are denied to agents by hook and
+  permission rules.
 
 ## 8. Gates
 
@@ -881,7 +947,7 @@ request.
 | M1 ✅ | Engine core: artifacts, schemas, `status/next/validate/new/advance`, lifecycle loader, `components`, `check`, `inbox`, `readiness`; markdown adapter; unit tests | `yanf` runs a full lifecycle by hand with no Claude; `readiness` scores a sample repo |
 | M2 ✅ | Conductor + `yanf-sdlc` default skills and roles (ported from ccpm); gate, scope and done-means-checked hooks; approval packets; PR review guide; `yanf role new`; first release tag | `/yanf:run` takes a fixture from idea to pull request with both gates, touching you only through `yanf inbox` |
 | M2.5 | **Dogfooding:** YANF's own `yanf.toml` and `.yanf/`, committing lifecycle state (§13.10), safety impact rules, `skill-author` and `harness-engineer` roles; remaining milestones entered as PRDs | M3 is planned and built through YANF, using the released M2 version |
-| M3 | `github` and `jira` (MCP) tracker adapters, `jira-rest` optional; `github` and `gitlab` code-host adapters with native stacking and the fallback | The same fixture syncs to each tracker; a three-task dependent epic ships as a stack on each host |
+| M3 | Built: the `github` tracker adapter (`yanf tracker preflight/sync/record`, `[tracker]` table, `yanf-ref` labels); `yanf forge preflight/status/open/restack` for `github` and `gitlab`, with native stacking where it doesn't rewrite branches and the chained fallback; the task's `pr` field and the `restack.json` conflict note; one guarded push path (`hostcli`); `open-pr` and the conductor use `yanf forge`. **Deferred by the owner:** the `jira` (MCP) adapter (`tracker = "jira"` exits `not-implemented`). `jira-rest` is a later PRD | The `tests/e2e` fixture with `tracker = "github"` syncs its issues and reaches pull requests through `yanf forge open`; the owner's check against a scratch GitHub repository opens a two-task stack and restacks it after the bottom pull request merges |
 | M4 | Scheduled PM loop (§9.1): digest, triage, proposals, `pm commit`; `maintenance` profile; `watch` stage | A daily digest arrives without anyone at the terminal; the loop raises a proposal and can't apply it; a low-risk bug goes to a pull request unprompted |
 | M5 | Fixture comparisons, variants + decisions, contracts, learnings, `tune`, `[[extend]]`, `discovery` profile, role overlays (`yanf roles build`), role proposals | Two PRD writers can be compared on fixtures; a new role can be added with config alone; a stale rule is flagged and removed; the PM loop proposes a role from a cluster of findings |
 
