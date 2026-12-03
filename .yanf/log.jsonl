@@ -364,3 +364,4 @@
 {"ts": "2026-12-03T22:04:45Z", "actor": "Claude", "event": "advance", "ref": "T-034", "frm": "in-pr", "to": "done", "why": "merged; full suite passes (616 tests)"}
 {"ts": "2026-12-03T22:04:46Z", "actor": "Claude", "event": "advance", "ref": "T-030", "frm": "in-progress", "to": "in-verify", "why": "Template exemption closed: only declared keys' first build in the running test's scope, capped per template (template:<name>); evasions tested and charged; counts identical full/reverse/alone; ledger 0 findings; yanf check PASS"}
 {"ts": "2026-12-03T22:08:57Z", "actor": "Claude", "event": "new", "ref": "T-035", "type": "task"}
+{"ts": "2026-12-03T22:12:16Z", "actor": "Claude", "event": "review", "ref": "T-030", "result": "PASS"}
