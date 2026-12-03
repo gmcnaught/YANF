@@ -61,12 +61,13 @@ EVIDENCE_REASON = ("check.json and a verify report's `commit:` are written only 
                    "`yanf review record`. Run those instead of writing the evidence by hand.")
 COMMIT_LINE = re.compile(r"^[ \t]*commit[ \t]*:(.*)$", re.M)
 COMMIT_MENTION = re.compile(r"\bcommit\s*:")
-# In-place writers: SHELL_WRITE without its bare `>` (redirects are found by _redirect_targets),
-# and with open() only in a write mode, so reading the evidence stays allowed.
-_WRITE_MODE = r"""(mode\s*=\s*)?['"][rwxabt+]*[wax+][rwxabt+]*['"]"""
+# In-place writers: SHELL_WRITE without its bare `>` (redirects are found by _redirect_targets).
+# Instead of open(), any write-mode string literal ('w', "ab", 'r+', perl's "+<") or os.O_* write
+# flag counts, wherever it is, so wrapping the path in a call doesn't hide the mode; a plain
+# open() read of the evidence stays allowed.
 SHELL_EDITOR = re.compile(r"\bsed\b[^;&|\n]*\s(-\w*i|--in-place)|\bperl\b[^;&|\n]*\s-\w*i|\btee\b"
                           r"|\bwrite_(text|bytes)\b"
-                          r"|\bopen\([^)]*,\s*" + _WRITE_MODE + r"|\.open\(\s*" + _WRITE_MODE +
+                          r"""|['"][rwxabt+<>]*[wax+>][rwxabt+<>]*['"]"""
                           r"|\bO_(WRONLY|RDWR|CREAT|TRUNC|APPEND)\b")
 _WORD_STOP = "\\s'\"`;&|()<>"
 EVIDENCE_MENTION = re.compile(r"[^\s'\"`;&|()<>=,]*?(?:check\.json|verify[^\s'\"`;&|()<>=,/]*\.md)", re.I)
