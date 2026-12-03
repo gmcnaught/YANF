@@ -27,7 +27,10 @@ _REVIEW = {"APPROVED": "approved", "CHANGES_REQUESTED": "changes_requested", "RE
 _PASSING = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 # Commit statuses (StatusContext.state).
 _STATUS = {"SUCCESS": "success", "PENDING": "pending", "EXPECTED": "pending", "FAILURE": "failure", "ERROR": "failure"}
-VIEW_FIELDS = "state,reviewDecision,statusCheckRollup,baseRefName,headRefName,mergedAt,url"
+# Where the head branch lives: a fork's pull request can have the same branch name as ours.
+HEAD_FIELDS = "headRepositoryOwner,headRepository,isCrossRepository"
+LIST_FIELDS = "url,number,state," + HEAD_FIELDS
+VIEW_FIELDS = "state,reviewDecision,statusCheckRollup,baseRefName,headRefName,mergedAt,url," + HEAD_FIELDS
 FIRST_PARTY_OWNERS = {"github", "cli"}
 _PR_URL = re.compile(r"^https?://[^\s/]+/[^\s/]+/[^\s/]+/pull/\d+(?:[/?#]\S*)?$|^\d+$")
 
@@ -38,6 +41,15 @@ def _check_ci(item):
     if str(item.get("status") or "").upper() != "COMPLETED":
         return "pending"
     return "success" if str(item.get("conclusion") or "").upper() in _PASSING else "failure"
+
+
+def _head(pr):
+    """`cross_repo` (None if gh didn't say) and `head_repo` (`owner/name`, None if unknown)."""
+    cross = pr.get("isCrossRepository")
+    owner = pr.get("headRepositoryOwner") if isinstance(pr.get("headRepositoryOwner"), dict) else {}
+    repo = pr.get("headRepository") if isinstance(pr.get("headRepository"), dict) else {}
+    name = f"{owner.get('login')}/{repo.get('name')}" if owner.get("login") and repo.get("name") else None
+    return {"cross_repo": cross if isinstance(cross, bool) else None, "head_repo": name}
 
 
 def _columns(line):
@@ -97,12 +109,13 @@ class GitHubDriver(BaseDriver):
         return stacking_result(True)
 
     def find_pr(self, branch):
-        prs = self._json("pr", "list", "--head", check_branch(branch), "--state", "all",
-                         "--json", "url,number,state") or []
+        """The pull request from this repository's `branch`; a fork's with the same name is ignored."""
+        prs = self._json("pr", "list", "--head", check_branch(branch), "--state", "all", "--json", LIST_FIELDS) or []
+        prs = [p for p in prs if _head(p)["cross_repo"] is False]
         if not prs:
             return None
         pr = next((p for p in prs if p.get("state") == "OPEN"), prs[0])
-        return {"url": pr.get("url"), "number": pr.get("number"), "state": self._state(pr.get("state"))}
+        return {"url": pr.get("url"), "number": pr.get("number"), "state": self._state(pr.get("state")), **_head(pr)}
 
     def view_pr(self, pr):
         v = self._json("pr", "view", _pr_ref(pr), "--json", VIEW_FIELDS)
@@ -113,6 +126,7 @@ class GitHubDriver(BaseDriver):
             "review_decision": _REVIEW.get(v.get("reviewDecision") or ""),
             "ci": combine_ci(_check_ci(c) for c in (v.get("statusCheckRollup") or [])),
             "base": v.get("baseRefName"), "head": v.get("headRefName"), "merged_at": v.get("mergedAt"),
+            **_head(v),
         }
 
     def create_pr(self, base, head, title, body):

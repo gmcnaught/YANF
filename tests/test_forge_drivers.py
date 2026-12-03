@@ -29,7 +29,18 @@ GH_PR = "https://github.com/acme/app/pull/12"
 GL_MR = "https://gitlab.com/acme/app/-/merge_requests/12"
 
 GH_VIEW_ARGS = ["pr", "view", GH_PR, "--json",
-                "state,reviewDecision,statusCheckRollup,baseRefName,headRefName,mergedAt,url"]
+                "state,reviewDecision,statusCheckRollup,baseRefName,headRefName,mergedAt,url,"
+                "headRepositoryOwner,headRepository,isCrossRepository"]
+GH_LIST_FIELDS = "url,number,state,headRepositoryOwner,headRepository,isCrossRepository"
+
+
+def gh_head(cross=False, owner="acme"):
+    return {"headRepositoryOwner": {"id": "U1", "login": owner}, "headRepository": {"id": "R1", "name": "app"},
+            "isCrossRepository": cross}
+
+
+def gl_head(source=7, target=7):
+    return {"source_project_id": source, "target_project_id": target}
 
 
 class RecordingClock:
@@ -43,7 +54,7 @@ class RecordingClock:
 def gh_view(state="OPEN", review="APPROVED", rollup=(), base_ref="yanf/login/T-001", merged_at=None):
     return json.dumps({"state": state, "reviewDecision": review, "statusCheckRollup": list(rollup),
                        "baseRefName": base_ref, "headRefName": "yanf/login/T-002",
-                       "mergedAt": merged_at, "url": GH_PR})
+                       "mergedAt": merged_at, "url": GH_PR, **gh_head()})
 
 
 def check_run(status="COMPLETED", conclusion="SUCCESS"):
@@ -56,7 +67,7 @@ def status_context(state="SUCCESS"):
 
 def gl_view(state="opened", pipeline="success", target="yanf/login/T-001"):
     mr = {"iid": 12, "state": state, "target_branch": target, "source_branch": "yanf/login/T-002",
-          "web_url": GL_MR, "merged_at": None, "head_pipeline": None}
+          "web_url": GL_MR, "merged_at": None, "head_pipeline": None, **gl_head()}
     if pipeline is not None:
         mr["head_pipeline"] = {"id": 99, "status": pipeline}
     return json.dumps(mr)
@@ -632,15 +643,25 @@ class DriverTest(unittest.TestCase):
     def test_find_pr_github(self):
         self.assertIsNone(self._gh_find("[]"))
         found = self._gh_find(json.dumps([
-            {"url": "https://github.com/acme/app/pull/3", "number": 3, "state": "CLOSED"},
-            {"url": GH_PR, "number": 12, "state": "OPEN"}]))
-        self.assertEqual(found, {"url": GH_PR, "number": 12, "state": "open"})
-        found = self._gh_find(json.dumps([{"url": GH_PR, "number": 12, "state": "MERGED"},
+            {"url": "https://github.com/acme/app/pull/3", "number": 3, "state": "CLOSED", **gh_head()},
+            {"url": GH_PR, "number": 12, "state": "OPEN", **gh_head()}]))
+        self.assertEqual(found, {"url": GH_PR, "number": 12, "state": "open", "cross_repo": False,
+                                 "head_repo": "acme/app"})
+        found = self._gh_find(json.dumps([{"url": GH_PR, "number": 12, "state": "MERGED", **gh_head()},
                                           {"url": "https://github.com/acme/app/pull/3", "number": 3,
-                                           "state": "CLOSED"}]))
+                                           "state": "CLOSED", **gh_head()}]))
         self.assertEqual(found["state"], "merged")
         self.assertEqual(self.hosts.calls("gh")[-1],
-                         ["pr", "list", "--head", "yanf/login/T-002", "--state", "all", "--json", "url,number,state"])
+                         ["pr", "list", "--head", "yanf/login/T-002", "--state", "all", "--json", GH_LIST_FIELDS])
+
+    def test_find_pr_github_ignores_forks(self):
+        fork = {"url": "https://github.com/acme/app/pull/40", "number": 40, "state": "OPEN",
+                **gh_head(cross=True, owner="stranger")}
+        self.assertIsNone(self._gh_find(json.dumps([fork])))
+        unsaid = {"url": "https://github.com/acme/app/pull/41", "number": 41, "state": "OPEN"}
+        self.assertIsNone(self._gh_find(json.dumps([unsaid])), "no isCrossRepository: not known to be ours")
+        ours = {"url": GH_PR, "number": 12, "state": "CLOSED", **gh_head()}
+        self.assertEqual(self._gh_find(json.dumps([fork, ours]))["url"], GH_PR)
 
     def _gh_find(self, stdout):
         self.hosts.script("gh", ["pr", "list"], stdout=stdout)
@@ -650,10 +671,20 @@ class DriverTest(unittest.TestCase):
         self.hosts.script("glab", ["mr", "list"], stdout="[]")
         self.assertIsNone(self.gl.find_pr("yanf/login/T-002"))
         self.hosts.script("glab", ["mr", "list"], stdout=json.dumps(
-            [{"iid": 12, "web_url": GL_MR, "state": "opened"}]))
-        self.assertEqual(self.gl.find_pr("yanf/login/T-002"), {"url": GL_MR, "number": 12, "state": "open"})
+            [{"iid": 12, "web_url": GL_MR, "state": "opened", **gl_head()}]))
+        self.assertEqual(self.gl.find_pr("yanf/login/T-002"), {"url": GL_MR, "number": 12, "state": "open",
+                                                               "cross_repo": False, "head_repo": 7})
         self.assertEqual(self.hosts.calls("glab")[-1],
                          ["mr", "list", "--source-branch", "yanf/login/T-002", "--all", "-F", "json"])
+
+    def test_find_pr_gitlab_ignores_forks(self):
+        fork = {"iid": 40, "web_url": GL_MR.replace("/12", "/40"), "state": "opened", **gl_head(source=99)}
+        unsaid = {"iid": 41, "web_url": GL_MR.replace("/12", "/41"), "state": "opened"}
+        self.hosts.script("glab", ["mr", "list"], stdout=json.dumps([fork, unsaid]))
+        self.assertIsNone(self.gl.find_pr("yanf/login/T-002"))
+        ours = {"iid": 12, "web_url": GL_MR, "state": "merged", **gl_head()}
+        self.hosts.script("glab", ["mr", "list"], stdout=json.dumps([fork, ours]))
+        self.assertEqual(self.gl.find_pr("yanf/login/T-002")["url"], GL_MR)
 
     # -- view
 
@@ -662,15 +693,35 @@ class DriverTest(unittest.TestCase):
                                                                rollup=[check_run()]))
         self.assertEqual(self.gh.view_pr(GH_PR), {
             "url": GH_PR, "state": "merged", "review_decision": "approved", "ci": "success",
-            "base": "yanf/login/T-001", "head": "yanf/login/T-002", "merged_at": "2026-12-01T00:00:00Z"})
+            "base": "yanf/login/T-001", "head": "yanf/login/T-002", "merged_at": "2026-12-01T00:00:00Z",
+            "cross_repo": False, "head_repo": "acme/app"})
         self.assertEqual(self.hosts.calls("gh")[-1], GH_VIEW_ARGS)
+
+    def test_view_pr_reports_a_fork(self):
+        view = json.loads(gh_view())
+        view.update(gh_head(cross=True, owner="stranger"))
+        self.hosts.script("gh", ["pr", "view"], stdout=json.dumps(view))
+        got = self.gh.view_pr(GH_PR)
+        self.assertEqual((got["cross_repo"], got["head_repo"]), (True, "stranger/app"))
+        view.update(headRepositoryOwner=None, headRepository=None)
+        del view["isCrossRepository"]
+        self.hosts.script("gh", ["pr", "view"], stdout=json.dumps(view))
+        got = self.gh.view_pr(GH_PR)
+        self.assertEqual((got["cross_repo"], got["head_repo"]), (None, None))
+        mr = json.loads(gl_view())
+        mr.update(gl_head(source=99))
+        self.hosts.script("glab", ["mr", "view"], stdout=json.dumps(mr))
+        self.hosts.script("glab", ["api"], stdout=gl_approvals())
+        got = self.gl.view_pr(GL_MR)
+        self.assertEqual((got["cross_repo"], got["head_repo"]), (True, 99))
 
     def test_view_pr_gitlab(self):
         self.hosts.script("glab", ["mr", "view"], stdout=gl_view(state="merged", pipeline="failed"))
         self.hosts.script("glab", ["api"], stdout=gl_approvals(False, 2))
         self.assertEqual(self.gl.view_pr(GL_MR), {
             "url": GL_MR, "state": "merged", "review_decision": "review_required", "ci": "failure",
-            "base": "yanf/login/T-001", "head": "yanf/login/T-002", "merged_at": None})
+            "base": "yanf/login/T-001", "head": "yanf/login/T-002", "merged_at": None,
+            "cross_repo": False, "head_repo": 7})
         self.assertEqual(self.hosts.calls("glab")[-2:], [["mr", "view", "12", "-F", "json"],
                                                          ["api", "projects/:id/merge_requests/12/approvals"]])
 

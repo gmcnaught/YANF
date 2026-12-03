@@ -78,3 +78,24 @@
 {"ts": "2026-12-02T23:33:38Z", "actor": "Claude", "event": "advance", "ref": "T-011", "frm": "open", "to": "in-progress", "why": null}
 {"ts": "2026-12-02T23:36:17Z", "actor": "Claude", "event": "advance", "ref": "T-011", "frm": "in-progress", "to": "in-verify", "why": null}
 {"ts": "2026-12-02T23:38:59Z", "actor": "Claude", "event": "review", "ref": "T-011", "result": "PASS"}
+{"ts": "2026-12-02T23:50:37Z", "actor": "Claude", "event": "advance", "ref": "T-011", "frm": "in-verify", "to": "in-pr", "why": "merged locally into claude/pensive-tesla-1bkdrq on the owner's chat word (no forge yet)"}
+{"ts": "2026-12-02T23:50:37Z", "actor": "Claude", "event": "advance", "ref": "T-011", "frm": "in-pr", "to": "done", "why": "merged into claude/pensive-tesla-1bkdrq; owner said 'merge T-011' in chat"}
+{"ts": "2026-12-02T23:50:44Z", "actor": "Claude", "event": "new", "ref": "I-009", "type": "intake"}
+{"ts": "2026-12-02T23:50:44Z", "actor": "Claude", "event": "advance", "ref": "T-007", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-02T23:50:44Z", "actor": "Claude", "event": "advance", "ref": "T-008", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-02T23:57:46Z", "actor": "Claude", "event": "advance", "ref": "T-007", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-03T00:02:09Z", "actor": "Claude", "event": "review", "ref": "T-007", "result": "FAIL"}
+{"ts": "2026-12-03T00:02:09Z", "actor": "Claude", "event": "advance", "ref": "T-007", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
+{"ts": "2026-12-03T00:02:29Z", "actor": "Claude", "event": "new", "ref": "I-010", "type": "intake"}
+{"ts": "2026-12-03T00:04:13Z", "actor": "Claude", "event": "advance", "ref": "T-008", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-03T00:08:58Z", "actor": "Claude", "event": "advance", "ref": "T-007", "frm": "in-progress", "to": "blocked", "why": "Review must-fix 3 needs a driver change outside T-007's scope: forge/github.py find_pr asks gh pr list only for url,number,state and forge/gitlab.py find_pr drops source_project_id, so open.py can't tell a fork's PR/MR with the same branch name from ours (the URL names the base repo). Needed in the drivers: GitHub --json headRepositoryOwner,headRepository (or isCrossRepository) and GitLab source_project_id vs target_project_id, returned by find_pr; then open.py rejects cross-repo matches. Everything else from the review is done and yanf check passes."}
+{"ts": "2026-12-03T00:09:48Z", "actor": "Claude", "event": "review", "ref": "T-008", "result": "FAIL"}
+{"ts": "2026-12-03T00:09:48Z", "actor": "Claude", "event": "advance", "ref": "T-008", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
+{"ts": "2026-12-03T00:09:57Z", "actor": "Claude", "event": "advance", "ref": "T-007", "frm": "blocked", "to": "in-progress", "why": "owner extended scope in chat: \"extend T-007, allow restack merge\""}
+{"ts": "2026-12-03T00:14:04Z", "actor": "Claude", "event": "advance", "ref": "T-007", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-03T00:18:25Z", "actor": "Claude", "event": "review", "ref": "T-007", "result": "PASS"}
+{"ts": "2026-12-03T00:19:22Z", "actor": "Claude", "event": "advance", "ref": "T-008", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-03T00:21:57Z", "actor": "Claude", "event": "advance", "ref": "T-007", "frm": "in-verify", "to": "in-pr", "why": "merged locally into claude/pensive-tesla-1bkdrq on the owner's chat word (no forge yet)"}
+{"ts": "2026-12-03T00:21:57Z", "actor": "Claude", "event": "advance", "ref": "T-007", "frm": "in-pr", "to": "done", "why": "merged into claude/pensive-tesla-1bkdrq; owner said 'merge T-007' in chat"}
+{"ts": "2026-12-03T00:21:58Z", "actor": "Claude", "event": "new", "ref": "I-011", "type": "intake"}
+{"ts": "2026-12-03T00:22:08Z", "actor": "Claude", "event": "advance", "ref": "T-008", "frm": "in-verify", "to": "in-progress", "why": "add the fork-PR check now that T-007's driver fields are merged (owner-approved plan order)"}
