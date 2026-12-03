@@ -130,3 +130,8 @@
 {"ts": "2026-12-03T01:23:56Z", "actor": "Claude", "event": "advance", "ref": "T-010", "frm": "in-verify", "to": "in-pr", "why": "merged locally into claude/pensive-tesla-1bkdrq on the owner's chat word (no forge yet)"}
 {"ts": "2026-12-03T01:23:56Z", "actor": "Claude", "event": "advance", "ref": "T-010", "frm": "in-pr", "to": "done", "why": "merged into claude/pensive-tesla-1bkdrq; owner said 'merge T-010' in chat"}
 {"ts": "2026-12-03T01:24:16Z", "actor": "Claude", "event": "new", "ref": "I-014", "type": "intake"}
+{"ts": "2026-12-03T02:10:34Z", "actor": "Claude", "event": "advance", "ref": "I-005", "frm": "new", "to": "triaged", "why": "owner in chat: \"Let's fix I-005, I-010\""}
+{"ts": "2026-12-03T02:10:34Z", "actor": "Claude", "event": "advance", "ref": "I-010", "frm": "new", "to": "triaged", "why": "owner in chat: \"Let's fix I-005, I-010\""}
+{"ts": "2026-12-03T02:10:37Z", "actor": "Claude", "event": "new", "ref": "prd/guardrails-push-verify", "type": "prd"}
+{"ts": "2026-12-03T02:10:37Z", "actor": "Claude", "event": "advance", "ref": "I-005", "frm": "triaged", "to": "promoted", "why": "owner in chat: \"Let's fix I-005, I-010\" -> prd/guardrails-push-verify"}
+{"ts": "2026-12-03T02:10:37Z", "actor": "Claude", "event": "advance", "ref": "I-010", "frm": "triaged", "to": "promoted", "why": "owner in chat: \"Let's fix I-005, I-010\" -> prd/guardrails-push-verify"}
