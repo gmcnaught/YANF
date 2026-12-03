@@ -1,0 +1,15 @@
+# Condensed-test mapping (forge). Read with the other files in tests/condensed/ as one
+# mapping (the PRD's tests/condensed.txt); `python3 tests/suite_ledger.py check` enforces it.
+# Lines are one of three kinds; `#` starts a comment, and every line ends with `  # <reason>`.
+#
+#   id-level, one per removed or merged baseline id:
+#     <baseline id> -> <target id>[ [<k>=<v>, ...]]  # reason
+#   caller-drop, running a caller-independent rule under one caller:
+#     <baseline id> [<k>=<v>, ...|*] -> <target id> [<k>=<v>, ...|*]  # caller-drop <agent>: <rule>
+#   helper-assert, for an assert that lives in a helper rather than a test:
+#     assert <file>::<qualname> <source> -> <target id>  # reason
+#
+# Brackets select subTest parameters (a case matches when it has all of them); `*` is every
+# case of the id. A value is a Python literal or bare text, e.g. [agent=None] or
+# [command='git push origin a:a # main']. A caller-drop <agent> is the dropped caller: IMPL,
+# PM or a full agent_type, and it must be a baseline caller of every case the line selects.
