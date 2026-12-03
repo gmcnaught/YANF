@@ -1,9 +1,9 @@
 ---
 name: guardrails-push-verify
 title: "Guardrails: close push-hook gaps and tie verify to the reviewed commit"
-status: approved
+status: done
 created: 2026-12-03T02:10:37Z
-updated: 2026-12-03T02:27:38Z
+updated: 2026-12-03T16:25:51Z
 approved_by: gmcnaught
 approved_at: 2026-12-03T02:27:38Z
 intake: I-005

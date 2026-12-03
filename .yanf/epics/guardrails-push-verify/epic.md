@@ -2,9 +2,9 @@
 name: guardrails-push-verify
 title: "Guardrails: close push-hook gaps and tie verify to the reviewed commit"
 prd: guardrails-push-verify
-status: in-progress
+status: done
 created: 2026-12-03T02:30:11Z
-updated: 2026-12-03T02:41:50Z
+updated: 2026-12-03T16:25:46Z
 tracker_ref:
 ---
 

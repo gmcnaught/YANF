@@ -255,3 +255,7 @@
 {"ts": "2026-12-03T16:18:17Z", "actor": "Claude", "event": "advance", "ref": "T-022", "frm": "in-progress", "to": "in-verify", "why": "docs/cli.md and docs/design.md describe the merged push allowlist, config and evidence rules, fail-closed push checks with rollback, check.json fields, review record binding and refusals, in-pr local and origin checks, and forge open's verified-sha push; yanf check passes on d702d6b"}
 {"ts": "2026-12-03T16:21:24Z", "actor": "Claude", "event": "review", "ref": "T-022", "result": "PASS"}
 {"ts": "2026-12-03T16:21:37Z", "actor": "Claude", "event": "new", "ref": "I-018", "type": "intake"}
+{"ts": "2026-12-03T16:25:45Z", "actor": "Claude", "event": "advance", "ref": "T-022", "frm": "in-verify", "to": "in-pr", "why": "merged into claude/pensive-tesla-1bkdrq on the owner's word"}
+{"ts": "2026-12-03T16:25:45Z", "actor": "Claude", "event": "advance", "ref": "T-022", "frm": "in-pr", "to": "done", "why": "merged; full suite passes (576 tests)"}
+{"ts": "2026-12-03T16:25:46Z", "actor": "Claude", "event": "advance", "ref": "epic/guardrails-push-verify", "frm": "in-progress", "to": "done", "why": "rollup from T-022"}
+{"ts": "2026-12-03T16:25:51Z", "actor": "Claude", "event": "advance", "ref": "prd/guardrails-push-verify", "frm": "approved", "to": "done", "why": "epic/guardrails-push-verify done: all 8 tasks merged on the owner's word"}
