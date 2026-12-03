@@ -330,3 +330,4 @@
 {"ts": "2026-12-03T20:12:51Z", "actor": "Claude", "event": "advance", "ref": "T-033", "frm": "in-progress", "to": "in-verify", "why": "test now strips created, updated and approved_at from meta; passes with the fresh build a second later (old code fails the same scratch run); a changed PRD title still fails it; ledger check exit 0; yanf check passes on e14909b"}
 {"ts": "2026-12-03T20:14:56Z", "actor": "Claude", "event": "review", "ref": "T-033", "result": "PASS"}
 {"ts": "2026-12-03T20:15:50Z", "actor": "Claude", "event": "review", "ref": "T-027", "result": "PASS"}
+{"ts": "2026-12-03T20:21:58Z", "actor": "Claude", "event": "review", "ref": "T-026", "result": "PASS"}
