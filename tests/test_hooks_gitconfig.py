@@ -46,6 +46,25 @@ ALLOWED = [
     "cat .git/config",
     "grep -n alias ~/.gitconfig",
     "git -C .yanf/worktrees/T-001 config --get user.name",
+    # Harness review: `-f` takes the file name, which isn't a key.
+    "git config -f include.cfg user.name",
+    "git config -f alias.cfg user.name X",
+    # Harness review: only a write to a config file, or an assignment or export of GIT_CONFIG*, denies.
+    "ls .git/ 2>/dev/null; git config --get user.name",
+    "echo x > docs/git/config.md",
+    "git grep GIT_CONFIG",
+    'git commit -m "document GIT_CONFIG_COUNT"',
+    "cp .git/config /tmp/backup",
+    "git log > /tmp/out-$(date +%s).txt",
+    # Harness review: git's builtin commands, as yanf's skills and charters run them.
+    *[f'git -C "$wt" {sub}' for sub in (
+        "diff", "log", "status", "add", "commit", "merge", "merge-tree", "rev-parse", "ls-files", "show",
+        "fetch", "worktree", "config", "remote", "stash", "switch", "checkout", "branch", "tag", "cherry-pick",
+        "restore", "clean", "grep", "blame", "describe", "shortlog", "notes", "apply", "am", "format-patch",
+        "bisect", "reset", "rm", "mv", "merge-base", "for-each-ref", "symbolic-ref", "show-ref", "init",
+        "clone", "pull", "rebase", "revert", "reflog", "gc", "help", "version", "var", "cat-file")],
+    "git --version",
+    "git",
 ]
 
 DENIED_CONFIG = [
@@ -94,7 +113,7 @@ DENIED_CONFIG = [
     "git config --rename-section foo alias",
     "git config rename-section foo include",
     'git config "$k" x',
-    "git config --global",
+    "git config --add",
     "git -C .. config alias.p x",
     "sudo git config alias.p x",
     "git config set --append alias.p x",
@@ -103,6 +122,25 @@ DENIED_CONFIG = [
     "GIT_CONFIG=/tmp/x git config --list; git p",
     "export GIT_CONFIG_COUNT; git status",
     "git_config_count=1 git status; GIT_CONFIG_NOSYSTEM=1 git status",
+    "declare -x GIT_CONFIG_COUNT=1; git status",
+    ": ${GIT_CONFIG_COUNT:=1}; git status",
+]
+
+# Harness review: an alias, or an external `git-<name>`, can come from config or a PATH the hook can't
+# see (another repository, HOME, GIT_DIR, --git-dir), so only git's builtin commands may run.
+DENIED_NOT_BUILTIN = [
+    "git p",
+    "git -C /tmp/evil p",
+    "HOME=/tmp/h git p",
+    "GIT_DIR=/tmp/evil git p",
+    "git --git-dir=/tmp/evil p",
+    "git --git-dir /tmp/evil p",
+    "git psuh origin a:main",
+    "sudo git p",
+    "git status && git st",
+    "git lfs ls-files",
+    "(cd /tmp/evil && git p)",
+    "echo $(git p)",
 ]
 
 DENIED_FILES = [
@@ -120,9 +158,26 @@ DENIED_FILES = [
     "python3 -c \"open('.git/config', 'a').write('x')\"",
     "echo x >> .gi''t/config",
     "echo x > /etc/gitconfig",
+    # Harness review: targets the shell builds.
+    "cat x >> .git/conf*",
+    "tee .git/config.work* < x",
+    "echo x > $HOME/.gitconf?g",
+    "cp /tmp/config .git/",
+    "cp -t .git /tmp/config",
+    "dd if=/tmp/x of=.git/config",
 ]
 
-DENIED = DENIED_CONFIG + DENIED_FILES
+# Without `git` in the text: decided outside the push check.
+DENIED_FILES_NO_GIT = [
+    "cp /tmp/x .g?t/config",
+    "echo x >> .g[i]t/config",
+    "echo x > ~/.config/g*/config",
+    'cat x > "$f"',
+    'echo x > "$d/config"',
+    "sed -i s/a/b/ .g*/config",
+]
+
+DENIED = DENIED_CONFIG + DENIED_FILES + DENIED_NOT_BUILTIN
 
 
 class GitConfigCase(PushHookCase):
@@ -187,7 +242,7 @@ class ConfigBashTest(GitConfigCase):
                 self.assertEqual(self.decide(command), ("allow", ""))
 
     def test_denied_with_the_rule_and_the_allowed_form(self):
-        for command in DENIED:
+        for command in DENIED + DENIED_FILES_NO_GIT:
             with self.subTest(command=command):
                 decision, reason = self.decide(command)
                 self.assertEqual(decision, "deny")
@@ -209,6 +264,9 @@ class ConfigBashTest(GitConfigCase):
             "git config --ad core.x y": "`--ad`",
             'git config "$k" x': "the shell",
             "echo '[alias] p = push' >> .git/config": "git config file",
+            "cp /tmp/x .g?t/config": "git config file",
+            "git -C /tmp/evil p": "aliases and external git commands",
+            "git psuh origin a:main": "`git psuh`",
         }
         for command, needle in cases.items():
             with self.subTest(command=command):
@@ -275,7 +333,7 @@ class FailClosedConfigTest(GitConfigCase):
 
     def test_hook_runs_no_subprocess(self):
         expected = {c: "allow" for c in ALLOWED}
-        expected.update({c: "deny" for c in DENIED})
+        expected.update({c: "deny" for c in DENIED + DENIED_FILES_NO_GIT})
         self.assertEqual({c: self.decide(c)[0] for c in expected}, expected)
 
         def boom(*a, **k):
