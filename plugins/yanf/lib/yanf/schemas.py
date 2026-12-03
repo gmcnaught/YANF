@@ -7,9 +7,12 @@ A schema's optional "fields" map types fields that may be left out. Unset or
 empty always passes; a set value must match its type. Types:
 
     url     an http:// or https:// URL string with a host
+    sha     a full git commit sha: 40 (SHA-1) or 64 (SHA-256) lowercase hex digits
 
-The task schema declares one: `pr`, the task's pull request URL, which
-`yanf forge open` writes.
+The task schema declares `pr`, the task's pull request URL, which
+`yanf forge open` writes. The verify schema declares `commit`, the sha of the
+branch tip a review was recorded against, which `yanf review record` writes
+(null outside a git project). Reports from before it have none and stay valid.
 """
 
 RISK_LEVELS = ["low", "medium", "high"]
@@ -107,6 +110,7 @@ SCHEMAS = {
     "verify": {
         "required": ["task", "result", "created"],
         "enums": {"result": ["PASS", "FAIL"]},
+        "fields": {"commit": "sha"},
         "transitions": {},
         "sections": ["Summary", "Findings"],
         "review_sections": [],

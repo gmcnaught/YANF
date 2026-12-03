@@ -6,6 +6,7 @@ branch. Running `yanf` inside a worktree reads and writes the control
 checkout's state (see config.find_root).
 """
 
+import re
 import subprocess
 
 from .errors import YanfFail
@@ -73,6 +74,66 @@ def head_sha(path):
         return None
     sha = p.stdout.strip()
     return sha if p.returncode == 0 and sha else None
+
+
+_SHA = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
+# Characters git's check-ref-format forbids anywhere in a ref name.
+_REF_FORBIDDEN = re.compile(r"[\x00-\x20\x7f~^:?*\[\\]|\.\.|@\{")
+
+
+def valid_branch_name(name):
+    """True when `name` is a plain branch name: git check-ref-format --branch, in Python.
+
+    Revision syntax (`x~1`, `x^`, `x@{1}`, `a..b`, `x:y`) never passes, so a name
+    can only ever mean the tip of refs/heads/<name>.
+    """
+    if not isinstance(name, str) or not name or name in ("@", "HEAD") or name.startswith("-"):
+        return False
+    if _REF_FORBIDDEN.search(name) or name.endswith(".") or name.startswith("/") or name.endswith("/"):
+        return False
+    for part in name.split("/"):
+        if not part or part.startswith(".") or part.endswith(".lock"):
+            return False
+    return True
+
+
+def branch_tip(root, branch):
+    """The full sha of `refs/heads/<branch>` in `root`.
+
+    Raises YanfFail `no-branch` when the branch doesn't exist or its name isn't a
+    plain branch name, and `git` when git itself fails (missing, timed out, an
+    error message, or output that isn't a sha).
+    """
+    if not branch:
+        raise YanfFail("the task has no branch", code="no-branch")
+    if not valid_branch_name(branch):
+        raise YanfFail(f"{branch!r} is not a valid branch name; the task's `branch:` must name a branch, "
+                       "with no revision syntax (~ ^ : @{ ..)", code="no-branch")
+    ref = f"refs/heads/{branch}"
+    try:
+        p = _git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", check=False)
+    except _GIT_UNAVAILABLE as e:
+        raise YanfFail(f"git rev-parse {ref} failed: {e}", code="git") from e
+    err = (p.stderr or "").strip()
+    if p.returncode != 0:
+        if err:
+            raise YanfFail(f"git rev-parse {ref} failed: {err}", code="git")
+        raise YanfFail(f"branch {branch!r} doesn't exist locally", code="no-branch")
+    sha = (p.stdout or "").strip()
+    if not _SHA.fullmatch(sha):
+        raise YanfFail(f"git rev-parse {ref} gave {sha!r}, not a commit sha", code="git")
+    return sha
+
+
+def is_clean_strict(path):
+    """Like is_clean, but raises YanfFail `git` when git can't say, instead of answering clean."""
+    try:
+        p = _git(path, "status", "--porcelain", check=False)
+    except _GIT_UNAVAILABLE as e:
+        raise YanfFail(f"git status in {path} failed: {e}", code="git") from e
+    if p.returncode != 0:
+        raise YanfFail(f"git status in {path} failed: {(p.stderr or p.stdout).strip()}", code="git")
+    return p.stdout.strip() == ""
 
 
 def tracked_changes(path):
