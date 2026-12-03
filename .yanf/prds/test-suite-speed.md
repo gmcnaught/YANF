@@ -1,12 +1,14 @@
 ---
 name: test-suite-speed
 title: Keep the test suite well inside its feedback budget
-status: in-review
+status: approved
 created: 2026-12-03T16:31:13Z
-updated: 2026-12-03T16:40:58Z
-approved_by:
-approved_at:
+updated: 2026-12-03T16:54:15Z
+approved_by: gmcnaught
+approved_at: 2026-12-03T16:54:15Z
 intake: I-017
+approved_via: chat
+approved_quote: approve prd/test-suite-speed
 ---
 
 # PRD: Keep the test suite well inside its feedback budget

@@ -266,3 +266,4 @@
 {"ts": "2026-12-03T16:31:13Z", "actor": "Claude", "event": "new", "ref": "prd/test-suite-speed", "type": "prd"}
 {"ts": "2026-12-03T16:31:14Z", "actor": "Claude", "event": "advance", "ref": "I-017", "frm": "triaged", "to": "promoted", "why": "owner in chat: \"promote I-017\""}
 {"ts": "2026-12-03T16:40:58Z", "actor": "Claude", "event": "advance", "ref": "prd/test-suite-speed", "frm": "draft", "to": "in-review", "why": "PRD drafted from I-017 (absorbs I-008 slow-tests bullet) with measured timings: 99.3s/576 tests; target <=60s check total, same ids and assertions, no engine change, subprocess guard"}
+{"ts": "2026-12-03T16:54:15Z", "actor": "Claude", "event": "gate-approve", "ref": "prd/test-suite-speed", "by": "gmcnaught", "via": "chat", "quote": "approve prd/test-suite-speed"}
