@@ -38,9 +38,10 @@ R2. It reads the version from `plugins/yanf/lib/yanf/__init__.py`
   (`__version__`) and checks that `plugins/yanf/.claude-plugin/plugin.json`
   and `plugins/yanf-sdlc/.claude-plugin/plugin.json` carry the same version.
   A mismatch fails the run and publishes nothing.
-R3. If the tag `v<version>` already exists on the repository, the run exits
+R3. If the tag `v<version>` and its release both already exist, the run exits
   successfully and does nothing else (idempotent; re-runs and ordinary merges
-  without a bump are no-ops).
+  without a bump are no-ops). A tag without a release gets its release; a tag
+  on a different commit fails the run (see Failure Behavior).
 R4. Otherwise it runs the same checks as `test.yml` (unit tests on Python 3.11
   and 3.13, `yanf validate`, `yanf components`) on the pushed commit; any
   failure publishes nothing.
