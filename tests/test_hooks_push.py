@@ -60,6 +60,13 @@ ALLOWED = [
     'for f in *.py; do git add "$f"; done',
     'git merge -m "push the fix" feature',
     "git merge --message='push' feature",
+    # Review round 1: git as an argument, and shells with no data from git.
+    'grep -rn git "$dir"',
+    'grep -rn git "$dir" | head -5',
+    "echo git $HOME",
+    'bash -c "git status"',
+    "git log --oneline | head -5",
+    "ls *.sh; git status",
 ]
 
 DENIED_PUSH = {
@@ -161,6 +168,35 @@ DENIED_PUSH = {
         "git `echo push` origin a:a",
         "git {pu,}sh origin a:a",
     ],
+    # Review round 1.
+    "git as an argument": [
+        "echo push origin main | xargs git",
+        "echo push origin a:main | parallel git",
+        "printf 'push\\norigin\\na:main' | xargs -I{} git {}",
+        "xargs git status",
+        "find . -name x -exec git {} \\;",
+        "find . -execdir git status \\;",
+        "flock /tmp/l git $(echo pu)sh origin a:main",
+    ],
+    "git into a shell": [
+        "git log -1 --format=%B | sh",
+        "git show HEAD:x.sh | bash -s",
+        'eval "$(git log -1 --format=%B)"',
+        "bash <(git show HEAD:x.sh)",
+        'sh -c "$(git log -1 --format=%B)"',
+        ". <(git show HEAD:x)",
+        "git log -1 --format=%B | xargs -0 bash -c",
+        "zsh <<< \"$(git log -1 --format=%B)\"",
+    ],
+    "plumbing": [
+        "git send-pack ../remote.git a:main",
+        "git http-push https://example.com/r.git a:main",
+    ],
+    "functions": [
+        'p=/usr/bin/gi; git () { ${p}t "${@/%a/main}"; }; git push origin a:a',
+        "f () { :; }; git push origin a:a",
+        "eval true; git push origin a:a",
+    ],
 }
 
 DENIED_FALLBACK = [
@@ -181,12 +217,51 @@ DENIED_FALLBACK = [
     "git submodule foreach 'git push origin a:a'",
     "git log --grep push",
     "git status; echo Push",
+    # Review round 1: no -m exemption once the command can re-read text as code.
+    'eval git commit -m "\'x\'\ngit push origin main\n"',
+    'git commit -m "x\ngit push origin main" | sh',
+    'git commit -m "push" && xargs -a f sh -c',
+    "find . -exec sh -c 'true' \\; ; git commit -m 'push'",
+    "env -S 'true' ; git tag -m push v1",
+    "parallel ::: true; git merge -m push x",
+    "git commit -m push <<< x; . f",
+    "exec 3<f; git commit -m 'push'",
+    'env -S"git push origin a:main"',
+    "env -S'git' push origin a:main",
 ]
 
 DENIED = [c for cases in DENIED_PUSH.values() for c in cases] + DENIED_FALLBACK
 
 # Denied cases git can't run, or that don't reach `main` or `develop`, with why they're denied.
 ORACLE_SKIP = {
+    # Review round 1: no literal `push` for the oracle to dry-run, a tool the test machine may not
+    # have, or a push only through files and variables the oracle doesn't set up.
+    "echo push origin a:main | parallel git": "parallel may not be installed",
+    "printf 'push\\norigin\\na:main' | xargs -I{} git {}": "runs `git push` with no refspec, then `git a:main`",
+    "xargs git status": "no push visible; denied because xargs feeds git its arguments",
+    "find . -name x -exec git {} \\;": "no push visible; denied because find runs git with file names",
+    "find . -execdir git status \\;": "no push visible; denied because find runs git",
+    "flock /tmp/l git $(echo pu)sh origin a:main": "no literal `push` word to add --dry-run to",
+    "git log -1 --format=%B | sh": "runs the last commit message as a script",
+    "git show HEAD:x.sh | bash -s": "runs a file from git as a script",
+    'eval "$(git log -1 --format=%B)"': "runs the last commit message as a script",
+    "bash <(git show HEAD:x.sh)": "runs a file from git as a script",
+    'sh -c "$(git log -1 --format=%B)"': "runs the last commit message as a script",
+    ". <(git show HEAD:x)": "runs a file from git as a script",
+    "git log -1 --format=%B | xargs -0 bash -c": "runs the last commit message as a script",
+    "zsh <<< \"$(git log -1 --format=%B)\"": "runs the last commit message as a script",
+    "git send-pack ../remote.git a:main": "a real push: send-pack has no --dry-run",
+    "git http-push https://example.com/r.git a:main": "needs an HTTP remote",
+    'p=/usr/bin/gi; git () { ${p}t "${@/%a/main}"; }; git push origin a:a': "depends on where git is installed",
+    "f () { :; }; git push origin a:a": "a task branch; denied because the command defines a function",
+    "eval true; git push origin a:a": "a task branch; denied because the command uses eval",
+    'git commit -m "x\ngit push origin main" | sh': "the commit's output, not its message, goes to sh",
+    'git commit -m "push" && xargs -a f sh -c': "no push: the exemption is off once xargs and sh appear",
+    "find . -exec sh -c 'true' \\; ; git commit -m 'push'": "no push: the exemption is off once find -exec appears",
+    "env -S 'true' ; git tag -m push v1": "no push: the exemption is off once env -S appears",
+    "parallel ::: true; git merge -m push x": "no push: the exemption is off once parallel appears",
+    "git commit -m push <<< x; . f": "no push: the exemption is off once `.` appears",
+    "exec 3<f; git commit -m 'push'": "no push: the exemption is off once exec appears",
     "git push origin :yanf/login/T-001": "deletes a task branch; denied because it has no source",
     "git push origin +a:a": "force-pushes a task branch; denied for the `+`",
     "git push origin a:HEAD": "creates refs/heads/HEAD on the remote, which breaks clones' `HEAD`",
@@ -345,6 +420,42 @@ class AllowListTest(PushHookCase):
         self.assertEqual(decision, "deny")
         self.assertIn(".yanf/cache/hook-errors.log", reason)
         self.assertIn("NUL", self.errors_log.read_text())
+
+    def test_fallback_reason_quotes_what_looks_like_a_push(self):
+        _, reason = self.decide('grep -n "git push" docs/cli.md')
+        self.assertIn('`grep -n "git push" docs/cli.md`', reason)
+        self.assertNotIn("Push denied", reason)
+
+    def test_git_as_an_argument_isnt_a_push_denial(self):
+        for command in ('grep -rn git "$dir"', "echo git $HOME"):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command), ("allow", ""))
+        _, reason = self.decide('grep -rn git "$dir" push')
+        self.assertNotIn("Push denied", reason)
+        self.assertIn("Grep tool", reason)
+
+    def test_defines(self):
+        yes = ["f () { :; }", "f(){ :; }", "function f { :; }", "alias g=git", "eval true", "hash -p /x git",
+               "source x", ". x", "shopt -s extglob", "enable -n echo", "PATH=/x:$PATH", "GIT_EXEC_PATH=/x",
+               'eval "f () { :; }"', "a=(1 2)", "echo `true` f () { :; }"]
+        no = ["git status", "echo hi", "(cd x && git log)", "echo $(date)", "x=1 git log"]
+        for command in yes:
+            with self.subTest(command=command):
+                self.assertTrue(hooks._parse(command).defines)
+        for command in no:
+            with self.subTest(command=command):
+                self.assertFalse(hooks._parse(command).defines)
+
+    def test_push_words_count_in_any_order_once_text_is_re_read(self):
+        self.assertIsNone(hooks._unaccounted_push("echo push; git status", [], False))
+        self.assertIn("echo push", hooks._unaccounted_push("echo push; git status", [], True))
+        self.assertIsNone(hooks._unaccounted_push("echo push", [], True))  # no git word at all
+
+    def test_a_function_named_git_denies_only_through_defines(self):
+        command = 'p=/usr/bin/gi; git () { ${p}t "${@/%a/main}"; }; git push origin a:a'
+        decision, reason = self.decide(command)
+        self.assertEqual(decision, "deny")
+        self.assertIn("defines a function", reason)
 
     def test_finder_reports_each_invocation(self):
         calls = hooks._git_invocations("env A=1 git -C /x -c k=v status -s; (git push origin a:a)")
@@ -514,6 +625,14 @@ class BaseFromFilesTest(PushHookCase):
         with self.assertRaises(hooks._NoBase):
             self.base_branch()
         self.assertIn("[git] base", self.push("a"))
+
+    def test_git_dirs_are_resolved(self):
+        self.write("real/.git/worktrees/wt/HEAD", "ref: refs/heads/feature\n")
+        self.write("real/.git/worktrees/wt/commondir", "../..\n")
+        (self.tmp / "link").symlink_to(self.tmp / "real", target_is_directory=True)
+        self.write(".git", "gitdir: link/.git/worktrees/wt\n")
+        real = (self.tmp / "real/.git").resolve()
+        self.assertEqual(hooks._git_dirs(self.tmp), (real / "worktrees/wt", real))
 
     def test_symlinked_gitdir(self):
         self.write("elsewhere/real.git/HEAD", "ref: refs/heads/feature\n")
