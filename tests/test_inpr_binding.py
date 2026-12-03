@@ -189,7 +189,7 @@ class InPrBindingTest(ProjectTest):
         self.assertIn(theirs, msg)
         self.assertIn(self.verified, msg)
         self.assertIn("origin", msg)
-        self.assertIn("not present locally", msg)
+        self.assertIn("present locally", msg)
 
     def test_origin_at_a_diverged_commit_is_not_verified(self):
         self.g("checkout", "-q", "-b", "side", "main")

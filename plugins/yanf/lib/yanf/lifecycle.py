@@ -192,9 +192,28 @@ def origin_tip(config, branch, cwd=None):
     return shas[0]
 
 
+def _is_ancestor(cwd, older, newer):
+    """True when `older` is an ancestor of `newer`, False when it isn't or this checkout
+    doesn't have it (ancestry can't be proved). Raises YanfFail `git` when git fails otherwise."""
+    try:
+        p = worktree._git(cwd, "merge-base", "--is-ancestor", older, newer, check=False)
+        if p.returncode == 0:
+            return True
+        if p.returncode == 1:
+            return False
+        if p.returncode == 128 and worktree._git(cwd, "cat-file", "-e", f"{older}^{{commit}}",
+                                                 check=False).returncode != 0:
+            return None
+    except worktree._GIT_UNAVAILABLE as e:
+        raise YanfFail(f"git merge-base --is-ancestor failed: {e}", code="git") from e
+    raise YanfFail(f"git merge-base --is-ancestor {older} {newer} failed: "
+                   f"{(p.stderr or p.stdout).strip() or f'exit {p.returncode}'}", code="git")
+
+
 def _check_verified_commit(repo, task):
     """In a git project, `in-pr` needs the verified commit (V) at the local tip of the task's
-    branch, then origin's branch absent or at V. The local check runs first, with no host call."""
+    branch, then origin's branch absent, at V, or at an ancestor of V (an earlier verified
+    push, before review fixes). The local check runs first, with no host call."""
     ref = task.ref
     branch = task.meta.get("branch")
     tip = worktree.branch_tip(repo.config.root, branch)
@@ -202,21 +221,29 @@ def _check_verified_commit(repo, task):
     way_back = (f"to verify the tip: `yanf advance {ref} in-progress`, `yanf check --task {ref}`, "
                 f"`yanf advance {ref} in-verify`, then verify again")
     if v != tip:
+        what = f"is for {v}" if v else "has no verified commit (none recorded)"
         raise YanfFail(
-            f"{ref}'s verify report is for {v or 'none recorded'}, but {branch} is at {tip}; {way_back}",
+            f"{ref}'s verify report {what}, but {branch} is at {tip}; {way_back}",
             code="not-verified",
             ref=ref,
         )
     # Read origin where `forge open` pushes from: the task's worktree, or the root without one.
     wt = repo.config.worktree_for(ref)
-    theirs = origin_tip(repo.config, branch, cwd=wt if wt.is_dir() else repo.config.root)
-    if theirs is not None and theirs != v:
-        raise YanfFail(
-            f"origin's {branch} is at {theirs}, not the verified commit {v}; a person must look at what was "
-            f"pushed there, then bring the local branch to it and verify again ({way_back})",
-            code="not-verified",
-            ref=ref,
-        )
+    cwd = wt if wt.is_dir() else repo.config.root
+    theirs = origin_tip(repo.config, branch, cwd=cwd)
+    if theirs is None or theirs == v:
+        return
+    ancestor = _is_ancestor(cwd, theirs, v)
+    if ancestor:
+        return
+    why = "isn't present locally, so it can't be shown to be an ancestor of" if ancestor is None \
+        else "is not an ancestor of"
+    raise YanfFail(
+        f"origin's {branch} is at {theirs}, which {why} the verified commit {v}; a person must look at "
+        f"what was pushed there, then bring the local branch to it and verify again ({way_back})",
+        code="not-verified",
+        ref=ref,
+    )
 
 
 def check_start(repo, task):
