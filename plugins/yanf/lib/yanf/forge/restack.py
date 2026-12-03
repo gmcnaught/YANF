@@ -17,8 +17,10 @@ Run it for the task whose pull request merged (the parent). It:
    the host still has it open, on its own branch, based where expected; in
    the task's worktree (recreated on the existing branch if missing) fetches
    origin, fast-forwards a branch that is behind its remote (diverged, or
-   ahead by anything but merge commits: `needs-person`), merges
-   `origin/<new base>` with `git merge` (never a rebase), pushes through
+   ahead by anything but plain merges of the base, or a person's resolution
+   of a recorded conflict: `needs-person`), merges `origin/<new base>` with
+   `git merge` (never a rebase; branch.<b>.mergeOptions cleared, and the
+   result checked against `git merge-tree`), pushes through
    `hostcli.push` (never forced) if the branch moved, and retargets the pull
    request only if the host hasn't already. Grandchildren keep their base
    (their parent's branch) and merge `origin/<parent branch>` after the
@@ -71,8 +73,8 @@ def run(repo, driver, task):
     if view["state"] != "merged":
         raise YanfFail(f"{task.ref}'s pull request is {view['state']}, not merged; nothing to restack",
                        code="not-merged", ref=task.ref)
-    if view.get("head") and view["head"] != branch:
-        raise YanfFail(f"{task.ref}'s pull request is for {view['head']!r}, not its branch {branch!r}; "
+    if view.get("head") != branch:
+        raise YanfFail(f"{task.ref}'s pull request is for {view.get('head')!r}, not its branch {branch!r}; "
                        "a person checks `pr`", code="needs-person", ref=task.ref)
     new_base = view.get("base")
     expected = _expected_bases(repo, task)
@@ -165,8 +167,8 @@ class _Restack:
             how = "was closed without merging" if view["state"] == "closed" else "has already merged"
             raise YanfFail(f"{child.ref}'s pull request {how}; a person decides what happens to its branch "
                            f"and anything stacked on it", code="needs-person", ref=child.ref)
-        if view.get("head") and view["head"] != branch:
-            raise YanfFail(f"{child.ref}'s pull request is for {view['head']!r}, not its branch {branch!r}",
+        if view.get("head") != branch:
+            raise YanfFail(f"{child.ref}'s pull request is for {view.get('head')!r}, not its branch {branch!r}",
                            code="needs-person", ref=child.ref)
         if view.get("base") not in bases:
             raise YanfFail(f"{child.ref}'s pull request is based on {view.get('base')!r}, expected "
@@ -180,11 +182,11 @@ class _Restack:
         if _rev(path, onto_ref) is None:
             raise YanfFail(f"origin has no branch {onto!r} to merge into {branch}", code="needs-person",
                            ref=child.ref)
-        _catch_up(path, child, remote_ref, onto_ref)
+        _catch_up(path, child, remote_ref, onto_ref, resolving=_note_path(child).is_file())
 
         if not _is_ancestor(path, onto_ref, "HEAD"):
             message = f"Merge origin/{onto} into {branch} (yanf forge restack {self.parent.ref})"
-            files = _integrate(path, onto_ref, message)
+            files = _merge(path, child, onto_ref, message)
             if files is not None:
                 self._write_note(child, onto, files)
                 row["files"] = files
@@ -250,18 +252,18 @@ def _children(repo, parent):
     return [k for k in kids if not (_deps(k) & (refs - {k.ref}))]
 
 
-def _tree(repo, task, seen=None):
+def _descendants(repo, task, seen=None):
     seen = set() if seen is None else seen
     for c in _children(repo, task):
         if c.ref not in seen:
             seen.add(c.ref)
             yield c
-            yield from _tree(repo, c, seen)
+            yield from _descendants(repo, c, seen)
 
 
 def _check_worktrees(repo, task):
     """Refuse before any host call when a dependent's worktree is dirty or on another branch."""
-    for t in _tree(repo, task):
+    for t in _descendants(repo, task):
         check_branch(t.meta["branch"])
         path = repo.config.worktree_for(t.ref)
         if not path.exists():
@@ -309,10 +311,47 @@ def _is_ancestor(cwd, a, b):
     return r.code == 0
 
 
-def _catch_up(path, task, remote_ref, onto_ref):
-    """Bring the local branch level with its remote: fast-forward when behind;
-    when ahead, only by merge commits (an earlier restack, or a person's
-    conflict resolution); diverged is for a person."""
+def _pin(branch):
+    """`git -c` arguments that clear branch.<b>.mergeOptions, which would
+    otherwise add options such as --no-commit, --squash or -s ours to our merges."""
+    return ("-c", f"branch.{branch}.mergeOptions=")
+
+
+def _parents(cwd, commit):
+    return _git(cwd, "rev-list", "--parents", "-n", "1", commit).stdout.split()[1:]
+
+
+def _tree_of(cwd, commit):
+    return _git(cwd, "rev-parse", f"{commit}^{{tree}}").stdout.strip()
+
+
+def _expected_tree(cwd, a, b):
+    """(tree, clean): what a plain merge of a and b gives, computed without
+    touching the worktree."""
+    r = hostcli.run(["git", "merge-tree", "--write-tree", "--no-messages", a, b], cwd=str(cwd))
+    if r.code not in (0, 1) or not r.stdout.strip():
+        raise YanfFail(f"git merge-tree failed: {(r.stderr or r.stdout).strip()[:500]}", code="git")
+    return r.stdout.split()[0], r.code == 0
+
+
+def _undo(path, before):
+    """Put the worktree back at `before` after a merge of ours that failed or
+    came out wrong. The worktree was clean before the merge, so this discards
+    only what the merge did."""
+    if _rev(path, "MERGE_HEAD") is not None:
+        hostcli.run(["git", "merge", "--abort"], cwd=str(path))
+    if _rev(path, "HEAD") != before or not worktree.is_clean(path):
+        hostcli.run(["git", "reset", "-q", "--hard", before], cwd=str(path))
+    if _rev(path, "HEAD") != before or _rev(path, "MERGE_HEAD") is not None or not worktree.is_clean(path):
+        raise YanfFail(f"the merge in {path} couldn't be undone; a person checks the worktree", code="needs-person")
+
+
+def _catch_up(path, task, remote_ref, onto_ref, resolving=False):
+    """Bring the local branch level with its remote. Behind: fast-forward.
+    Ahead: only by merges of origin/<onto> that a plain merge would give (an
+    earlier restack's), or, while a restack conflict is open (`resolving`), by
+    a person's resolution of a conflicted one. Anything else, or diverged, is
+    for a person."""
     branch = task.meta["branch"]
     remote = _rev(path, remote_ref)
     if remote is None:
@@ -321,32 +360,70 @@ def _catch_up(path, task, remote_ref, onto_ref):
     if local == remote:
         return
     if _is_ancestor(path, local, remote):
-        _git(path, "merge", "--ff-only", remote_ref)
+        _git(path, *_pin(branch), "merge", "--ff-only", remote_ref)
+        if _rev(path, "HEAD") != remote:
+            _undo(path, local)
+            raise YanfFail(f"fast-forwarding {branch} to origin/{branch} didn't land on it; a person checks the "
+                           "branch", code="needs-person", ref=task.ref)
         return
-    if _is_ancestor(path, remote, local):
-        extra = _git(path, "rev-list", "--no-merges", "HEAD", f"^{remote_ref}", f"^{onto_ref}").stdout.split()
-        if extra:
-            raise YanfFail(f"{branch} has {len(extra)} local commit(s) that aren't on origin; push or drop them, "
-                           "then rerun", code="needs-person", ref=task.ref)
-        return
-    raise YanfFail(f"{branch} has diverged from origin/{branch}; a person reconciles them, then reruns",
-                   code="needs-person", ref=task.ref)
+    if not _is_ancestor(path, remote, local):
+        raise YanfFail(f"{branch} has diverged from origin/{branch}; a person reconciles them, then reruns",
+                       code="needs-person", ref=task.ref)
+    for commit in _git(path, "rev-list", "HEAD", f"^{remote_ref}", f"^{onto_ref}").stdout.split():
+        why = _local_commit_problem(path, commit, onto_ref, resolving)
+        if why:
+            raise YanfFail(f"{branch} has a local commit {commit[:12]} that isn't on origin: {why}; push or drop "
+                           "it, then rerun", code="needs-person", ref=task.ref)
 
 
-def _integrate(path, onto_ref, message):
-    """Merge onto_ref into HEAD. None when it merged; the conflicted files when it
-    didn't (the merge is aborted and HEAD is where it was)."""
+def _local_commit_problem(path, commit, onto_ref, resolving):
+    parents = _parents(path, commit)
+    if len(parents) != 2:
+        return "it isn't a merge"
+    if not _is_ancestor(path, parents[1], onto_ref):
+        return "it merges something that isn't on the base it is stacked on"
+    tree, clean = _expected_tree(path, *parents)
+    if clean:
+        return None if tree == _tree_of(path, commit) else "it changes more than the merge itself"
+    return None if resolving else "it resolves a conflict that no restack recorded (no restack.json)"
+
+
+def _merge(path, task, onto_ref, message):
+    """Merge onto_ref into the task's branch (a local git merge in its worktree,
+    not a pull request merge). None when it merged; the conflicted files when
+    it didn't (the merge is aborted and HEAD is where it was).
+
+    The result must be exactly a plain merge: HEAD's parents are [before,
+    onto], nothing is left in progress, the worktree is clean, and HEAD's tree
+    is the one `git merge-tree` computes. Otherwise the merge is undone and a
+    person is asked."""
+    branch = task.meta["branch"]
     before = _rev(path, "HEAD")
-    r = hostcli.run(["git", "merge", "--no-edit", "-m", message, onto_ref], cwd=str(path))
+    onto = _rev(path, onto_ref)
+    if not worktree.is_clean(path):
+        raise YanfFail(f"{task.ref}'s worktree has uncommitted changes", code="dirty", ref=task.ref)
+    expected, clean = _expected_tree(path, before, onto)
+    r = hostcli.run(["git", *_pin(branch), "merge", "--no-ff", "--no-edit", "--no-verify", "-m", message, onto_ref],
+                    cwd=str(path))
     if r.code == 0:
-        return None
+        why = None
+        if _parents(path, "HEAD") != [before, onto]:
+            why = "it didn't make a merge commit of the branch and the base"
+        elif _rev(path, "MERGE_HEAD") is not None or not worktree.is_clean(path):
+            why = "it left the worktree mid-merge or changed"
+        elif not clean:
+            why = "git resolved conflicts on its own (rerere or a merge driver)"
+        elif _tree_of(path, "HEAD") != expected:
+            why = "its result isn't a plain merge of the two"
+        if why is None:
+            return None
+        _undo(path, before)
+        raise YanfFail(f"merging origin/{onto_ref.removeprefix('refs/remotes/origin/')} into {branch} came out "
+                       f"wrong: {why}; it was undone and nothing was pushed. Check git config (merge options, "
+                       "hooks, merge drivers)", code="needs-person", ref=task.ref)
     files = hostcli.run(["git", "diff", "--name-only", "--diff-filter=U"], cwd=str(path)).stdout.split("\n")
     files = [f for f in files if f.strip()]
-    if _rev(path, "MERGE_HEAD") is not None:
-        hostcli.run(["git", "merge", "--abort"], cwd=str(path))
-    if _rev(path, "HEAD") != before or _rev(path, "MERGE_HEAD") is not None or not worktree.is_clean(path):
-        raise YanfFail(f"the merge in {path} couldn't be cleanly aborted; a person checks the worktree",
-                       code="needs-person")
+    _undo(path, before)
     if not files:
         raise YanfFail(f"git merge failed: {(r.stderr or r.stdout).strip()[:500]}", code="git")
     return files

@@ -17,6 +17,7 @@ from unittest import mock
 import doubles
 from helpers import ProjectTest
 from yanf import hostcli, inbox
+from yanf.forge import restack as restack_mod
 from yanf.artifacts import Repo
 from yanf.config import Config
 
@@ -130,7 +131,7 @@ class RestackProject(ProjectTest):
 
     def view(self, k, state, base, head=None, responses=None):
         """Script the host's answer for k's pull request (a list scripts successive calls)."""
-        head = head or self.branch[k]
+        head = self.branch[k] if head is None else head  # "" reports no head
         if responses is None:
             responses = [(state, base)]
         out = [self._view_response(k, s, b, head) for s, b in responses]
@@ -149,11 +150,11 @@ class RestackProject(ProjectTest):
     def _view_response(self, k, state, base, head):
         if self.host == "github":
             return json.dumps({"state": GH_STATES[state], "reviewDecision": "APPROVED", "statusCheckRollup": [],
-                               "baseRefName": base, "headRefName": head,
+                               "baseRefName": base, "headRefName": head or None,
                                "mergedAt": "2026-12-01T00:00:00Z" if state == "merged" else None,
                                "url": self.pr(k)})
         return json.dumps({"iid": NUMBERS[k], "state": GL_STATES[state], "target_branch": base,
-                           "source_branch": head, "web_url": self.pr(k), "merged_at": None,
+                           "source_branch": head or None, "web_url": self.pr(k), "merged_at": None,
                            "head_pipeline": None})
 
     def retargets(self):
@@ -258,6 +259,31 @@ class RestackProject(ProjectTest):
 
     def codes(self, res):
         return [e["code"] for e in res["errors"]]
+
+    def errors(self, res):
+        return [(e["code"], e.get("ref")) for e in res["errors"]]
+
+    def merge_options(self, k, value):
+        self.rgit(self.tmp, "config", f"branch.{self.branch[k]}.mergeOptions", value)
+
+    def assert_mid_merge_free(self, k):
+        wt = self.worktree(k)
+        gitdir = Path(self.rgit(wt, "rev-parse", "--absolute-git-dir"))
+        self.assertFalse((gitdir / "MERGE_HEAD").exists())
+        self.assertEqual(self.rgit(wt, "status", "--porcelain"), "")
+
+    def local_merge(self, k, onto="origin/main", extra=None):
+        """A person merges `onto` into k's branch locally, without pushing."""
+        wt = self.worktree(k)
+        self.rgit(wt, "fetch", "-q", "origin")
+        p = subprocess.run([self.real_git, "merge", "--no-ff", "--no-commit", onto], cwd=wt, capture_output=True,
+                           text=True)
+        if extra:
+            for name, text in extra.items():
+                (wt / name).write_text(text)
+                self.rgit(wt, "add", name)
+        self.rgit(wt, "commit", "-q", "--no-edit")
+        return p.returncode == 0
 
 
 class RestackChainTest(RestackProject):
@@ -399,6 +425,21 @@ class RestackRefusalTest(RestackProject):
         self.assertEqual(self.status("A"), "in-pr")
         self.assert_untouched()
 
+    def test_merged_pr_without_a_head_needs_a_person(self):
+        self.view("A", "merged", base="main", head="")
+        code, res = self.restack()
+        self.assertEqual(code, 1, res)
+        self.assertEqual(self.errors(res), [("needs-person", self.ref["A"])])
+        self.assertEqual(self.status("A"), "in-pr")
+        self.assert_untouched()
+
+    def test_child_pr_without_a_head_needs_a_person(self):
+        self.view("B", "open", base=self.branch["A"], head="")
+        code, res = self.restack()
+        self.assertEqual(code, 1, res)
+        self.assertEqual(self.errors(res), [("needs-person", self.ref["B"])])
+        self.assert_untouched()
+
     def test_closed_child_needs_a_person_and_nothing_is_pushed(self):
         self.view("B", "closed", base=self.branch["A"])
         code, res = self.restack()
@@ -468,6 +509,32 @@ class RestackRefusalTest(RestackProject):
         self.assertEqual(self.pushes(), [])
         self.assertEqual(self.remote_sha("B"), self.old["B"])
 
+    def test_local_clean_merge_of_the_base_is_pushed(self):
+        self.assertTrue(self.local_merge("B"))
+        local = self.local_sha("B")
+        code, res = self.restack()
+        self.assertEqual(code, 0, res)
+        self.assertEqual(self.remote_sha("B"), local)
+        self.assertEqual(self.git_calls("merge", "--no-edit", "refs/remotes/origin/main"), [])
+        self.assertEqual(self.remote_diff("main", "B"), ["b.txt"])
+
+    def test_local_merge_with_extra_edits_needs_a_person(self):
+        self.assertTrue(self.local_merge("B", extra={"sneaky.txt": "extra\n"}))
+        local = self.local_sha("B")
+        code, res = self.restack()
+        self.assertEqual(code, 1, res)
+        self.assertEqual(self.errors(res), [("needs-person", self.ref["B"])])
+        self.assertIn("more than the merge", res["errors"][0]["message"])
+        self.assertEqual(self.pushes(), [])
+        self.assertEqual((self.remote_sha("B"), self.local_sha("B")), (self.old["B"], local))
+
+    def test_local_merge_of_another_branch_needs_a_person(self):
+        self.local_merge("B", onto=f"origin/{self.branch['C']}")
+        code, res = self.restack()
+        self.assertEqual(code, 1, res)
+        self.assertEqual(self.errors(res), [("needs-person", self.ref["B"])])
+        self.assertEqual(self.pushes(), [])
+
     def test_branch_behind_its_remote_is_fast_forwarded_first(self):
         clone = self.other_clone()
         self.rgit(clone, "checkout", "-q", self.branch["B"])
@@ -479,6 +546,59 @@ class RestackRefusalTest(RestackProject):
         self.assertTrue(self.on_remote(extra, "B"))
         self.assertTrue(self.on_remote("main", "B"))
         self.assertEqual(sorted(self.remote_diff("main", "B")), ["b.txt", "b2.txt"])
+
+
+class RestackMergeOptionsTest(RestackProject):
+    """branch.<b>.mergeOptions in git config doesn't change restack's merges."""
+
+    def restacks_cleanly(self, value):
+        self.merge_options("B", value)
+        self.merge_options("C", value)
+        code, res = self.restack()
+        self.assertEqual(code, 0, res)
+        main = self.remote_sha("main")
+        self.assertEqual(self.rgit(self.remote, "rev-list", "--parents", "-n", "1", self.branch["B"]).split()[1:],
+                         [self.old["B"], main])
+        self.assertEqual(self.remote_diff("main", "B"), ["b.txt"])
+        self.assertEqual(self.remote_diff("B", "C"), ["c.txt"])
+        self.assert_mid_merge_free("B")
+        self.assert_mid_merge_free("C")
+        self.assertEqual(self.local_sha("B"), self.remote_sha("B"))
+
+    def test_no_commit(self):
+        self.restacks_cleanly("--no-commit")
+
+    def test_squash(self):
+        self.restacks_cleanly("--squash")
+
+    def test_strategy_ours(self):
+        self.restacks_cleanly("-s ours")
+
+    def test_ff_only(self):
+        self.restacks_cleanly("--ff-only")
+
+    def test_fast_forward_catch_up_ignores_merge_options(self):
+        clone = self.other_clone()
+        self.rgit(clone, "checkout", "-q", self.branch["B"])
+        extra = self.commit_file(clone, "b2.txt", "more\n", "more B")
+        self.rgit(clone, "push", "-q", "origin", self.branch["B"])
+        self.merge_options("B", "--no-ff")
+        code, res = self.restack()
+        self.assertEqual(code, 0, res)
+        self.assertTrue(self.on_remote(extra, "B"))
+        self.assertEqual(self.rgit(self.remote, "rev-list", "--parents", "-n", "1", self.branch["B"]).split()[1:],
+                         [extra, self.remote_sha("main")])
+
+    def test_a_merge_that_comes_out_wrong_is_undone(self):
+        with mock.patch.object(restack_mod, "_expected_tree", return_value=("0" * 40, True)):
+            code, res = self.restack()
+        self.assertEqual(code, 1, res)
+        self.assertEqual(self.errors(res), [("needs-person", self.ref["B"])])
+        self.assertIn("undone", res["errors"][0]["message"])
+        self.assertEqual(self.pushes(), [])
+        self.assertEqual(self.retargets(), [])
+        self.assertEqual((self.local_sha("B"), self.remote_sha("B")), (self.old["B"], self.old["B"]))
+        self.assert_mid_merge_free("B")
 
 
 class RestackConflictTest(RestackProject):
@@ -509,6 +629,22 @@ class RestackConflictTest(RestackProject):
         self.assertFalse((gitdir / "MERGE_HEAD").exists())
         self.assertEqual(self.rgit(self.worktree("B"), "status", "--porcelain"), "")
         self.assert_no_sentinel()
+
+    def test_strategy_option_ours_still_stops_on_the_conflict(self):
+        self.merge_options("B", "-X ours")
+        res = self.conflict()
+        self.assertEqual(self.errors(res), [("restack-conflict", self.ref["B"])])
+        self.assertEqual(self.pushes(), [])
+        self.assertEqual(self.local_sha("B"), self.old["B"])
+        self.assert_mid_merge_free("B")
+
+    def test_resolution_without_a_recorded_conflict_needs_a_person(self):
+        self.assertFalse(self.local_merge("B", extra={"b.txt": "b\nmain's b\n"}))
+        code, res = self.restack()
+        self.assertEqual(code, 1, res)
+        self.assertEqual(self.errors(res), [("needs-person", self.ref["B"])])
+        self.assertIn("restack.json", res["errors"][0]["message"])
+        self.assertEqual(self.pushes(), [])
 
     def test_conflict_note_and_inbox_item(self):
         self.conflict()
