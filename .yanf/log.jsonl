@@ -278,3 +278,7 @@
 {"ts": "2026-12-03T16:57:41Z", "actor": "Claude", "event": "new", "ref": "T-030", "type": "task"}
 {"ts": "2026-12-03T16:57:41Z", "actor": "Claude", "event": "new", "ref": "T-031", "type": "task"}
 {"ts": "2026-12-03T16:57:41Z", "actor": "Claude", "event": "new", "ref": "T-032", "type": "task"}
+{"ts": "2026-12-03T17:06:18Z", "actor": "Claude", "event": "advance", "ref": "T-023", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-03T17:06:18Z", "actor": "Claude", "event": "advance", "ref": "epic/test-suite-speed", "frm": "open", "to": "in-progress", "why": "rollup from T-023"}
+{"ts": "2026-12-03T17:06:18Z", "actor": "Claude", "event": "advance", "ref": "T-024", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-03T17:06:18Z", "actor": "Claude", "event": "advance", "ref": "T-025", "frm": "open", "to": "in-progress", "why": null}

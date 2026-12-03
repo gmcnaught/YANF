@@ -2,9 +2,9 @@
 name: test-suite-speed
 title: Keep the test suite well inside its feedback budget
 prd: test-suite-speed
-status: open
+status: in-progress
 created: 2026-12-03T16:56:19Z
-updated: 2026-12-03T16:56:19Z
+updated: 2026-12-03T17:06:18Z
 tracker_ref:
 ---
 
@@ -48,7 +48,13 @@ every file in it as one mapping; this is what the PRD calls
 across T-026 to T-029, which would serialise the four groups and lose the
 wave. *Consequences:* the four group tasks stay file-disjoint and build in
 parallel; a reviewer reads the group's file in its diff; a baseline id may be
-mapped in only one file (the checker refuses duplicates).
+mapped in only one file (the checker refuses duplicates). `tests/condensed/`
+is the owner-facing reading of the PRD's `tests/condensed.txt`, to be
+confirmed with the owner at plan approval; the checker fails if a stray
+`tests/condensed.txt` appears, so no mapping lands in a file it doesn't read.
+Besides whole-id lines, the mapping has case-level caller-drop lines and
+helper-assert lines (T-024), because trimming a caller loop drops cases, not
+ids.
 
 **ADR: committed baselines.** *Context:* R2/R3 compare before and after, and
 the "before" disappears once the first group merges. *Decision:* T-023 and
