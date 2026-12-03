@@ -1,6 +1,6 @@
 # YANF design (draft v1)
 
-Status: M1 (engine core) and M2 (conductor, default roles, hooks) are built, and M2.5's tooling is in place: YANF now runs its own lifecycle, starting with M3. M3 adds the GitHub tracker and `yanf forge` for GitHub and GitLab; the Jira tracker is deferred (§12). See `docs/cli.md`. The rest is design.
+Status: M1 (engine core) and M2 (conductor, default roles, hooks) are built, and M2.5 (dogfooding) is done: M3 was planned and built through YANF's own lifecycle. M3 adds the GitHub tracker and `yanf forge` for GitHub and GitLab; the Jira tracker is deferred (§12). See `docs/cli.md`. The rest is design.
 
 ## 1. Goal
 
@@ -946,7 +946,7 @@ request.
 | M0 | This design | Open questions answered |
 | M1 ✅ | Engine core: artifacts, schemas, `status/next/validate/new/advance`, lifecycle loader, `components`, `check`, `inbox`, `readiness`; markdown adapter; unit tests | `yanf` runs a full lifecycle by hand with no Claude; `readiness` scores a sample repo |
 | M2 ✅ | Conductor + `yanf-sdlc` default skills and roles (ported from ccpm); gate, scope and done-means-checked hooks; approval packets; PR review guide; `yanf role new`; first release tag | `/yanf:run` takes a fixture from idea to pull request with both gates, touching you only through `yanf inbox` |
-| M2.5 | **Dogfooding:** YANF's own `yanf.toml` and `.yanf/`, committing lifecycle state (§13.10), safety impact rules, `skill-author` and `harness-engineer` roles; remaining milestones entered as PRDs | M3 is planned and built through YANF, using the released M2 version |
+| M2.5 ✅ | **Dogfooding:** YANF's own `yanf.toml` and `.yanf/`, committing lifecycle state (§13.10), safety impact rules, `skill-author` and `harness-engineer` roles; remaining milestones entered as PRDs | M3 is planned and built through YANF, using the released M2 version |
 | M3 | Built: the `github` tracker adapter (`yanf tracker preflight/sync/record`, `[tracker]` table, `yanf-ref` labels); `yanf forge preflight/status/open/restack` for `github` and `gitlab`, with native stacking where it doesn't rewrite branches and the chained fallback; the task's `pr` field and the `restack.json` conflict note; one guarded push path (`hostcli`); `open-pr` and the conductor use `yanf forge`. **Deferred by the owner:** the `jira` (MCP) adapter (`tracker = "jira"` exits `not-implemented`). `jira-rest` is a later PRD | The `tests/e2e` fixture with `tracker = "github"` syncs its issues and reaches pull requests through `yanf forge open`; the owner's check against a scratch GitHub repository opens a two-task stack and restacks it after the bottom pull request merges |
 | M4 | Scheduled PM loop (§9.1): digest, triage, proposals, `pm commit`; `maintenance` profile; `watch` stage | A daily digest arrives without anyone at the terminal; the loop raises a proposal and can't apply it; a low-risk bug goes to a pull request unprompted |
 | M5 | Fixture comparisons, variants + decisions, contracts, learnings, `tune`, `[[extend]]`, `discovery` profile, role overlays (`yanf roles build`), role proposals | Two PRD writers can be compared on fixtures; a new role can be added with config alone; a stale rule is flagged and removed; the PM loop proposes a role from a cluster of findings |

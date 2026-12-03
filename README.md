@@ -29,8 +29,9 @@ pull request; components do the rest.
 - approval packets and PR bodies with a review guide
 - hooks that keep approvals, merges and skipped checks with people
 
-The engine (M1) still runs a whole lifecycle by hand with no Claude. Next is
-M2.5: YANF building itself. See the milestones in [docs/design.md](docs/design.md).
+The engine (M1) still runs a whole lifecycle by hand with no Claude. M2.5 is done:
+YANF planned and built M3 (the GitHub tracker and `yanf forge`) through its own
+lifecycle; the Jira tracker is deferred. See the milestones in [docs/design.md](docs/design.md).
 
 ## Try it
 
