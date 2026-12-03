@@ -118,3 +118,6 @@
 {"ts": "2026-12-03T01:01:12Z", "actor": "Claude", "event": "review", "ref": "T-012", "result": "PASS"}
 {"ts": "2026-12-03T01:01:45Z", "actor": "Claude", "event": "advance", "ref": "T-009", "frm": "in-progress", "to": "in-verify", "why": "review fix 9edd16f committed before the container restart; check PASS"}
 {"ts": "2026-12-03T01:01:48Z", "actor": "Claude", "event": "gate-approve", "ref": "T-009", "by": "gmcnaught", "via": "chat", "quote": "approve T-009"}
+{"ts": "2026-12-03T01:02:53Z", "actor": "Claude", "event": "review", "ref": "T-009", "result": "PASS"}
+{"ts": "2026-12-03T01:03:22Z", "actor": "Claude", "event": "advance", "ref": "T-012", "frm": "in-verify", "to": "in-pr", "why": "merged locally into claude/pensive-tesla-1bkdrq on the owner's chat word (no forge yet)"}
+{"ts": "2026-12-03T01:03:22Z", "actor": "Claude", "event": "advance", "ref": "T-012", "frm": "in-pr", "to": "done", "why": "merged into claude/pensive-tesla-1bkdrq; owner said 'merge T-012' in chat"}
