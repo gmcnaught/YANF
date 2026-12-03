@@ -161,7 +161,7 @@ def pre_tool_use(config, payload):
 
 
 def _bash(config, command, agent_type=None, cwd=None, payload=None):
-    if "git" in command.casefold():
+    if "git" in _unquoted(command):
         # The push check fails closed: an error in it denies, where every other rule fails open.
         try:
             reason = _git_push_violation(config, command)
@@ -306,7 +306,8 @@ GIT_VALUE_GLOBALS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namesp
 # Reserved words that may start a command without changing the command after them.
 _RESERVED = frozenset({"!", "if", "then", "else", "elif", "do", "while", "until", "time"})
 # Commands that change what a later `git` runs: functions, aliases, the command hash, sourced files.
-_SHELL_DEFS = frozenset({"alias", "function", "hash", "enable", "source", ".", "shopt"})
+_SHELL_DEFS = frozenset({"alias", "function", "hash", "enable", "source", ".", "shopt", "eval"})
+_FUNC_DEF = re.compile(r"\(\s*\)")  # `name ()`, with or without a space, anywhere (also inside eval's string)
 _PATH_SET = re.compile(r"^(PATH|GIT_EXEC_PATH)\+?=")
 _UNQUOTED_SPECIAL = "${}*?[~"
 _PLAIN_LITERAL = re.compile(r"[\w@%+,./:=^-]+")
@@ -405,7 +406,7 @@ class _Scanner:
                 self.buf.append(ch)
                 self.i += 1
         self._end_command()
-        return _Parsed(self.commands, self.defines or _defines(self.commands))
+        return _Parsed(self.commands, self.defines or _defines(self.commands) or bool(_FUNC_DEF.search(s)))
 
     def _begin(self):
         if self.buf is None:
@@ -507,7 +508,7 @@ def _scan_plain(s):
             cur.append(_Word(t, m.start(), m.end(), bool(_PLAIN_LITERAL.fullmatch(t))))
     if cur:
         commands.append(cur)
-    return _Parsed(commands, True if "(" in s and re.search(r"[^\s;&|()`$<>]\(", s) else _defines(commands))
+    return _Parsed(commands, bool(re.search(r"[^\s;&|()`$<>]\(", s) or _FUNC_DEF.search(s)) or _defines(commands))
 
 
 def _defines(commands):
@@ -570,6 +571,10 @@ def _git_push_violation(config, command):
     """Why a command's pushes fall outside the one allowed form, or None. Runs no git."""
     parsed = _parse(command)
     calls = _calls(parsed)
+    for call in calls:
+        why = _subcommand_violation(command, call)
+        if why:
+            return f"Push denied: {why}. {PUSH_FORM}"
     pushes = [c for c in calls if c.subcommand is not None and c.subcommand.casefold() == "push"]
     if pushes:
         # config.base_branch, read from files: it would run git when `[git] base` isn't set.
@@ -587,6 +592,22 @@ def _git_push_violation(config, command):
             return f"Push denied: {why}. {PUSH_FORM}"
     if _unaccounted_push(command, calls):
         return PUSH_FALLBACK + PUSH_FORM
+    return None
+
+
+def _subcommand_violation(command, call):
+    """Whether git's subcommand is one the hook can read: written out, not quoted, escaped or built
+    by the shell (`git $(echo pu)sh`, `git "$p"`, `git {pu,}sh`). Options before it may use them."""
+    if call.sub_at is None:
+        rest = command[call.words[-1].end:].lstrip(" \t")
+        if rest.startswith(("$(", "`", "<(", ">(")):
+            return "git's subcommand comes from a command substitution, so the hook can't tell whether it's a push"
+        return None
+    w = call.words[call.sub_at]
+    raw = command[w.start:w.end]
+    if not w.literal or any(c in raw for c in "$`'\"\\"):
+        return (f"git's subcommand `{raw}` is quoted, escaped or built by the shell, so the hook can't tell "
+                "whether it's a push; write the subcommand out plainly")
     return None
 
 
@@ -647,6 +668,9 @@ def _base_branch(root):
     master if it exists, else the current branch (main when detached). Raises _NoBase when a file
     it needs is missing, unreadable or malformed."""
     gitdir, common = _git_dirs(Path(root))
+    head = _symref(_read_git_file(gitdir / "HEAD"), gitdir / "HEAD")
+    if head == "refs/heads/.invalid":
+        raise _NoBase(f"{gitdir} uses the reftable format, whose refs aren't files")
     origin_head = common / "refs" / "remotes" / "origin" / "HEAD"
     if origin_head.exists():
         target = _symref(_read_git_file(origin_head), origin_head)
@@ -661,7 +685,6 @@ def _base_branch(root):
     for name in ("main", "master"):
         if _branch_exists(common, name):
             return name
-    head = _symref(_read_git_file(gitdir / "HEAD"), gitdir / "HEAD")
     if head and head.startswith("refs/heads/") and head != "refs/heads/":
         return head[len("refs/heads/"):]
     return "main"
@@ -733,12 +756,18 @@ def _refspec_violation(ref, protected):
     return None
 
 
+def _unquoted(command):
+    """The command without line continuations, quotes and backslashes, folded: where to look for `git`."""
+    return re.sub(r"['\"\\]", "", command.replace("\\\n", "")).casefold()
+
+
 def _raw_words(command):
-    """R4's words: delete quotes and backslashes, split on whitespace and `;&|()<>{}$=` and the
-    backtick. Each is (text, start, end), with its span in the original command."""
+    """R4's words: drop line continuations, delete quotes and backslashes, split on whitespace and
+    `;&|()<>{}$=` and the backtick. Each is (text, start, end), with its span in the original command."""
     out, cur = [], []
+    skip = {j for i in range(len(command)) if command.startswith("\\\n", i) for j in (i, i + 1)}
     for i, ch in enumerate(command):
-        if ch in "'\"\\":
+        if i in skip or ch in "'\"\\":
             continue
         if ch.isspace() or ch in _RAW_SPLIT:
             if cur:
@@ -785,7 +814,7 @@ def _unaccounted_push(command, calls):
             continue
         if c.subcommand.casefold() == "push":
             spans.append(c.words[c.sub_at])
-        elif c.subcommand in ("commit", "tag"):
+        elif c.subcommand in ("commit", "tag", "merge"):
             spans.extend(w for w in _message_words(c) if w.literal)
     return any(not any(s.start <= a and b <= s.end for s in spans) for _, a, b in pushes)
 
