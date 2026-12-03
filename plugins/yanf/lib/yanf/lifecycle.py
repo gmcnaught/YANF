@@ -12,7 +12,7 @@ never does the work itself.
 import json
 import shutil
 
-from . import log, worktree
+from . import hostcli, log, worktree
 from . import risk as risk_mod
 from .deps import blockers, conflicting_active
 from .errors import YanfFail
@@ -141,6 +141,76 @@ def _preconditions(repo, art, frm, to, why, allow_unchecked=False):
                 code="not-verified",
                 ref=art.ref,
             )
+        if worktree.is_git_project(repo.config):
+            _check_verified_commit(repo, art)
+
+
+def verified_commit(repo, task):
+    """The `commit` the task's PASS verify report recorded, or None (no PASS, or none recorded)."""
+    report = repo.verify_for(task.ref)
+    if report is None or report.meta.get("result") != "PASS":
+        return None
+    commit = report.meta.get("commit")
+    return commit if isinstance(commit, str) and commit else None
+
+
+def origin_tip(config, branch):
+    """The sha of `refs/heads/<branch>` on `origin`, or None when origin has no such branch
+    or there is no `origin` remote (checked locally first: no host call then).
+
+    Reads origin with `git ls-remote` through hostcli, which raises YanfFail `auth`,
+    `unreachable` or `rate-limited`. Any other failure, or output that isn't a sha,
+    raises YanfFail `git`.
+    """
+    if not worktree.valid_branch_name(branch):
+        raise YanfFail(f"{branch!r} is not a valid branch name", code="no-branch")
+    try:
+        remote = worktree._git(config.root, "remote", "get-url", "origin", check=False)
+    except worktree._GIT_UNAVAILABLE as e:
+        raise YanfFail(f"git remote get-url origin failed: {e}", code="git") from e
+    if remote.returncode == 2:  # git's exit code for "No such remote"
+        return None
+    if remote.returncode != 0:
+        raise YanfFail(f"git remote get-url origin failed: {hostcli.redact((remote.stderr or '').strip())}",
+                       code="git")
+    ref = f"refs/heads/{branch}"
+    p = hostcli.run(["git", "ls-remote", "origin", ref], cwd=config.root)
+    if not p.ok:
+        raise YanfFail(f"git ls-remote origin {ref} failed: {(p.stderr or p.stdout).strip() or f'exit {p.code}'}",
+                       code="git")
+    # ls-remote matches its pattern against the tail of each ref: keep the exact ref only.
+    shas = [line.split("\t", 1)[0] for line in p.stdout.splitlines()
+            if line.partition("\t")[2].strip() == ref]
+    if not shas:
+        return None
+    if len(shas) != 1 or not worktree._SHA.fullmatch(shas[0]):
+        raise YanfFail(f"git ls-remote origin {ref} gave {p.stdout.strip()!r}, not one commit sha", code="git")
+    return shas[0]
+
+
+def _check_verified_commit(repo, task):
+    """In a git project, `in-pr` needs the verified commit (V) at the local tip of the task's
+    branch, then origin's branch absent or at V. The local check runs first, with no host call."""
+    ref = task.ref
+    branch = task.meta.get("branch")
+    tip = worktree.branch_tip(repo.config.root, branch)
+    v = verified_commit(repo, task)
+    way_back = (f"to verify the tip: `yanf advance {ref} in-progress`, `yanf check --task {ref}`, "
+                f"`yanf advance {ref} in-verify`, then verify again")
+    if v != tip:
+        raise YanfFail(
+            f"{ref}'s verify report is for {v or 'none recorded'}, but {branch} is at {tip}; {way_back}",
+            code="not-verified",
+            ref=ref,
+        )
+    theirs = origin_tip(repo.config, branch)
+    if theirs is not None and theirs != v:
+        raise YanfFail(
+            f"origin's {branch} is at {theirs}, not the verified commit {v}; a person must look at what was "
+            f"pushed there, then bring the local branch to it and verify again ({way_back})",
+            code="not-verified",
+            ref=ref,
+        )
 
 
 def check_start(repo, task):

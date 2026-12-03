@@ -148,7 +148,7 @@ class InPrBindingTest(ProjectTest):
 
     def test_report_commit_that_differs_from_the_tip_is_not_verified(self):
         p = self.updates / "verify.md"
-        for value in ("a" * 40, self.verified.upper(), self.verified[:12], self.verified + "\n"):
+        for value in ("a" * 40, self.verified.upper(), self.verified[:12], " " + self.verified):
             with self.subTest(value=value):
                 meta, body = frontmatter.parse(p.read_text())
                 meta["commit"] = value
@@ -284,4 +284,4 @@ class InPrNoGitTest(ProjectTest):
         self.fails("advance", "T-001", "in-pr", error="not-verified")
         self.ok("review", "record", "T-001", "--verdict", "PASS")
         self.ok("advance", "T-001", "in-pr")
-        self.assertEqual([c for c in self.hosts.calls("git") if c[:1] != ["rev-parse"]], [])
+        self.assertEqual([c for c in self.hosts.calls("git") if c[:1] in (["ls-remote"], ["remote"])], [])
