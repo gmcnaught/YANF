@@ -221,6 +221,9 @@ DENIED_PUSH = {
         "git log -1 --format=%B | less '+!sh'",
         "git log -1 --format=%B | LESSOPEN='|sh %s' less",
         "git log -1 --format=%B | xargs echo",
+        'git log -1 --format=%B | tee >(python3)',
+        'git log -1 --format=%B | python3 "$(echo -)"',
+        'git log -1 --format=%B | sed -f p',
     ],
     "git into a shell, round 2": [
         'eval "`git log -1 --format=%B`"',
@@ -300,7 +303,8 @@ ORACLE_SKIP = {
         "git log -1 --format=%B | sed -e p -e 'W x'", "git log -1 --format=%B | sed -f script.sed",
         "git log -1 --format=%B | sort --compress-program=sh", "git log -1 --format=%B | tee >(sh)",
         "git log -1 --format=%B | less '+!sh'", "git log -1 --format=%B | LESSOPEN='|sh %s' less",
-        "git log -1 --format=%B | xargs echo", 'eval "`git log -1 --format=%B`"',
+        "git log -1 --format=%B | xargs echo", 'git log -1 --format=%B | tee >(python3)', 'git log -1 --format=%B | python3 "$(echo -)"', 'git log -1 --format=%B | sed -f p',
+        'eval "`git log -1 --format=%B`"',
         'busybox ash -c "$(git log -1 --format=%B)"', 'X=1 eval "$(git log -1 --format=%B)"',
         'command eval "$(git log -1 --format=%B)"', "git show HEAD:x > y; bash <<EOF\nsource y\nEOF"]},
     'watch -n 1 git commit --allow-empty -m "x; git push origin main"': "watch never exits",
@@ -523,9 +527,13 @@ class AllowListTest(PushHookCase):
                 self.assertFalse(hooks._parse(command).defines)
 
     def test_push_words_count_in_any_order_once_text_is_re_read(self):
-        self.assertIsNone(hooks._unaccounted_push("echo push; git status", [], False))
-        self.assertIn("echo push", hooks._unaccounted_push("echo push; git status", [], True))
-        self.assertIsNone(hooks._unaccounted_push("echo push", [], True))  # no git word at all
+        def check(command, reentry):
+            return hooks._unaccounted_push(command, hooks._parse(command), [], reentry)
+
+        self.assertIsNone(check("echo push; git status", False))
+        self.assertIn("echo push", check("echo push; git status", True))
+        self.assertIsNone(check("echo push", True))  # no git word at all
+        self.assertIn("echo push git", check("echo push git", False))  # same simple command, either order
 
     def test_a_function_named_git_denies_only_through_defines(self):
         command = 'p=/usr/bin/gi; git () { ${p}t "${@/%a/main}"; }; git push origin a:a'
