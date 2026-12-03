@@ -270,6 +270,7 @@ def template_steps(*steps):
                 raise TemplateBuildError(f"template step {step.__name__} failed: {type(e).__name__}: {e}") from e
 
     build.__name__ = "+".join(step.__name__ for step in steps)
+    build.__module__ = sys._getframe(1).f_globals.get("__name__", __name__)  # where it's declared
     build.steps = steps
     return build
 
@@ -296,7 +297,7 @@ def class_template(cls, build):
     if memo is None:
         memo = {}
         type.__setattr__(cls, "_yanf_templates", memo)
-    return _template(memo, build, cls.addClassCleanup, cls.__qualname__)
+    return _template(memo, build, cls.addClassCleanup, cls.__qualname__, cls)
 
 
 def module_template(build):
@@ -308,17 +309,18 @@ def module_template(build):
     return _template(_MODULE_TEMPLATES, build, unittest.addModuleCleanup, "module")
 
 
-def _template(memo, build, add_cleanup, owner):
+def _template(memo, build, add_cleanup, owner, cls=None):
     got = memo.get(build)
     if isinstance(got, TemplateBuildError):
         raise TemplateBuildError(*got.args)  # a fresh instance each time, so tracebacks don't grow
     if got is not None:
         return got
     path = Path(tempfile.mkdtemp(prefix="yanf-test-tpl-"))
-    add_cleanup(_drop_template, memo, build, path)
+    scope = _GUARD.template_scope(cls)
+    add_cleanup(_drop_template, memo, build, path, scope)
     try:
-        with _project_env(), shared_fixture():
-            build(path)
+        with _project_env():
+            _GUARD.build_template(build, path, scope)
     except Exception as e:
         shutil.rmtree(path, ignore_errors=True)
         name = getattr(build, "__name__", repr(build))
@@ -328,8 +330,9 @@ def _template(memo, build, add_cleanup, owner):
     return path
 
 
-def _drop_template(memo, build, path):
+def _drop_template(memo, build, path, scope=None):
     memo.pop(build, None)
+    _GUARD.template_dropped(build, scope)
     _CARRIERS.pop(str(path), None)
     shutil.rmtree(path, ignore_errors=True)
 
@@ -400,15 +403,28 @@ def fresh_raise(exc_type, *args):
 #
 # Importing this module wraps subprocess.Popen.__init__ to count the subprocesses
 # each test starts (setUp, body, tearDown and cleanups; not class or module
-# fixtures, nor a cached template's build, which are counted as shared), and
-# unittest.TestCase.run to fail a test that starts more than its
+# fixtures), and unittest.TestCase.run to fail a test that starts more than its
 # limit. It only counts: every subprocess starts as it would without it. A test
 # that replaces subprocess.run or subprocess.Popen with a mock starts no real
 # Popen, so its mock calls aren't counted. There is no switch to turn it off.
+#
+# A cached template's build is shared by the tests after it, so charging it to
+# the test that happens to trigger it would make counts depend on test order.
+# Instead the first build of a declared template in its scope (the running
+# test's class or module) is counted on its own, against a limit of its own:
+# SUBPROCESS_LIMIT, or a `template:<name>` entry in SUBPROCESS_ALLOWANCE. Over
+# it, the build fails, naming the template. A declared template is one bound
+# at module level (directly, or in a module-level dict, list or tuple) in the
+# tests/ module that defines it, before that module's first test runs; its
+# name is that binding, e.g. `test_forge_drivers.BUILD`. Any other build (a key
+# made in a test, a lambda, a rebuild of a key already built in its scope, a
+# class that isn't the running test's) is charged to the running test.
 
 SUBPROCESS_LIMIT = 100
 
-#: Tests that may start more than SUBPROCESS_LIMIT subprocesses: test id -> (limit, reason).
+#: Tests (by id) and template builds (by `template:<name>`) that may start more than
+#: SUBPROCESS_LIMIT subprocesses -> (limit, reason). No template build needs one today (the
+#: largest, test_forge_open.BUILD, starts 76).
 #: Each limit is about 10% over the count measured when the guard landed (the count in the
 #: reason), rounded up to a multiple of 10, so real growth still fails. The counts don't depend
 #: on test order: a test counts the same alone, in reverse or in the full run. Frozen (R9): an
@@ -456,9 +472,14 @@ class _SubprocessGuard:
     def __init__(self, allowance):
         self.allowance = allowance
         self.test = None  # the id of the test now running; None in shared fixtures
+        self.case = None  # the test now running
         self.count = 0  # subprocesses that test has started
-        self.shared = 0  # subprocesses started outside any test: class, module and template fixtures
+        self.shared = 0  # subprocesses started outside any test: fixtures and template builds
         self.popen_init = self.run = None  # the installed wrappers
+        self.declared = {}  # id(template) -> (template, name), bound at module level in tests/
+        self.scanned = set()  # modules looked at; the tests/ ones have their bindings in `declared`
+        self.modules_seen = 0
+        self.built = set()  # (scope, template): first builds done in a scope that is still live
 
     def limit(self, test_id):
         entry = self.allowance.get(test_id)
@@ -481,19 +502,111 @@ class _SubprocessGuard:
             run = getattr(run, "__wrapped__", None)
         return run is not None and subprocess.Popen.__dict__.get("__init__") is self.popen_init
 
+    # -- templates ---------------------------------------------------------------------
+
+    def scan(self):
+        """Record the module-level bindings of tests/ modules imported since the last scan.
+
+        Runs before each top-level test and before a fixture's build, never during a test, so
+        what a test binds at module level is never declared.
+        """
+        if len(sys.modules) == self.modules_seen:
+            return
+        self.modules_seen = len(sys.modules)
+        for modname, module in list(sys.modules.items()):
+            if modname in self.scanned:
+                continue
+            self.scanned.add(modname)
+            if not _in_tests(module):
+                continue
+            canonical = _module_name(modname)
+            for var, value in sorted(vars(module).items()):
+                if isinstance(value, dict):
+                    items = [(f"{var}[{k}]", v) for k, v in value.items()]
+                elif isinstance(value, (list, tuple)):
+                    items = [(f"{var}[{i}]", v) for i, v in enumerate(value)]
+                else:
+                    items = [(var, value)]
+                for name, v in items:
+                    if getattr(v, "__module__", None) == modname and id(v) not in self.declared:
+                        self.declared[id(v)] = (v, f"{canonical}.{name}")
+
+    def declared_name(self, template):
+        got = self.declared.get(id(template))
+        return got[1] if got is not None and got[0] is template else None
+
+    def template_scope(self, cls):
+        """The scope a template built now belongs to: the running test's class or module.
+
+        None at fixture time (no test running), or when `cls` isn't the running test's class.
+        """
+        case = self.case
+        if case is None:
+            return None
+        if cls is not None:
+            return ("class", cls) if cls in type(case).__mro__ else None
+        return ("module", type(case).__module__)
+
+    def build_template(self, template, path, scope):
+        """Run a template's build: on its own if it is exempt, else charged to the running test."""
+        if self.case is not None:
+            name = self.declared_name(template)
+            if name is None or scope is None or (scope, template) in self.built:
+                template(path)
+                return
+            self.built.add((scope, template))
+        else:  # a class or module fixture's build: shared, like the fixture
+            self.scan()
+            name = self.declared_name(template) or _object_name(template)
+        outer, before = (self.test, self.count, self.case), self.shared
+        self.test = self.case = None
+        try:
+            template(path)
+        finally:
+            started = self.shared - before
+            self.test, self.count, self.case = outer
+        tid = f"template:{name}"
+        limit = self.limit(tid)
+        if started > limit:
+            raise TemplateBuildError(f"{tid} started {started} subprocesses; limit {limit} "
+                                     "(see SUBPROCESS_ALLOWANCE in tests/helpers.py)")
+
+    def template_dropped(self, template, scope):
+        """A template's cleanup: its scope (class or module) has finished, so a later run of it builds afresh."""
+        if self.case is None and scope is not None:
+            self.built.discard((scope, template))
+
+
+def _in_tests(module):
+    f = getattr(module, "__file__", None)
+    return bool(f) and os.path.dirname(os.path.abspath(f)) == _TESTS_DIR
+
+
+def _module_name(modname):
+    """A module's name, even when its file was run as __main__."""
+    if modname != "__main__":
+        return modname
+    main = sys.modules.get("__main__")
+    spec = getattr(main, "__spec__", None)
+    if spec is not None and spec.name != "__main__":
+        return spec.name
+    return Path(getattr(main, "__file__", "__main__")).stem
+
+
+def _object_name(obj):
+    qual = getattr(obj, "__qualname__", None) or type(obj).__qualname__
+    return f"{_module_name(getattr(obj, '__module__', None) or '?')}.{qual}"
+
+
+_TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
+
 
 def guard_test_id(test):
     """A test's id, named by its module even when its file was run as __main__."""
     tid = test.id()
     if type(test).__module__ != "__main__" or not tid.startswith("__main__."):
         return tid
-    main = sys.modules.get("__main__")
-    spec = getattr(main, "__spec__", None)
-    if spec is not None and spec.name != "__main__":
-        name = spec.name
-    else:
-        name = Path(getattr(main, "__file__", "__main__")).stem
-    return name + tid[len("__main__"):]
+    return _module_name("__main__") + tid[len("__main__"):]
 
 
 def _install_subprocess_guard():
@@ -531,13 +644,15 @@ def _install_subprocess_guard():
                 getattr(result, "stopTestRun", lambda: None)()
         # A test run inside another test (a scratch test case) is counted on its own, and
         # what it starts isn't charged to the outer test.
-        outer = guard.test, guard.count
-        guard.test, guard.count = guard_test_id(self), 0
+        outer = guard.test, guard.count, guard.case
+        if guard.case is None:
+            guard.scan()
+        guard.test, guard.count, guard.case = guard_test_id(self), 0, self
         try:
             return test_run(self, result)
         finally:
             tid, count = guard.test, guard.count
-            guard.test, guard.count = outer
+            guard.test, guard.count, guard.case = outer
             guard.check(self, result, tid, count)
 
     guard.popen_init, guard.run = __init__, run
@@ -547,21 +662,6 @@ def _install_subprocess_guard():
     if not guard.installed():
         raise RuntimeError("the subprocess guard (tests/helpers.py, PRD R9) failed to install")
     return guard
-
-
-@contextlib.contextmanager
-def shared_fixture():
-    """Count the subprocesses started inside as shared, not the running test's.
-
-    For a fixture built once and shared by later tests (a cached template), so a test's count
-    doesn't depend on whether it happened to be the one that built it.
-    """
-    outer = _GUARD.test, _GUARD.count
-    _GUARD.test = None
-    try:
-        yield
-    finally:
-        _GUARD.test, _GUARD.count = outer
 
 
 def subprocesses_started():

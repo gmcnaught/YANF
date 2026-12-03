@@ -20,9 +20,11 @@ from helpers import (
     SUBPROCESS_ALLOWANCE,
     SUBPROCESS_LIMIT,
     ProjectTest,
+    TemplateBuildError,
     class_template,
     module_template,
     subprocesses_started,
+    template_steps,
 )
 
 TESTS = Path(__file__).resolve().parent
@@ -70,6 +72,21 @@ def start_true(n):
 
 
 SCRATCH_ID = f"{INNER}.Scratch.test_it"
+
+
+def start_60(path):
+    start_true(60)(None)
+
+
+def start_101(path):
+    start_true(101)(None)
+
+
+# Declared templates: bound at module level here, before this module's first test runs.
+DECLARED = template_steps(start_60)
+DECLARED_FOR_MODULE = template_steps(start_60)
+DECLARED_OVER = template_steps(start_101)
+DECLARED_IN = {"over": template_steps(start_101)}
 
 
 class GuardTest(unittest.TestCase):
@@ -185,28 +202,6 @@ class GuardTest(unittest.TestCase):
                 self.load_helpers_again()
         self.assertTrue(guard.installed())
 
-    def test_a_template_build_is_shared_not_charged_to_the_test_that_builds_it(self):
-        def build(path):
-            for _ in range(SUBPROCESS_LIMIT + 1):
-                subprocess.run(["true"])
-
-        seen = []
-
-        def body(test):
-            subprocess.run(["true"])
-            class_template(type(test), build)
-            module_template(build)
-            seen.append(subprocesses_started())
-
-        test = scratch(body)
-        other = type(test)("test_it")
-        shared = helpers._GUARD.shared
-        result = unittest.TestResult()
-        unittest.TestSuite([test, other]).run(result)  # the first builds both templates, the second reuses them
-        self.assertEqual((result.testsRun, result.failures, result.errors), (2, [], []))
-        self.assertEqual(seen, [1, 1])
-        self.assertGreaterEqual(helpers._GUARD.shared - shared, 2 * (SUBPROCESS_LIMIT + 1))
-
     def test_a_file_run_as_main_is_named_and_allowed_by_its_module(self):
         for name, main in (
             ("test_scratch_file", types.SimpleNamespace(__spec__=None, __file__="/x/tests/test_scratch_file.py")),
@@ -239,6 +234,106 @@ class GuardTest(unittest.TestCase):
         self.assertEqual((p.returncode, p.stdout.strip()), (0, "guarded"), p.stderr)
 
 
+
+class TemplateBuildTest(unittest.TestCase):
+    """A declared template's first build in its scope is counted on its own; anything else is the test's."""
+
+    def run_scratch(self, body, *, times=1, cls=None):
+        """Run `body` as the one test of a scratch class, `times` times; return the result and each count."""
+        cls = cls or type(scratch(None))
+        seen = []
+
+        def test_it(test):
+            body(test)
+            seen.append(subprocesses_started())
+
+        cls.test_it = test_it
+        result = unittest.TestResult()
+        unittest.TestSuite([cls("test_it") for _ in range(times)]).run(result)
+        return result, seen
+
+    def assertChargedOver(self, result):
+        self.assertEqual(result.errors, [])
+        self.assertEqual(len(result.failures), 1, result.failures)
+        self.assertIn(f"{SCRATCH_ID} started 110 subprocesses; limit 100", result.failures[0][1])
+
+    def test_a_declared_templates_first_build_isnt_charged_in_any_order(self):
+        def body(test):
+            class_template(type(test), DECLARED)  # 60, built by whichever test runs first
+            start_true(50)(test)
+
+        shared = helpers._GUARD.shared
+        result, seen = self.run_scratch(body, times=2)
+        self.assertEqual((result.testsRun, result.failures, result.errors), (2, [], []))
+        self.assertEqual(seen, [50, 50])
+        self.assertEqual(helpers._GUARD.shared - shared, 60)
+
+    def test_a_declared_module_template_isnt_charged(self):
+        def body(test):
+            module_template(DECLARED_FOR_MODULE)
+            start_true(50)(test)
+
+        result, seen = self.run_scratch(body)
+        self.assertEqual((result.failures, result.errors, seen), ([], [], [50]))
+
+    def test_a_declared_build_over_its_limit_fails_naming_the_template(self):
+        for template, name in ((DECLARED_OVER, "test_subprocess_guard.DECLARED_OVER"),
+                               (DECLARED_IN["over"], "test_subprocess_guard.DECLARED_IN[over]")):
+            with self.subTest(template=name):
+                self.assertEqual(helpers._GUARD.declared_name(template), name)
+                result, _ = self.run_scratch(lambda test: class_template(type(test), template))
+                self.assertEqual(result.failures, [])
+                self.assertEqual(len(result.errors), 1)
+                self.assertIn(f"template:{name} started 101 subprocesses; limit 100 "
+                              "(see SUBPROCESS_ALLOWANCE in tests/helpers.py)", result.errors[0][1])
+                with mock.patch.dict(SUBPROCESS_ALLOWANCE, {f"template:{name}": (150, "scratch")}):
+                    result, seen = self.run_scratch(lambda test: class_template(type(test), template))
+                self.assertEqual((result.failures, result.errors, seen), ([], [], [0]))
+
+    # The ways around the exemption: each is charged to the test, which then fails.
+
+    def test_a_template_made_in_the_test_is_charged(self):
+        result, _ = self.run_scratch(lambda test: (class_template(type(test), template_steps(start_60)),
+                                                   start_true(50)(test)))
+        self.assertChargedOver(result)
+
+    def test_a_lambda_template_is_charged(self):
+        result, _ = self.run_scratch(lambda test: (class_template(type(test), lambda path: start_60(path)),
+                                                   start_true(50)(test)))
+        self.assertChargedOver(result)
+
+    def test_a_module_level_binding_made_in_a_test_is_charged(self):
+        def body(test):
+            globals()["LATE"] = template_steps(start_60)
+            try:
+                class_template(type(test), LATE)  # noqa: F821
+            finally:
+                del globals()["LATE"]
+            start_true(50)(test)
+
+        result, _ = self.run_scratch(body)
+        self.assertChargedOver(result)
+
+    def test_a_rebuild_of_a_declared_template_is_charged(self):
+        def body(test):
+            class_template(type(test), DECLARED)  # the first build: not charged
+            type(test)._yanf_templates.clear()  # forget it, so it builds again
+            class_template(type(test), DECLARED)  # charged: 60
+            start_true(50)(test)
+
+        result, _ = self.run_scratch(body)
+        self.assertChargedOver(result)
+
+    def test_a_template_for_another_class_is_charged(self):
+        other = type("Other", (unittest.TestCase,), {"__module__": INNER})
+        result, _ = self.run_scratch(lambda test: (class_template(other, DECLARED), start_true(50)(test)))
+        self.assertChargedOver(result)
+
+    def test_no_way_to_count_a_block_as_shared(self):
+        self.assertFalse(hasattr(helpers, "shared_fixture"))
+        self.assertEqual([n for n in vars(helpers) if "shared" in n.lower()], [])
+
+
 class GuardInProjectTest(ProjectTest):
     def test_active_in_a_project_test(self):
         self.assertTrue(helpers._GUARD.installed())
@@ -269,14 +364,23 @@ class AllowanceTableTest(unittest.TestCase):
                 self.assertTrue(reason.strip())
                 self.assertNotIn("\n", reason)
 
-    def test_every_entry_names_a_test_that_exists(self):
-        for test_id in SUBPROCESS_ALLOWANCE:
-            with self.subTest(test=test_id):
-                module, cls, method = test_id.split(".")
-                case = getattr(importlib.import_module(module), cls)
+    def test_every_entry_names_a_test_or_template_that_exists(self):
+        for entry in SUBPROCESS_ALLOWANCE:
+            with self.subTest(entry=entry):
+                template = entry.startswith("template:")
+                module, _, rest = entry.removeprefix("template:").partition(".")
+                module = importlib.import_module(module)
+                if template:
+                    var, _, key = rest.partition("[")
+                    value = vars(module)[var]
+                    if key:
+                        value = value[key.rstrip("]")]
+                    self.assertEqual(helpers._GUARD.declared_name(value), entry.removeprefix("template:"))
+                    continue
+                cls, method = rest.split(".")
+                case = getattr(module, cls)
                 self.assertTrue(issubclass(case, unittest.TestCase))
-                self.assertTrue(callable(getattr(case, method, None)), test_id)
-
+                self.assertTrue(callable(getattr(case, method, None)), entry)
 
 class EveryModuleGuardedTest(unittest.TestCase):
     def test_every_test_module_imports_helpers(self):
