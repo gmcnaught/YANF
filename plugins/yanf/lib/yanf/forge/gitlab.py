@@ -28,6 +28,12 @@ MAX_DESCRIPTION_BYTES = 120_000
 _IID = re.compile(r"^(\d+)$|^https?://\S+?/-/merge_requests/(\d+)(?:[/?#]\S*)?$")
 
 
+def _head(mr):
+    """`cross_repo`: the source project isn't the target (a fork); None if glab didn't say."""
+    src, tgt = mr.get("source_project_id"), mr.get("target_project_id")
+    return {"cross_repo": src != tgt if src is not None and tgt is not None else None, "head_repo": src}
+
+
 class GitLabDriver(BaseDriver):
     name = "gitlab"
     cli = "glab"
@@ -41,11 +47,13 @@ class GitLabDriver(BaseDriver):
         return stacking_result(True)
 
     def find_pr(self, branch):
+        """The merge request from this project's `branch`; a fork's with the same name is ignored."""
         mrs = self._json("mr", "list", "--source-branch", check_branch(branch), "--all", "-F", "json") or []
+        mrs = [m for m in mrs if _head(m)["cross_repo"] is False]
         if not mrs:
             return None
         mr = next((m for m in mrs if m.get("state") == "opened"), mrs[0])
-        return {"url": mr.get("web_url"), "number": mr.get("iid"), "state": self._state(mr.get("state"))}
+        return {"url": mr.get("web_url"), "number": mr.get("iid"), "state": self._state(mr.get("state")), **_head(mr)}
 
     def view_pr(self, pr):
         iid = self.iid(pr)
@@ -59,6 +67,7 @@ class GitLabDriver(BaseDriver):
             "review_decision": self.approvals(iid),
             "ci": _PIPELINE.get(status, "pending") if status else "none",
             "base": mr.get("target_branch"), "head": mr.get("source_branch"), "merged_at": mr.get("merged_at"),
+            **_head(mr),
         }
 
     def approvals(self, iid):
