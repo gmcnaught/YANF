@@ -349,9 +349,10 @@ class PrdCopyTest(ProjectTest):
             built = fresh.ok("show", "prd/login")
         finally:
             fresh.tearDown()
-        for d in (copied, built):
-            for key in ("path", "created", "updated", "approved_at"):
-                d.pop(key, None)
+        for d in (copied, built):  # drop what depends on where and when it was built
+            d.pop("path", None)
+            for key in ("created", "updated", "approved_at"):
+                d["meta"].pop(key, None)
         self.assertEqual(copied, built)
         self.assertNotIn(str(self.tmp.parent / "yanf-test-tpl-"), str(self.ok("show", "prd/login")))
 
