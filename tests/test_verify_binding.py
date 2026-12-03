@@ -15,8 +15,11 @@ from unittest import mock
 
 from helpers import ProjectTest
 
-from yanf import cli, frontmatter, validate, worktree
+from yanf import cli, frontmatter, schemas, validate, worktree
+from yanf.artifacts import Repo
+from yanf.config import Config
 from yanf.errors import YanfFail
+from yanf.validate import validate_artifact
 
 GIT_ID = ["-c", "user.name=T", "-c", "user.email=t@example.com"]
 BRANCH = "yanf/login/T-001"
@@ -323,6 +326,69 @@ class ShaTypeTest(unittest.TestCase):
     def test_sha_type_is_registered(self):
         self.assertIn("sha", validate._FIELD_TYPES)
         self.assertIn("sha", validate._FIELD_DESC)
+
+
+class VerifySchemaTest(ProjectTest):
+    """The verify contract's optional `commit` field (PRD R16)."""
+
+    def setUp(self):
+        super().setUp()
+        self.set_feedback('test = "true"')
+        self.approved_prd()
+        self.ok("new", "epic", "login")
+        self.ok("new", "task", "login", "Model")
+        self.fill_task("T-001", "login")
+        self.ok("advance", "T-001", "in-progress")
+        self.ok("check", "--task", "T-001")
+        self.ok("advance", "T-001", "in-verify")
+        self.ok("review", "record", "T-001", "--verdict", "PASS")
+        self.path = self.tmp / ".yanf/epics/login/updates/T-001/verify.md"
+
+    def test_commit_declared_optional_sha(self):
+        verify = schemas.SCHEMAS["verify"]
+        self.assertEqual(verify["fields"], {"commit": "sha"})
+        self.assertNotIn("commit", verify["required"])
+        self.assertEqual(verify["required"], ["task", "result", "created"])
+        self.assertIn("sha", schemas.__doc__)
+        self.assertIn("`commit`", schemas.__doc__)
+
+    def set_commit(self, value):
+        meta, body = frontmatter.parse(self.path.read_text())
+        if value is ...:
+            meta.pop("commit", None)
+        else:
+            meta["commit"] = value
+        self.path.write_text(frontmatter.dump(meta, body))
+
+    def issues(self):
+        repo = Repo(Config.load(self.tmp))
+        return [i for i in validate_artifact(repo.get("verify/T-001"), repo) if "commit" in i["message"]]
+
+    def test_unset_empty_or_null_commit_passes(self):
+        for value in (..., None, ""):
+            with self.subTest(value=value):
+                self.set_commit(value)
+                self.assertEqual(self.issues(), [])
+        self.set_commit(...)
+        self.assertEqual([i for i in self.ok("validate")["issues"] if i["severity"] == "error"], [])
+
+    def test_a_sha_passes(self):
+        for value in ("a" * 40, "b" * 64):
+            with self.subTest(value=value):
+                self.set_commit(value)
+                self.assertEqual(self.issues(), [])
+
+    def test_a_commit_that_is_not_a_sha_is_flagged(self):
+        for value in ("HEAD", "main", "abc123", "A" * 40, "a" * 41):
+            with self.subTest(value=value):
+                self.set_commit(value)
+                got = self.issues()
+                self.assertEqual([i["code"] for i in got], ["bad-value"], got)
+                self.assertIn("sha", got[0]["message"])
+                code, res = self.y("validate")
+                self.assertEqual(code, 1)
+                self.assertIn(("verify/T-001", "bad-value"),
+                              [(i["ref"], i["code"]) for i in res["data"]["issues"]])
 
 
 if __name__ == "__main__":

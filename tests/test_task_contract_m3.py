@@ -24,8 +24,10 @@ class SchemaTest(unittest.TestCase):
         self.assertIn("`pr`", schemas.__doc__)
         for undeclared in ("tracker_ref", "branch", "plan_approved_by"):
             self.assertNotIn(undeclared, task["fields"])
-        for other in ("intake", "prd", "epic", "verify"):
+        for other in ("intake", "prd", "epic"):
             self.assertNotIn("fields", schemas.SCHEMAS[other])
+        # T-019: the verify report's optional `commit` is the one other declared field.
+        self.assertEqual(schemas.SCHEMAS["verify"]["fields"], {"commit": "sha"})
 
     def test_every_declared_field_type_has_a_checker(self):
         for name, schema in schemas.SCHEMAS.items():
