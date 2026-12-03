@@ -176,3 +176,5 @@
 {"ts": "2026-12-03T02:47:46Z", "actor": "Claude", "event": "advance", "ref": "T-018", "frm": "in-progress", "to": "in-verify", "why": "Hook denies Edit/Write/MultiEdit/NotebookEdit of updates/*/check.json, edits changing a verify report's commit:, and shell redirects/in-place writers to that evidence; yanf check --task T-018 passes"}
 {"ts": "2026-12-03T02:50:43Z", "actor": "Claude", "event": "advance", "ref": "T-016", "frm": "in-progress", "to": "in-verify", "why": "harness findings fixed: failure-path tests, null head on tracked-file changes, git timeouts recorded as null; yanf check passes"}
 {"ts": "2026-12-03T02:51:01Z", "actor": "Claude", "event": "new", "ref": "I-015", "type": "intake"}
+{"ts": "2026-12-03T02:51:11Z", "actor": "Claude", "event": "advance", "ref": "T-018", "frm": "in-verify", "to": "in-progress", "why": "fixing harness findings"}
+{"ts": "2026-12-03T02:52:59Z", "actor": "Claude", "event": "advance", "ref": "T-018", "frm": "in-progress", "to": "in-verify", "why": "Harness findings fixed: write-mode-only open(), NotebookEdit deny tested, only frontmatter commit: compared; yanf check passes"}
