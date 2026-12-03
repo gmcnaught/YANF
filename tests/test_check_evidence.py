@@ -3,8 +3,11 @@
 import json
 import subprocess
 from pathlib import Path
+from unittest import mock
 
 from helpers import ProjectTest
+
+from yanf import worktree
 
 GIT_ID = ["-c", "user.name=T", "-c", "user.email=t@example.com"]
 
@@ -66,6 +69,13 @@ class CheckEvidenceGitTest(ProjectTest):
         self.assertIsNone(rep["head"])
         self.assertEqual(rep["branch"], "yanf/login/T-001")
 
+    def test_head_is_null_when_the_checks_change_tracked_files(self):
+        self.set_check("echo x >> yanf.toml")
+        rep = self.check_task()
+        self.assertIs(rep["clean"], True)
+        self.assertIsNone(rep["head"])
+        self.assertEqual(rep["branch"], "yanf/login/T-001")
+
     def test_detached_head_has_null_branch(self):
         self.g("checkout", "-q", "--detach", cwd=self.wt)
         rep = self.check_task()
@@ -102,3 +112,61 @@ class CheckEvidenceNoGitTest(ProjectTest):
             self.assertIn(k, rep)
             self.assertIsNone(rep[k], k)
             self.assertIsNone(saved[k], k)
+
+
+class HeadStateFailureTest(ProjectTest):
+    """When git can't answer, the fields are null, never a guess."""
+
+    def setUp(self):
+        super().setUp()
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=self.tmp, check=True)
+        subprocess.run(["git", *GIT_ID, "commit", "-q", "--allow-empty", "-m", "start"], cwd=self.tmp, check=True)
+
+    def test_status_failure_gives_null_clean(self):
+        real = worktree._git
+
+        def fake(cwd, *args, check=True):
+            if args[0] == "status":
+                return subprocess.CompletedProcess(["git", *args], 128, "", "fatal: broken")
+            return real(cwd, *args, check=check)
+
+        with mock.patch.object(worktree, "_git", fake):
+            state = worktree.head_state(self.tmp)
+            self.assertIsNone(worktree.tracked_changes(self.tmp))
+        self.assertIsNone(state["clean"])
+        self.assertIsNotNone(state["head"])
+        self.assertEqual(state["branch"], "main")
+
+    def test_missing_git_gives_all_null(self):
+        with mock.patch.object(worktree, "_git", side_effect=FileNotFoundError("git")):
+            self.assertEqual(worktree.head_state(self.tmp), {"head": None, "branch": None, "clean": None})
+            self.assertIsNone(worktree.head_sha(self.tmp))
+            self.assertIsNone(worktree.tracked_changes(self.tmp))
+
+    def test_git_timeout_gives_all_null(self):
+        err = subprocess.TimeoutExpired(["git"], 120)
+        with mock.patch.object(worktree, "_git", side_effect=err):
+            self.assertEqual(worktree.head_state(self.tmp), {"head": None, "branch": None, "clean": None})
+            self.assertIsNone(worktree.head_sha(self.tmp))
+            self.assertIsNone(worktree.tracked_changes(self.tmp))
+
+    def test_check_records_null_head_when_git_times_out_after_the_run(self):
+        self.set_feedback('test = "true"')
+        self.approved_prd()
+        self.ok("new", "epic", "login")
+        self.ok("new", "task", "login", "Model")
+        real = worktree._git
+        seen = {"tracked": 0}
+
+        def times_out_after_the_run(cwd, *args, check=True):
+            if "--untracked-files=no" in args:
+                seen["tracked"] += 1
+                if seen["tracked"] > 1:
+                    raise subprocess.TimeoutExpired(["git", *args], 120)
+            return real(cwd, *args, check=check)
+
+        with mock.patch.object(worktree, "_git", times_out_after_the_run):
+            rep = self.ok("check", "--task", "T-001")
+        self.assertEqual(seen["tracked"], 2)
+        self.assertIsNone(rep["head"])
+        self.assertEqual(rep["branch"], "main")
