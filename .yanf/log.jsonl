@@ -185,3 +185,6 @@
 {"ts": "2026-12-03T02:59:56Z", "actor": "Claude", "event": "review", "ref": "T-018", "result": "FAIL"}
 {"ts": "2026-12-03T02:59:56Z", "actor": "Claude", "event": "advance", "ref": "T-018", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
 {"ts": "2026-12-03T03:01:34Z", "actor": "Claude", "event": "advance", "ref": "T-018", "frm": "in-progress", "to": "in-verify", "why": "Round-2 fix: shell evidence denials now say it looks like a write and point to Read/Grep or jq/cat for reads; tested; yanf check passes"}
+{"ts": "2026-12-03T03:02:41Z", "actor": "Claude", "event": "review", "ref": "T-018", "result": "PASS"}
+{"ts": "2026-12-03T03:03:15Z", "actor": "Claude", "event": "advance", "ref": "T-016", "frm": "in-verify", "to": "in-pr", "why": "merged into claude/pensive-tesla-1bkdrq on the owner's word"}
+{"ts": "2026-12-03T03:03:15Z", "actor": "Claude", "event": "advance", "ref": "T-016", "frm": "in-pr", "to": "done", "why": "merged; full suite passes (427 tests)"}
