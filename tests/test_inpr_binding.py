@@ -7,13 +7,14 @@ with `git ls-remote` through hostcli, to be absent or the same commit. Outside
 a git project `in-pr` behaves as before.
 """
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
 from unittest import mock
 
 import doubles
-from helpers import ProjectTest
+from helpers import TEMPLATE_ORIGIN, ProjectTest, template_project
 
 from yanf import frontmatter, hostcli, lifecycle
 from yanf.artifacts import Repo
@@ -32,27 +33,66 @@ class RecordingClock:
         self.sleeps.append(seconds)
 
 
-class InPrBindingTest(ProjectTest):
+_BUILDING = []  # the test whose setUp is building its class's fixture
+
+
+def build_class_fixture(path):
+    """Build the class's starting state once, in the template dir `path`, with the yanf commands
+    and checks its setUp ran per test before (`build_fixture`), as the test that asked for it."""
+    test = _BUILDING[-1]
+    own, test.tmp = test.tmp, template_project(path)
+    test.tmp.mkdir()
+    try:
+        test.build_fixture(path)
+    finally:
+        test.tmp = own
+
+
+class CachedFixtureTest(ProjectTest):
+    """Each test gets its own copy of a starting state built once for its class (PRD R6)."""
+
+    init = False  # the copy brings its own initialized project
+
     def setUp(self):
         super().setUp()
+        _BUILDING.append(self)
+        try:
+            self.use_template(build_class_fixture)
+        finally:
+            _BUILDING.pop()
+
+    def build_fixture(self, path):
+        raise NotImplementedError
+
+
+class InPrBindingTest(CachedFixtureTest):
+    def build_fixture(self, path):
+        """A verified T-001 with a PASS for its tip, in a git project whose `origin` (a bare repo
+        beside it, copied per test as `<tmp>-origin.git`) doesn't have the branch yet."""
+        self.ok("init")
         self.set_feedback('test = "true"')
         self.approved_prd()
         self.ok("new", "epic", "login")
         self.ok("new", "task", "login", "Model")
         self.fill_task("T-001", "login")
-        self.bare = self.tmp.parent / (self.tmp.name + "-origin.git")
-        self.addCleanup(shutil.rmtree, self.bare, True)
+        self.bare = Path(path) / TEMPLATE_ORIGIN
         subprocess.run(["git", "init", "-q", "--bare", str(self.bare)], check=True)
         self.g("init", "-q", "-b", "main")
         self.g("add", "-A")
         self.g("commit", "-q", "-m", "start")
         self.g("remote", "add", "origin", str(self.bare))
         self.wt = Path(self.ok("start", "T-001")["worktree"])
-        self.updates = self.tmp / ".yanf/epics/login/updates/T-001"
+        type(self).wt_rel = os.path.relpath(self.wt.resolve(), self.tmp.resolve())
         self.commit_in_worktree("work.txt")
         self.ok("check", "--task", "T-001")
         self.ok("advance", "T-001", "in-verify")
         self.ok("review", "record", "T-001", "--verdict", "PASS")
+
+    def setUp(self):
+        super().setUp()
+        self.bare = self.origin
+        self.wt = self.tmp / self.wt_rel
+        self.updates = self.tmp / ".yanf/epics/login/updates/T-001"
         self.verified = self.tip()
         self.assertEqual(self.report()["commit"], self.verified)
 
@@ -235,42 +275,53 @@ class InPrBindingTest(ProjectTest):
         self.g("push", "-q", str(self.bare), f"main:refs/x/{REF}")
         self.ok("advance", "T-001", "in-pr")
 
-    def test_ls_remote_unreachable_refuses(self):
-        self.hosts.script("git", ["ls-remote"], stderr="fatal: unable to access: Could not resolve host: x\n",
-                          code=128)
-        msg = self.refused("unreachable")
-        self.assertIn("Could not resolve host", msg)
-        self.assertEqual(len(self.ls_remotes()), 1)
+    def forget_host_calls(self):
+        """Start the doubles' call log and the clock's sleeps afresh, for the next subTest."""
+        (self.hosts.dir / doubles.LOG).write_bytes(b"")
+        self.clock.sleeps.clear()
 
-    def test_ls_remote_auth_refuses(self):
-        self.hosts.script("git", ["ls-remote"], stderr="remote: HTTP 401\n", code=128)
-        self.refused("auth")
+    def test_ls_remote_failures_refuse(self):
+        """Each way `git ls-remote` on origin fails refuses in-pr with its own code, writing nothing.
 
-    def test_ls_remote_rate_limited_refuses_after_retries(self):
-        self.hosts.script("git", ["ls-remote"], stderr="error: 429 Too Many Requests\n", code=128)
-        self.refused("rate-limited")
-        self.assertEqual(self.clock.sleeps, list(hostcli.BACKOFF))
-        self.assertEqual(len(self.ls_remotes()), len(hostcli.BACKOFF) + 1)
-
-    def test_ls_remote_other_failure_is_git(self):
-        self.hosts.script("git", ["ls-remote"], stderr="fatal: '/nowhere' does not appear to be a git repository\n",
-                          code=128)
-        self.refused("git")
-
-    def test_ls_remote_output_that_is_not_a_sha_is_git(self):
-        self.hosts.script("git", ["ls-remote"], stdout=f"nonsense\t{REF}\n")
-        self.refused("git")
+        Merged from six tests (T-028). Each subTest, named by `old` (the test it was), scripts
+        ls-remote afresh and starts with an empty call log; a refusal leaves the task in-verify."""
+        with self.subTest(old="test_ls_remote_unreachable_refuses"):
+            self.forget_host_calls()
+            self.hosts.script("git", ["ls-remote"], stderr="fatal: unable to access: Could not resolve host: x\n",
+                              code=128)
+            msg = self.refused("unreachable")
+            self.assertIn("Could not resolve host", msg)
+            self.assertEqual(len(self.ls_remotes()), 1)
+        with self.subTest(old="test_ls_remote_auth_refuses"):
+            self.forget_host_calls()
+            self.hosts.script("git", ["ls-remote"], stderr="remote: HTTP 401\n", code=128)
+            self.refused("auth")
+        with self.subTest(old="test_ls_remote_rate_limited_refuses_after_retries"):
+            self.forget_host_calls()
+            self.hosts.script("git", ["ls-remote"], stderr="error: 429 Too Many Requests\n", code=128)
+            self.refused("rate-limited")
+            self.assertEqual(self.clock.sleeps, list(hostcli.BACKOFF))
+            self.assertEqual(len(self.ls_remotes()), len(hostcli.BACKOFF) + 1)
+        with self.subTest(old="test_ls_remote_other_failure_is_git"):
+            self.forget_host_calls()
+            self.hosts.script("git", ["ls-remote"],
+                              stderr="fatal: '/nowhere' does not appear to be a git repository\n", code=128)
+            self.refused("git")
+        with self.subTest(old="test_ls_remote_output_that_is_not_a_sha_is_git"):
+            self.forget_host_calls()
+            self.hosts.script("git", ["ls-remote"], stdout=f"nonsense\t{REF}\n")
+            self.refused("git")
+        with self.subTest(old="test_ls_remote_with_two_lines_for_the_exact_ref_is_git"):
+            # Taking the first would pass: it is the verified commit.
+            self.forget_host_calls()
+            self.hosts.script("git", ["ls-remote"], stdout=f"{self.verified}\t{REF}\n{'b' * 40}\t{REF}\n")
+            self.refused("git")
 
     def test_get_url_failing_other_than_no_such_remote_is_git(self):
         self.hosts.script("git", ["remote", "get-url", "origin"],
                           stderr="fatal: bad config line 1 in file .git/config\n", code=128)
         self.refused("git")
         self.assertEqual(self.ls_remotes(), [])
-
-    def test_ls_remote_with_two_lines_for_the_exact_ref_is_git(self):
-        # Taking the first would pass: it is the verified commit.
-        self.hosts.script("git", ["ls-remote"], stdout=f"{self.verified}\t{REF}\n{'b' * 40}\t{REF}\n")
-        self.refused("git")
 
     def test_origin_is_read_where_forge_open_pushes_from(self):
         real = hostcli.run
@@ -335,11 +386,11 @@ class InPrBindingTest(ProjectTest):
         self.assertEqual(len(self.ls_remotes()), n)
 
 
-class InPrNoGitTest(ProjectTest):
+class InPrNoGitTest(CachedFixtureTest):
     """Outside a git project `in-pr` needs only a PASS, as before."""
 
-    def setUp(self):
-        super().setUp()
+    def build_fixture(self, path):
+        self.ok("init")
         self.set_feedback('test = "true"')
         self.approved_prd()
         self.ok("new", "epic", "login")
@@ -348,6 +399,9 @@ class InPrNoGitTest(ProjectTest):
         self.ok("advance", "T-001", "in-progress")
         self.ok("check", "--task", "T-001")
         self.ok("advance", "T-001", "in-verify")
+
+    def setUp(self):
+        super().setUp()
         self.hosts = doubles.install(self)
 
     def test_pass_with_null_commit_advances(self):
