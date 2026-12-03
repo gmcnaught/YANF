@@ -95,3 +95,6 @@
 {"ts": "2026-12-03T00:14:04Z", "actor": "Claude", "event": "advance", "ref": "T-007", "frm": "in-progress", "to": "in-verify", "why": null}
 {"ts": "2026-12-03T00:18:25Z", "actor": "Claude", "event": "review", "ref": "T-007", "result": "PASS"}
 {"ts": "2026-12-03T00:19:22Z", "actor": "Claude", "event": "advance", "ref": "T-008", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-03T00:21:57Z", "actor": "Claude", "event": "advance", "ref": "T-007", "frm": "in-verify", "to": "in-pr", "why": "merged locally into claude/pensive-tesla-1bkdrq on the owner's chat word (no forge yet)"}
+{"ts": "2026-12-03T00:21:57Z", "actor": "Claude", "event": "advance", "ref": "T-007", "frm": "in-pr", "to": "done", "why": "merged into claude/pensive-tesla-1bkdrq; owner said 'merge T-007' in chat"}
+{"ts": "2026-12-03T00:21:58Z", "actor": "Claude", "event": "new", "ref": "I-011", "type": "intake"}
