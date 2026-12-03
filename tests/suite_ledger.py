@@ -396,6 +396,27 @@ class Recorder:
         wrapper.__wrapped__ = orig
         return wrapper
 
+    def wrap_helpers(self, suite, stack):
+        """Record the call sites of the test classes' own assert*/fail helpers (assertBash,
+        assert_no_sentinel, ...), so `self.assert_x()` in a test counts as a call that ran."""
+        rec, seen = self, set()
+        for test in _tests(suite):
+            for cls in type(test).__mro__:
+                if cls in seen or cls is unittest.TestCase or not issubclass(cls, unittest.TestCase):
+                    continue
+                seen.add(cls)
+                for name, fn in list(vars(cls).items()):
+                    if not (name.startswith("assert") or name == "fail") or not isinstance(fn, types.FunctionType):
+                        continue
+
+                    def helper(*args, _name=name, _fn=fn, **kwargs):
+                        rec._site(sys._getframe(1), _name)
+                        return _fn(*args, **kwargs)
+
+                    helper.__wrapped__ = fn
+                    setattr(cls, name, helper)
+                    stack.callback(setattr, cls, name, fn)
+
     def installed(self, hooks=None):
         stack = contextlib.ExitStack()
         rec = self
@@ -555,8 +576,9 @@ def record(root):
     from yanf import hooks  # noqa: E402 - from root's plugins, after the path is set
 
     rec = Recorder(Normaliser.for_run(root), tests)
-    with rec.installed(hooks):
+    with rec.installed(hooks) as stack:
         suite = unittest.TestLoader().discover(start_dir=str(tests), top_level_dir=str(tests))
+        rec.wrap_helpers(suite, stack)
         ids = sorted(_ids(suite))
         result = unittest.TestResult()
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -571,12 +593,16 @@ def record(root):
     return ids, ledger, sorted(rec.sites)
 
 
-def _ids(suite):
+def _tests(suite):
     for t in suite:
         if isinstance(t, unittest.TestSuite):
-            yield from _ids(t)
+            yield from _tests(t)
         else:
-            yield t.id()
+            yield t
+
+
+def _ids(suite):
+    return (t.id() for t in _tests(suite))
 
 
 def _test_id(t):
@@ -961,27 +987,29 @@ def compare(base, cur, lines, norm=None, stray=False):
         d = base.ledger.defs.get(tid)
         if d:
             mapped_defs.add(d)
-    by_src_base, by_src_cur = collections.Counter(), collections.Counter()
-    for (loc, src), n in base.asserts.items():
-        by_src_base[src] += n
-    for (loc, src), n in cur.asserts.items():
-        by_src_cur[src] += n
-    for src in sorted(by_src_base):
-        deficit = by_src_base[src] - by_src_cur.get(src, 0)
-        if deficit <= 0:
-            continue
-        allowed = 0
-        for (loc, s), n in base.asserts.items():
-            if s != src:
+    # Calls that ran (an assert left in code nothing runs doesn't count), and, so a failure-path
+    # check like `self.fail(...)` can't be deleted unseen, all calls in the source as well.
+    reported = set()
+    for kind, b, c in (("", base.asserts, cur.asserts),
+                       (" from the source", base.asserts + base.dead, cur.asserts + cur.dead)):
+        by_src_base, by_src_cur = collections.Counter(), collections.Counter()
+        for (loc, src), n in b.items():
+            by_src_base[src] += n
+        for (loc, src), n in c.items():
+            by_src_cur[src] += n
+        for src in sorted(by_src_base):
+            deficit = by_src_base[src] - by_src_cur.get(src, 0)
+            if deficit <= 0 or src in reported:
                 continue
-            if _in_mapped_test(loc, mapped_defs) or (loc, s) in helper_sites:
-                allowed += n
-        if deficit > allowed:
-            locs = sorted(loc for (loc, s) in base.asserts if s == src)
-            findings.append(f"rule 3: {src} lost {deficit - allowed} of {by_src_base[src]} "
-                            f"(in {', '.join(locs)}) outside mapped tests")
+            allowed = sum(n for (loc, s), n in b.items() if s == src
+                          and (_in_mapped_test(loc, mapped_defs) or (loc, s) in helper_sites))
+            if deficit > allowed:
+                reported.add(src)
+                locs = sorted(loc for (loc, s) in b if s == src)
+                findings.append(f"rule 3: {src} lost {deficit - allowed} of {by_src_base[src]}{kind} "
+                                f"(in {', '.join(locs)}) outside mapped tests")
     for ln in helpers:
-        if (ln.loc, ln.source) not in base.asserts:
+        if (ln.loc, ln.source) not in base.asserts + base.dead:
             findings.append(f"rule 3: {ln.where}: {ln.loc} has no baseline assert {ln.source}")
         if ln.tgt in cur_ids and not any(e[3] == ln.source for _, c in cur_cases_by_test[ln.tgt]
                                          for e in c.entries | c.fixture):

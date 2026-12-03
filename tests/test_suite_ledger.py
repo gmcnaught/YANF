@@ -456,23 +456,41 @@ class EvasionTest(unittest.TestCase):
             class D(unittest.TestCase):
                 def unused(self):
                     self.assertEqual(1, 1)  # the original, left in a method nothing calls
+                def assert_one(self, x):
+                    if x != 1:
+                        self.fail("not one")
                 def test_x(self):
                     self.assertIn(1,
                                   [1])
+                    self.assert_one(1)
         """))
         spec = importlib.util.spec_from_file_location("test_dead", d / "test_dead.py")
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         rec = sl.Recorder(N, d)
-        with rec.installed():
-            unittest.TestSuite([mod.D("test_x")]).run(unittest.TestResult())
+        suite = unittest.TestSuite([mod.D("test_x")])
+        with rec.installed() as stack:
+            rec.wrap_helpers(suite, stack)
+            suite.run(unittest.TestResult())
+        self.assertNotIn("helper", repr(mod.D.assert_one))  # restored
         live, dead = sl.live_asserts(d, rec.sites)
-        self.assertEqual(live, collections.Counter({("test_dead.py::D.test_x", "self.assertIn(1, [1])"): 1}))
-        self.assertEqual(dead, collections.Counter({("test_dead.py::D.unused", "self.assertEqual(1, 1)"): 1}))
-        base = snap([mod.D("test_x").id()], {}, asserts={("test_dead.py::D.test_x", "self.assertEqual(1, 1)"): 1})
-        found = run_check(base, snap(base.ids, {}, asserts=live))
-        self.assertEqual(found, ["rule 3: self.assertEqual(1, 1) lost 1 of 1 (in test_dead.py::D.test_x) "
-                                 "outside mapped tests"])
+        self.assertEqual(live, collections.Counter({("test_dead.py::D.test_x", "self.assertIn(1, [1])"): 1,
+                                                    ("test_dead.py::D.test_x", "self.assert_one(1)"): 1}))
+        self.assertEqual(dead, collections.Counter({("test_dead.py::D.unused", "self.assertEqual(1, 1)"): 1,
+                                                    ("test_dead.py::D.assert_one", "self.fail('not one')"): 1}))
+        orig = ("test_dead.py::D.test_x", "self.assertEqual(1, 1)")
+        base = snap([mod.D("test_x").id()], {}, asserts={orig: 1})
+        moved = snap(base.ids, {}, asserts=live)
+        moved.dead = dead
+        self.assertEqual(run_check(base, moved), ["rule 3: self.assertEqual(1, 1) lost 1 of 1 (in test_dead.py::D.test_x) "
+                                                  "outside mapped tests"])
+        # A failure-path check that never runs still can't be deleted unseen.
+        guard = ("test_dead.py::D.assert_one", "self.fail('not one')")
+        base = snap(base.ids, {}, asserts=live)
+        base.dead = collections.Counter({guard: 1})
+        self.assertEqual(run_check(base, snap(base.ids, {}, asserts=live)),
+                         ["rule 3: self.fail('not one') lost 1 of 1 from the source (in test_dead.py::D.assert_one) "
+                          "outside mapped tests"])
 
     def test_ev4_every_r11_test_is_kept(self):
         ids = ["test_verify_binding.VerifyBindingNoGitTest.test_x", "test_inpr_binding.InPrNoGitTest.test_y",
