@@ -87,3 +87,4 @@
 {"ts": "2026-12-03T00:02:09Z", "actor": "Claude", "event": "review", "ref": "T-007", "result": "FAIL"}
 {"ts": "2026-12-03T00:02:09Z", "actor": "Claude", "event": "advance", "ref": "T-007", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
 {"ts": "2026-12-03T00:02:29Z", "actor": "Claude", "event": "new", "ref": "I-010", "type": "intake"}
+{"ts": "2026-12-03T00:04:13Z", "actor": "Claude", "event": "advance", "ref": "T-008", "frm": "in-progress", "to": "in-verify", "why": null}

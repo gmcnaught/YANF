@@ -1,8 +1,8 @@
 {
   "suite": "default",
-  "ran_at": "2026-12-03T00:00:59Z",
-  "ok": false,
-  "total_seconds": 97.62,
+  "ran_at": "2026-12-03T00:06:14Z",
+  "ok": true,
+  "total_seconds": 111.39,
   "budget_seconds": 120,
   "over_budget": false,
   "checks": [
@@ -11,44 +11,21 @@
       "command": "python3 plugins/yanf/bin/yanf validate",
       "ok": true,
       "exit_code": 0,
-      "seconds": 0.1
+      "seconds": 0.11
     },
     {
       "name": "components",
       "command": "python3 plugins/yanf/bin/yanf components",
       "ok": true,
       "exit_code": 0,
-      "seconds": 0.08
+      "seconds": 0.11
     },
     {
       "name": "test",
       "command": "python3 -m unittest discover -s tests",
-      "ok": false,
-      "exit_code": 1,
-      "seconds": 97.44,
-      "summary": [
-        "FAIL: test_no_merge_or_push_method (test_forge_drivers.NoMergeNoPushTest.test_no_merge_or_push_method) (file='restack.py', name='_merge')",
-        "Traceback (most recent call last):",
-        "self.assertNotRegex(node.name.lower(), \"merge|push\")",
-        "AssertionError: Regex matched: 'merge' matches 'merge|push' in '_merge'",
-        "FAILED (failures=1)"
-      ],
-      "tail": [
-        "..........................................................F................................................................................................................................................................................................................................................................................................",
-        "======================================================================",
-        "FAIL: test_no_merge_or_push_method (test_forge_drivers.NoMergeNoPushTest.test_no_merge_or_push_method) (file='restack.py', name='_merge')",
-        "----------------------------------------------------------------------",
-        "Traceback (most recent call last):",
-        "  File \"/home/user/yanf/.yanf/worktrees/T-008/tests/test_forge_drivers.py\", line 501, in test_no_merge_or_push_method",
-        "    self.assertNotRegex(node.name.lower(), \"merge|push\")",
-        "    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
-        "AssertionError: Regex matched: 'merge' matches 'merge|push' in '_merge'",
-        "",
-        "----------------------------------------------------------------------",
-        "Ran 347 tests in 97.226s",
-        "",
-        "FAILED (failures=1)"
-      ]
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 111.17
     }
   ],
   "cwd": "/home/user/yanf/.yanf/worktrees/T-008"
