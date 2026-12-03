@@ -220,7 +220,11 @@ R11. **Kept explicit and un-merged.** These stay separate tests with all
   their cases:
   - the push, config and evidence case tables (`DENIED_PUSH`, `DENIED`,
     `ALLOWED` and the like);
-  - the fail-closed tests and the no-git/no-subprocess tests;
+  - the fail-closed tests and the no-git/no-subprocess tests. "Fail-closed
+    tests" means the hook's fail-closed classes (`FailClosedTest`,
+    `FailClosedConfigTest` and their subclasses), not every test of a
+    refusal on a git failure; those may merge into subTests within R2 and R3
+    (owner's ruling in chat, 2026-12-03: "R11 hooks only");
   - the real-git oracle (`OracleTest`);
   - the e2e tests (`test_e2e_fixture`, `tests/e2e`).
   Rules that read `agent_type` (`_gate_approve_violation`, `_edit`'s role
