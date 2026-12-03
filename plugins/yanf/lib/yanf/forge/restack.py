@@ -339,11 +339,11 @@ def _tree_of(cwd, commit):
 def _expected_tree(cwd, a, b):
     """(tree, clean): what a plain merge of a and b gives, computed without
     touching the worktree."""
-    tree, conflicted = _expected_merge(cwd, a, b)
+    tree, conflicted = _plain_result(cwd, a, b)
     return tree, not conflicted
 
 
-def _expected_merge(cwd, a, b):
+def _plain_result(cwd, a, b):
     """(tree, conflicted paths) of a plain merge of a and b, from git itself
     (`git merge-tree`); the tree holds conflict markers where it conflicts."""
     r = hostcli.run(["git", "merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", a, b],
@@ -410,7 +410,7 @@ def _local_commit_problem(path, commit, onto_ref, resolving):
         return "it isn't a merge"
     if not _is_ancestor(path, parents[1], onto_ref):
         return "it merges something that isn't on the base it is stacked on"
-    tree, conflicted = _expected_merge(path, *parents)
+    tree, conflicted = _plain_result(path, *parents)
     if not conflicted:
         return None if tree == _tree_of(path, commit) else "it changes more than the merge itself"
     if not resolving:
