@@ -44,7 +44,7 @@ class HookTest(ProjectTest):
         self.assertEqual(self.bash("yanf advance T-001 in-progress"), "allow")
 
     def test_git_push_rules(self):
-        self.assertEqual(self.bash("git push -u origin yanf/login/T-001"), "allow")
+        self.assertEqual(self.bash("git push -u origin yanf/login/T-001"), "deny")  # no explicit :dst
         self.assertEqual(self.bash("git status && git push origin main"), "deny")
         self.assertEqual(self.bash("git push origin HEAD:refs/heads/master"), "deny")
         self.assertEqual(self.bash("git push --force origin yanf/login/T-001"), "deny")

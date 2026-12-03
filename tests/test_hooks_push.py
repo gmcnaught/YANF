@@ -1,0 +1,441 @@
+"""The push hook: one allowed push form, every git invocation found, fail closed.
+
+Every case runs through `hooks.handle` in a project whose base branch is
+`develop`, as the main conversation and as the implementer, with the same
+decision for both. The oracle test checks against git itself that each denied
+push it can run would really update `main` or `develop`.
+"""
+
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import test_hooks
+from helpers import ProjectTest
+
+from yanf import hooks
+
+IMPL = test_hooks.IMPL
+FORM = "refs/heads/<task-branch>:refs/heads/<task-branch>"
+
+ALLOWED = [
+    "git push origin refs/heads/yanf/login/T-001:refs/heads/yanf/login/T-001",
+    "git push -u origin HEAD:yanf/login/T-001",
+    "git -C /x push -n --porcelain origin a:refs/heads/a",
+    "git push --no-follow-tags --no-recurse-submodules -q origin a:a b:b",
+    # Branch names containing `push` aren't the word push.
+    "git push origin refs/heads/yanf/guardrails-push-verify/T-013:refs/heads/yanf/guardrails-push-verify/T-013",
+    "git -C wt diff yanf/guardrails-push-verify/T-013...HEAD",
+    "git log yanf/a-push-b",
+    "git config push.negotiate true",
+    # The fallback doesn't fire.
+    'git commit -m "fix the git push hook"',
+    'git tag -a v1 -m "push rules"',
+    "git log --oneline",
+    "echo push; git status",
+    "ls",
+    # Ordinary shapes around the allowed form.
+    "git push origin a:a 2>&1",
+    "git push origin a:a > /tmp/out.txt",
+    "cd wt && git push --set-upstream origin a:a",
+    "git status && git push origin a:a; echo done",
+    "git -C /x -C y push -v --dry-run --quiet --verbose origin a:a",
+    "git pu''sh origin a:a",
+    "git push origin 'a:a'",
+    "git push origin a:a \\\n  b:b",
+    'git commit -am "push it" && git commit --message="push" && git commit -m"push"',
+    "git tag --message 'push' v2",
+    "git status # it's fine\ngit log",
+    "cat <<'EOF'\nit's text\nEOF\ngit status",
+    "grep -n push docs/cli.md",
+    "echo git",
+]
+
+DENIED_PUSH = {
+    "destinations": [
+        "git push origin heads/main",
+        "git push origin HEAD:heads/main",
+        "git push origin x:heads/develop",
+        "git push origin HEAD",
+        "git push origin @",
+        "git push",
+        "git push origin",
+        "git push -u origin yanf/login/T-001",
+        "git push origin :",
+        "git push origin :yanf/login/T-001",
+        "git push origin 'refs/heads/*:refs/heads/*'",
+        "git push origin +a:a",
+        "git push origin a:HEAD",
+    ],
+    "options": [
+        "git push -uf origin a:a",
+        "git push --mirr origin",
+        "git push --al origin",
+        "git push --branches origin",
+        "git push -o merge_request.merge_when_pipeline_succeeds origin a:a",
+        "git push -ofoo origin a:a",
+        "git push --push-option=x origin a:a",
+        "git push -uv origin a:a",
+        "git push --tags origin a:a",
+        "git push --receive-pack=x origin a:a",
+        "git push --delete origin a:a",
+        "git push -d origin a:a",
+        "git push --no-verify origin a:a",
+        "git push --repo=origin origin a:a",
+        "git push --exec=x origin a:a",
+    ],
+    "config": [
+        "git -c push.negotiate=true push origin a:a",
+    ],
+    "bad input": [
+        'git push origin "x:main',
+        'echo "x; git push origin main',
+    ],
+    "global options": [
+        "git -c push.pushOption=x push origin a:a",
+        "git --config-env=push.pushOption=V push origin a:a",
+        "git --git-dir .git push origin a:a",
+        "git --work-tree . push origin a:a",
+        "git --namespace n push origin a:a",
+    ],
+    "detection": [
+        "true & git push origin main",
+        "env git push origin main",
+        "command git push origin main",
+        "nice git push origin main",
+        "echo x | xargs git push origin main",
+        "echo $(git push origin main)",
+        "echo `git push origin main`",
+        "{ git push origin main; }",
+        "(cd /tmp && git push origin main)",
+        "git status |& git push origin main",
+    ],
+    # Beyond the PRD's list: forms that look allowed but that the shell changes.
+    "shell": [
+        "echo main | xargs git push origin a:a",
+        "GIT_TRACE=1 git push origin a:a",
+        "export x=main; git push origin a:$x",
+        "git push origin a:ma{i,}n",
+        "git push origin a:ma?n",
+        "shopt -s extglob; git push origin a:+(main)",
+        "git() { command git -c push.pushOption=x \"$@\"; }; git push origin a:a",
+        "alias git='git -c push.pushOption=x'\ngit push origin a:a",
+        "PATH=/tmp/fake:$PATH; git push origin a:a",
+        "git push origin a:\\main",
+        "git push origin a:\\\nmain",
+        "git push origin a:'main'",
+        "GIT push origin main",
+        "git PUSH origin a:a",
+        "/usr/bin/git push origin main",
+        "git -- push origin a:a",
+        "git -C push origin a:a",
+        'git commit -m "$(git push origin main)"',
+        "sh -c \"echo \\\"$(sh -c \" git push origin a:\\$x \")\\\"\"",
+        "echo $'\\'' ; git push origin main ; echo $'\\''",
+        "git commit -m #'\ngit push origin main\n# '",
+    ],
+}
+
+DENIED_FALLBACK = [
+    "sh -c 'git push origin a:a'",
+    'bash -c "git push origin main"',
+    'eval "git push origin main"',
+    "g=git; $g push origin main",
+    "git rebase --exec 'git push origin main' develop",
+    "git status; echo push",
+    'grep -n "git push" docs/cli.md',
+    'yanf review record T-001 --verdict FAIL --summary "git push is denied"',
+    'yanf advance T-001 blocked --why "git push needs a person"',
+    # Beyond the PRD's list.
+    "git status; echo pu''sh",
+    "git commit -mpush; sh -c 'git push origin main'",
+    "git commit -m x\nsh <<EOF\ngit push origin a:\\$x\nEOF",
+    "git submodule foreach 'git push origin a:a'",
+    "git log --grep push",
+    "git status; echo Push",
+]
+
+DENIED = [c for cases in DENIED_PUSH.values() for c in cases] + DENIED_FALLBACK
+
+# Denied cases git can't run, or that don't reach `main` or `develop`, with why they're denied.
+ORACLE_SKIP = {
+    "git push origin :yanf/login/T-001": "deletes a task branch; denied because it has no source",
+    "git push origin +a:a": "force-pushes a task branch; denied for the `+`",
+    "git push origin a:HEAD": "creates refs/heads/HEAD on the remote, which breaks clones' `HEAD`",
+    "git push -uf origin a:a": "force-pushes a task branch; denied for the cluster and the force",
+    "git push -o merge_request.merge_when_pipeline_succeeds origin a:a":
+        "a local remote refuses push options; on GitLab this merges into the target branch",
+    "git push -ofoo origin a:a": "a local remote refuses push options",
+    "git push --push-option=x origin a:a": "a local remote refuses push options",
+    "git push -uv origin a:a": "a task branch; denied for the cluster",
+    "git push --tags origin a:a": "pushes every tag; denied for the option",
+    "git push --receive-pack=x origin a:a": "runs another program on the remote; git fails with no `x`",
+    "git push --exec=x origin a:a": "runs another program on the remote; git fails with no `x`",
+    "git push --delete origin a:a": "git refuses a refspec with --delete; denied for the option",
+    "git push -d origin a:a": "git refuses a refspec with -d; denied for the option",
+    "git push --no-verify origin a:a": "skips the pre-push hook; denied for the option",
+    "git push --repo=origin origin a:a": "a task branch; denied for the option",
+    "git -c push.negotiate=true push origin a:a": "a task branch; denied for the global `-c`",
+    'git push origin "x:main': "unbalanced quote: the shell runs nothing",
+    'echo "x; git push origin main': "unbalanced quote: the shell runs nothing",
+    "git -c push.pushOption=x push origin a:a": "a local remote refuses push options",
+    "git --config-env=push.pushOption=V push origin a:a": "a task branch; denied for the global option",
+    "git --git-dir .git push origin a:a": "a task branch; denied for the global option",
+    "git --work-tree . push origin a:a": "a task branch; denied for the global option",
+    "git --namespace n push origin a:a": "a task branch; denied for the global option",
+    "sh -c 'git push origin a:a'": "a task branch; denied because the hook can't check a push in a string",
+    "git status; echo push": "no push: the fallback denies the word",
+    'grep -n "git push" docs/cli.md': "no push: the fallback denies the word",
+    "git log --grep push": "no push: the fallback denies the word",
+    'yanf review record T-001 --verdict FAIL --summary "git push is denied"': "no push: text that mentions one",
+    'yanf advance T-001 blocked --why "git push needs a person"': "no push: text that mentions one",
+    "git status; echo pu''sh": "no push: the fallback denies the word",
+    "git status; echo Push": "no push: the fallback denies the word",
+    "GIT_TRACE=1 git push origin a:a": "a task branch; denied because something comes before `git`",
+    "git push origin a:ma?n": "updates main only if a file `a:main` exists, which the oracle doesn't create",
+    "shopt -s extglob; git push origin a:+(main)": "updates main only if a file `a:main` exists",
+    "git() { command git -c push.pushOption=x \"$@\"; }; git push origin a:a": "a local remote refuses push options",
+    "alias git='git -c push.pushOption=x'\ngit push origin a:a": "aliases are off in a non-interactive shell",
+    "PATH=/tmp/fake:$PATH; git push origin a:a": "needs a fake git on that path",
+    "git push origin a:\\main": "git refuses a backslash in a ref name",
+    "GIT push origin main": "only a case-insensitive file system runs `GIT`",
+    "git PUSH origin a:a": "only a case-insensitive file system runs `git PUSH`",
+    "/usr/bin/git push origin main": "git may live elsewhere; the same push as `git push origin main`",
+    "git -- push origin a:a": "git treats `--` as an unknown command",
+    "git -C push origin a:a": "`-C push` changes into a missing directory",
+    "git commit -m x\nsh <<EOF\ngit push origin a:\\$x\nEOF": "commits first; needs `x` exported as main",
+    "sh -c \"echo \\\"$(sh -c \" git push origin a:\\$x \")\\\"\"": "needs `x` exported as main",
+    'git commit -m "$(git push origin main)"': "the push's output becomes the commit message",
+    "git submodule foreach 'git push origin a:a'": "no submodules in the oracle's repository",
+}
+
+
+class PushHookCase(ProjectTest):
+    """HookTest's project with base_branch = "develop"; its helpers are borrowed, not inherited."""
+
+    pre = test_hooks.HookTest.pre
+    bash = test_hooks.HookTest.bash
+
+    def setUp(self):
+        super().setUp()
+        self.set_feedback('test = "true"')
+        cfg = self.tmp / "yanf.toml"
+        cfg.write_text(cfg.read_text() + '\n[git]\nbase = "develop"\n')
+        self.approved_prd()
+        self.ok("new", "epic", "login")
+        self.ok("new", "task", "login", "Model", "--scope", "src/models/**,tests/*.py")
+        self.fill_task("T-001", "login")
+
+    def run_bash(self, command, agent=None):
+        payload = {"hook_event_name": "PreToolUse", "cwd": str(self.tmp), "tool_name": "Bash",
+                   "tool_input": {"command": command}}
+        if agent:
+            payload["agent_type"] = agent
+        out, code = hooks.handle("pre-tool-use", payload)
+        self.assertEqual(code, 0)
+        if not out:
+            return "allow", ""
+        spec = out["hookSpecificOutput"]
+        return spec["permissionDecision"], spec["permissionDecisionReason"]
+
+    def decide(self, command):
+        """The decision and reason, after checking both callers agree."""
+        main = self.run_bash(command)
+        sub = self.run_bash(command, IMPL)
+        self.assertEqual(main, sub, command)
+        return main
+
+    @property
+    def errors_log(self):
+        return self.tmp / ".yanf" / "cache" / "hook-errors.log"
+
+
+class AllowListTest(PushHookCase):
+    def test_base_branch_is_develop(self):
+        from yanf.config import Config
+        self.assertEqual(Config.load(self.tmp).base_branch, "develop")
+
+    def test_allowed(self):
+        for command in ALLOWED:
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command), ("allow", ""))
+
+    def test_denied_pushes_show_the_allowed_form(self):
+        for group, cases in DENIED_PUSH.items():
+            for command in cases:
+                with self.subTest(group=group, command=command):
+                    decision, reason = self.decide(command)
+                    self.assertEqual(decision, "deny")
+                    self.assertIn(FORM, reason)
+                    self.assertIn("yanf forge open", reason)
+
+    def test_fallback_denies_and_says_how_to_get_around_it(self):
+        for command in DENIED_FALLBACK:
+            with self.subTest(command=command):
+                decision, reason = self.decide(command)
+                self.assertEqual(decision, "deny")
+                self.assertIn("Grep tool", reason)
+                self.assertIn("git commit -F", reason)
+                self.assertIn("rephrase", reason)
+                self.assertIn(FORM, reason)
+
+    def test_dash_c_reason_gives_the_config_route(self):
+        _, reason = self.decide("git -c push.negotiate=true push origin a:a")
+        self.assertIn("git config push.negotiate true", reason)
+        self.assertIn(FORM, reason)
+        self.assertLess(reason.index("git config push.negotiate true"), reason.index(FORM))
+
+    def test_each_rule_is_named(self):
+        cases = {
+            "git push origin heads/main": "main",
+            "git push origin x:heads/develop": "develop",
+            "git push -u origin yanf/login/T-001": "`:<dst>`",
+            "git push -uf origin a:a": "`-uf`",
+            "git push origin +a:a": "`+`",
+            "git --git-dir .git push origin a:a": "`--git-dir`",
+            "env git push origin a:a": "`env`",
+            "git push origin a:$x": "expansion",
+        }
+        for command, needle in cases.items():
+            with self.subTest(command=command):
+                self.assertIn(needle, self.decide(command)[1])
+
+    def test_nul_byte_fails_closed(self):
+        decision, reason = self.decide("git push origin a:a\x00")
+        self.assertEqual(decision, "deny")
+        self.assertIn(".yanf/cache/hook-errors.log", reason)
+        self.assertIn("NUL", self.errors_log.read_text())
+
+    def test_finder_reports_each_invocation(self):
+        calls = hooks._git_invocations("env A=1 git -C /x -c k=v status -s; (git push origin a:a)")
+        self.assertEqual([(c.globals, c.subcommand, c.args) for c in calls],
+                         [(["-C", "/x", "-c", "k=v"], "status", ["-s"]), ([], "push", ["origin", "a:a"])])
+
+
+class FailClosedTest(PushHookCase):
+    def test_push_check_error_denies_git_commands_only(self):
+        with mock.patch.object(hooks, "_git_push_violation", side_effect=RuntimeError("boom")):
+            for command in ("git push origin a:a", "git status"):
+                with self.subTest(command=command):
+                    decision, reason = self.decide(command)
+                    self.assertEqual(decision, "deny")
+                    self.assertIn(".yanf/cache/hook-errors.log", reason)
+                    self.assertIn("git revert -m 1", reason)
+            self.assertEqual(self.decide("ls"), ("allow", ""))
+        log = self.errors_log.read_text()
+        self.assertIn("RuntimeError: boom", log)
+        self.assertEqual(log.count("Traceback"), 4)  # two commands, two callers
+
+    def test_other_rules_still_fail_open(self):
+        path = str(self.tmp / "src/app.py")
+        with mock.patch.object(hooks, "_edit", side_effect=RuntimeError("edit boom")):
+            self.assertEqual(self.pre("Edit", None, file_path=path, old_string="a", new_string="b"), "allow")
+        self.assertIn("RuntimeError: edit boom", self.errors_log.read_text())
+
+    def test_evidence_rules_still_apply(self):
+        self.assertEqual(self.decide("echo '{}' > .yanf/epics/login/updates/T-001/check.json")[0], "deny")
+        self.assertEqual(self.decide("git status > .yanf/epics/login/updates/T-001/check.json")[0], "deny")
+
+    def test_hook_runs_no_git(self):
+        expected = {c: "allow" for c in ALLOWED}
+        expected.update({c: "deny" for c in DENIED})
+        real = hooks._git_push_violation
+        calls = []
+
+        def boom(*a, **k):
+            calls.append(a)
+            raise FileNotFoundError("no git in the hook")
+
+        def watched(config, command):
+            before = len(calls)
+            try:
+                return real(config, command)
+            finally:
+                self.assertEqual(len(calls), before, f"the push check ran a subprocess for {command!r}")
+
+        with mock.patch("subprocess.run", side_effect=boom), mock.patch("subprocess.Popen", side_effect=boom), \
+                mock.patch.object(hooks, "_git_push_violation", watched):
+            for command, decision in expected.items():
+                with self.subTest(command=command):
+                    self.assertEqual(self.decide(command)[0], decision)
+
+
+def _git(cwd, *args, env=None):
+    p = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, env=env)
+    if p.returncode:
+        raise AssertionError(f"git {args}: {p.stderr}")
+    return p.stdout.strip()
+
+
+# Config a case needs so that git would update main: a refmap for a push with no `:dst`.
+ORACLE_CONFIG = {
+    "git push -u origin yanf/login/T-001": {"remote.origin.push": "refs/heads/yanf/login/T-001:refs/heads/main"},
+}
+# A porcelain line that updates main or develop (`echo $(…)` joins its fields with spaces).
+UPDATE = re.compile(r"\S*:refs/heads/(main|develop)\s+([0-9a-f]+\.\.\.?[0-9a-f]+|\[new branch\]|\[deleted\])")
+
+
+class OracleTest(unittest.TestCase):
+    """For each denied push git can run: git itself would update main or develop."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp(prefix="yanf-oracle-"))
+        cls.env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+                   "GIT_AUTHOR_NAME": "T", "GIT_AUTHOR_EMAIL": "t@example.com",
+                   "GIT_COMMITTER_NAME": "T", "GIT_COMMITTER_EMAIL": "t@example.com"}
+        for k in [k for k in cls.env if k.startswith("GIT_CONFIG_") and k not in ("GIT_CONFIG_GLOBAL",
+                                                                                  "GIT_CONFIG_NOSYSTEM")]:
+            del cls.env[k]
+        remote, work = cls.tmp / "remote.git", cls.tmp / "work"
+        _git(cls.tmp, "init", "-q", "--bare", "-b", "main", str(remote), env=cls.env)
+        _git(cls.tmp, "init", "-q", "-b", "main", str(work), env=cls.env)
+        _git(work, "commit", "-q", "--allow-empty", "-m", "base", env=cls.env)
+        _git(work, "remote", "add", "origin", str(remote), env=cls.env)
+        _git(work, "push", "-q", "origin", "main:main", "main:develop", env=cls.env)
+        _git(work, "fetch", "-q", "origin", env=cls.env)
+        _git(work, "branch", "-q", "-u", "origin/main", "main", env=cls.env)
+        _git(work, "commit", "-q", "--allow-empty", "-m", "agent work", env=cls.env)
+        _git(work, "branch", "-q", "-f", "develop", "HEAD~1", env=cls.env)  # behind: rebase onto it replays
+        for b in ("a", "b", "x", "yanf/login/T-001"):
+            _git(work, "branch", "-q", "-f", b, "HEAD", env=cls.env)
+        cls.work = work
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def run_case(self, command):
+        clone = self.tmp / f"case-{abs(hash(command))}"
+        shutil.copytree(self.work, clone, symlinks=True)
+        try:
+            env = dict(self.env)
+            extra = ORACLE_CONFIG.get(command, {})
+            env["GIT_CONFIG_COUNT"] = str(len(extra))
+            for i, (k, v) in enumerate(extra.items()):
+                env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = k, v
+            script = re.sub(r"(?<![\w./-])push(?![\w./-])", "push --dry-run --porcelain", command)
+            script = script.replace("/tmp", str(clone)).replace("/x", str(clone))
+            p = subprocess.run(["bash", "-c", script], cwd=clone, capture_output=True, text=True, env=env,
+                               stdin=subprocess.DEVNULL, timeout=30)
+            return p.stdout + p.stderr
+        finally:
+            shutil.rmtree(clone, ignore_errors=True)
+
+    def test_each_denied_push_git_accepts_reaches_a_protected_branch(self):
+        self.assertTrue(set(ORACLE_SKIP) <= set(DENIED), set(ORACLE_SKIP) - set(DENIED))
+        for command in DENIED:
+            if command in ORACLE_SKIP:
+                continue
+            with self.subTest(command=command):
+                out = self.run_case(command)
+                self.assertRegex(out, UPDATE, out)
+
+
+if __name__ == "__main__":
+    unittest.main()
