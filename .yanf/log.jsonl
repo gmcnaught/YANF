@@ -168,3 +168,6 @@
 {"ts": "2026-12-03T02:41:44Z", "actor": "Claude", "event": "gate-approve", "ref": "T-019", "by": "gmcnaught", "via": "chat", "quote": "approve T-013 T-016 T-017 T-018 T-019 T-020 T-021"}
 {"ts": "2026-12-03T02:41:44Z", "actor": "Claude", "event": "gate-approve", "ref": "T-020", "by": "gmcnaught", "via": "chat", "quote": "approve T-013 T-016 T-017 T-018 T-019 T-020 T-021"}
 {"ts": "2026-12-03T02:41:44Z", "actor": "Claude", "event": "gate-approve", "ref": "T-021", "by": "gmcnaught", "via": "chat", "quote": "approve T-013 T-016 T-017 T-018 T-019 T-020 T-021"}
+{"ts": "2026-12-03T02:41:50Z", "actor": "Claude", "event": "advance", "ref": "T-016", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-03T02:41:50Z", "actor": "Claude", "event": "advance", "ref": "epic/guardrails-push-verify", "frm": "open", "to": "in-progress", "why": "rollup from T-016"}
+{"ts": "2026-12-03T02:41:51Z", "actor": "Claude", "event": "advance", "ref": "T-018", "frm": "open", "to": "in-progress", "why": null}
