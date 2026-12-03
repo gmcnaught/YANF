@@ -350,3 +350,5 @@
 {"ts": "2026-12-03T21:44:26Z", "actor": "Claude", "event": "advance", "ref": "T-030", "frm": "in-progress", "to": "in-verify", "why": "Review fixes: template builds uncharged (counts identical alone/reverse/full), 15 recalibrated entries with limits pinned, __main__ ids normalised, install fails loudly; ledger 0 findings; yanf check PASS"}
 {"ts": "2026-12-03T21:45:30Z", "actor": "Claude", "event": "review", "ref": "T-031", "result": "FAIL"}
 {"ts": "2026-12-03T21:45:30Z", "actor": "Claude", "event": "advance", "ref": "T-031", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
+{"ts": "2026-12-03T21:47:37Z", "actor": "Claude", "event": "review", "ref": "T-030", "result": "FAIL"}
+{"ts": "2026-12-03T21:47:37Z", "actor": "Claude", "event": "advance", "ref": "T-030", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
