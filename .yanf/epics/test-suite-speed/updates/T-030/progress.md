@@ -51,3 +51,39 @@
   For the scope issue: widen `scope` to add the two files (one import
   line each), or limit the import test to modules that run subprocesses.
 - Nothing was committed. The worktree is unchanged.
+
+## 2026-12-03 (unblocked: owner "amend R9 20, extend T-030")
+- Did: built the guard in tests/helpers.py. Importing it wraps
+  `subprocess.Popen.__init__` (count only) and `unittest.TestCase.run`
+  (reset per test, `result.addFailure` on overflow). It installs once per
+  process (a sentinel on `TestCase`), and a test run nested inside another
+  test isn't charged to the outer one. It also handles `run()` without a
+  result. It has no switch. Added `SUBPROCESS_ALLOWANCE` with 17 entries;
+  each limit is about 10% over the measured count, rounded up to a multiple
+  of 10, and its reason names the count.
+  Added tests/test_subprocess_guard.py (13 tests): 101 starts fail with the
+  id, 101 and 100; a patched-in limit of 150 passes; exactly 100 passes;
+  setUp, cleanups and failed starts are counted; mocked `subprocess.run` and
+  `Popen` aren't; a nested test is counted on its own; a second import
+  reuses the guard; the table is frozen (FROZEN_ALLOWANCE pins its ids) with
+  at most 20 entries, limits over 100 and one-line reasons, and every entry
+  names a test that exists; every tests/test_*.py imports helpers. Added
+  one `import helpers  # noqa: F401` line each to test_hooks_gitconfig,
+  test_measure_tools and test_suite_ledger.
+- Evidence: discover passes (603 tests). Each of the 31 modules passes when
+  run alone. `suite_ledger.py check`: 0 findings. Coverage compare
+  against the base, captured in this worktree: lost 0. Against
+  tests/baseline it shows 2 lost items in config.main_worktree, from the
+  linked-worktree location; the base tests captured here lose the same 2.
+  `git diff 809bc6c -- plugins yanf.toml` is empty. Timing without the guard
+  (control checkout): 62.1s, 58.7s; with it: 60.0s, 63.2s, within noise. A
+  scratch test with 101 starts outside the suite fails with
+  "test_demo.Demo.test_101 started 101 subprocesses; limit 100 (see
+  SUBPROCESS_ALLOWANCE in tests/helpers.py)". `yanf check --task T-030`
+  PASS.
+- Decided: counts are per `self.id()` under `discover -s tests`. A template
+  built lazily in setUp is charged to the first test in its class. That
+  explains two of the 105 counts, and each reason says so.
+- Open for review: the guard's `addFailure` comes after the test's own
+  `stopTest`, so a verbose runner prints "ok" and then the failure. The
+  result is still unsuccessful.
