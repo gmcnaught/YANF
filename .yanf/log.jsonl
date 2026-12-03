@@ -238,3 +238,4 @@
 {"ts": "2026-12-03T15:12:20Z", "actor": "Claude", "event": "advance", "ref": "T-017", "frm": "in-progress", "to": "in-verify", "why": "principal findings fixed: --attr-source added and unknown global options denied; brace targets treated as wildcards; variable targets denied only for HOME-like vars, same-command assignments that could match, or substitutions; yanf check passes"}
 {"ts": "2026-12-03T15:13:05Z", "actor": "Claude", "event": "advance", "ref": "T-020", "frm": "in-verify", "to": "in-pr", "why": "merged into claude/pensive-tesla-1bkdrq on the owner's word"}
 {"ts": "2026-12-03T15:13:05Z", "actor": "Claude", "event": "advance", "ref": "T-020", "frm": "in-pr", "to": "done", "why": "merged; full suite passes (543 tests)"}
+{"ts": "2026-12-03T15:13:10Z", "actor": "Claude", "event": "advance", "ref": "T-021", "frm": "open", "to": "in-progress", "why": null}
