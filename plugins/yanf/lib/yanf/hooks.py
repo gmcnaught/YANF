@@ -11,8 +11,9 @@ returns the JSON Claude Code expects, or None to allow.
                         found (after wrappers, in subshells and substitutions),
                         and a `push` word after `git` that isn't such a push
                         or a commit/tag message denies the command. The base
-                        branch comes from `[git] base` only (the hook runs no
-                        git); without it every push is denied. With chat
+                        branch is resolved like config.base_branch, from
+                        git's files (the hook runs no git); if they can't be
+                        read, every push is denied. With chat
                         approvals on, the main conversation may record a
                         person's chat approval (--via chat --as --quote);
                         subagents never can. Nobody writes verify evidence
@@ -569,20 +570,101 @@ def _git_push_violation(config, command):
     """Why a command's pushes fall outside the one allowed form, or None. Runs no git."""
     parsed = _parse(command)
     calls = _calls(parsed)
-    # The base branch from yanf.toml only: config.base_branch would ask git when it isn't set.
-    base = (config.raw.get("git") or {}).get("base")
-    protected = {b.casefold() for b in hostcli.protected_branches(SimpleNamespace(base_branch=base or "main"))}
-    for call in calls:
-        if call.subcommand is not None and call.subcommand.casefold() == "push":
-            why = _push_form_violation(call, parsed.defines, protected)
-            if not why and not base:
-                why = ("the base branch isn't set (`[git] base` in yanf.toml), and the hook runs no git to find "
-                       "it, so it can't tell whether this push reaches it; ask a person to set `[git] base`")
-            if why:
-                return f"Push denied: {why}. {PUSH_FORM}"
+    pushes = [c for c in calls if c.subcommand is not None and c.subcommand.casefold() == "push"]
+    if pushes:
+        # config.base_branch, read from files: it would run git when `[git] base` isn't set.
+        try:
+            base, unknown = (config.raw.get("git") or {}).get("base") or _base_branch(config.root), None
+        except _NoBase as e:
+            base, unknown = "main", str(e)
+        protected = {b.casefold() for b in hostcli.protected_branches(SimpleNamespace(base_branch=base))}
+    for call in pushes:
+        why = _push_form_violation(call, parsed.defines, protected)
+        if not why and unknown:
+            why = (f"the hook can't read the base branch ({unknown}) and runs no git to find it, so it can't "
+                   "tell whether this push reaches it; ask a person to set `[git] base` in yanf.toml")
+        if why:
+            return f"Push denied: {why}. {PUSH_FORM}"
     if _unaccounted_push(command, calls):
         return PUSH_FALLBACK + PUSH_FORM
     return None
+
+
+class _NoBase(Exception):
+    """The base branch can't be read from git's files."""
+
+
+def _read_git_file(path):
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError) as e:
+        raise _NoBase(f"can't read {path}: {e.__class__.__name__}") from e
+
+
+def _symref(text, path):
+    """The target of a symbolic ref file, or None for a sha; anything else is malformed."""
+    if text.startswith("ref: ") and text[5:].strip():
+        return text[5:].strip()
+    if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", text):
+        return None
+    raise _NoBase(f"{path} is malformed")
+
+
+def _git_dirs(root):
+    """(git dir, common dir) for the repository containing root, found the way git does: walk up to
+    a `.git` directory, or a `.git` file holding `gitdir: <path>`; a `commondir` file names the
+    shared directory of a linked worktree."""
+    for d in [root, *root.parents]:
+        dot = d / ".git"
+        if dot.is_dir():
+            gitdir = dot
+        elif dot.exists():
+            text = _read_git_file(dot)
+            if not text.startswith("gitdir: ") or not text[8:].strip():
+                raise _NoBase(f"{dot} is malformed")
+            gitdir = d / text[8:].strip()
+        else:
+            continue
+        common = gitdir
+        if (gitdir / "commondir").exists():
+            common = gitdir / _read_git_file(gitdir / "commondir")
+        return gitdir.resolve(), common.resolve()
+    raise _NoBase(f"no git repository at {root}")
+
+
+def _branch_exists(common, name):
+    if (common / "refs" / "heads" / name).is_file():
+        return True
+    packed = common / "packed-refs"
+    if not packed.exists():
+        return False
+    return any(line.split(" ", 1)[-1] == f"refs/heads/{name}"
+               for line in _read_git_file(packed).splitlines() if line and line[0] not in "#^")
+
+
+def _base_branch(root):
+    """config.base_branch without `[git] base`, from git's files: origin/HEAD's branch, else main or
+    master if it exists, else the current branch (main when detached). Raises _NoBase when a file
+    it needs is missing, unreadable or malformed."""
+    gitdir, common = _git_dirs(Path(root))
+    origin_head = common / "refs" / "remotes" / "origin" / "HEAD"
+    if origin_head.exists():
+        target = _symref(_read_git_file(origin_head), origin_head)
+        if target:
+            short = target
+            for prefix in ("refs/remotes/", "refs/heads/"):
+                if short.startswith(prefix):
+                    short = short[len(prefix):]
+                    break
+            if "/" in short:
+                return short.split("/", 1)[1]
+    for name in ("main", "master"):
+        if _branch_exists(common, name):
+            return name
+    head = _symref(_read_git_file(gitdir / "HEAD"), gitdir / "HEAD")
+    if head and head.startswith("refs/heads/") and head != "refs/heads/":
+        return head[len("refs/heads/"):]
+    return "main"
 
 
 def _push_form_violation(call, defines, protected):

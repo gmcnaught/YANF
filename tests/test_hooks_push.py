@@ -383,8 +383,9 @@ def _pushes(command):
 
 
 class NoBaseBranchTest(FailClosedTest):
-    """Without `[git] base` the hook would need git to find the base branch. It runs none: pushes
-    fail closed, naming the setting, and every other command is decided as before."""
+    """Without `[git] base`, outside any git repository, the hook can't read the base branch from
+    git's files. It runs no git: pushes fail closed, naming the setting, and every other command is
+    decided as before."""
 
     base = None
 
@@ -411,6 +412,126 @@ def _git(cwd, *args, env=None):
     if p.returncode:
         raise AssertionError(f"git {args}: {p.stderr}")
     return p.stdout.strip()
+
+
+SHA = "0123456789abcdef0123456789abcdef01234567"
+
+
+class BaseFromFilesTest(PushHookCase):
+    """Without `[git] base`, the hook reads the base branch from git's files the way
+    config.base_branch asks git: origin/HEAD, then main or master, then the current branch."""
+
+    base = None
+
+    def config(self):
+        from yanf.config import Config
+        return Config.load(self.tmp)  # loading a config may run git; the push check must not
+
+    def no_subprocess(self):
+        return mock.patch("subprocess.run", side_effect=AssertionError("ran a subprocess")), \
+            mock.patch("subprocess.Popen", side_effect=AssertionError("ran a subprocess"))
+
+    def write(self, rel, text):
+        path = self.tmp / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def base_branch(self):
+        root = self.config().root
+        run, popen = self.no_subprocess()
+        with run, popen:
+            return hooks._base_branch(root)
+
+    def push(self, dst):
+        config = self.config()
+        run, popen = self.no_subprocess()
+        with run, popen:
+            return hooks._git_push_violation(config, f"git push origin a:{dst}")
+
+    def test_configured_base_wins(self):
+        cfg = self.tmp / "yanf.toml"
+        cfg.write_text(cfg.read_text() + '\n[git]\nbase = "release"\n')
+        self.assertIsNotNone(self.push("release"))
+        self.assertIsNone(self.push("a"))
+
+    def test_origin_head(self):
+        self.write(".git/HEAD", "ref: refs/heads/feature\n")
+        self.write(".git/refs/heads/main", SHA + "\n")
+        self.write(".git/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/trunk\n")
+        self.assertEqual(self.base_branch(), "trunk")
+        self.assertIsNotNone(self.push("trunk"))
+        self.assertIsNotNone(self.push("main"))
+        self.assertIsNone(self.push("feature"))
+
+    def test_worktree_git_file_follows_commondir(self):
+        self.write("real/.git/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/dev/x\n")
+        self.write("real/.git/worktrees/wt/HEAD", "ref: refs/heads/feature\n")
+        self.write("real/.git/worktrees/wt/commondir", "../..\n")
+        self.write(".git", "gitdir: real/.git/worktrees/wt\n")
+        self.assertEqual(self.base_branch(), "dev/x")
+        self.write(".git", f"gitdir: {self.tmp / 'real/.git/worktrees/wt'}\n")
+        self.assertEqual(self.base_branch(), "dev/x")
+
+    def test_main_or_master_loose_or_packed(self):
+        self.write(".git/HEAD", "ref: refs/heads/feature\n")
+        self.write(".git/refs/remotes/origin/HEAD", SHA + "\n")  # not symbolic: skipped, as git does
+        self.write(".git/packed-refs", f"# pack-refs with: peeled fully-peeled sorted\n{SHA} refs/heads/master\n")
+        self.assertEqual(self.base_branch(), "master")
+        self.write(".git/refs/heads/main", SHA + "\n")
+        self.assertEqual(self.base_branch(), "main")
+
+    def test_current_branch_last(self):
+        self.write(".git/HEAD", "ref: refs/heads/trunk\n")
+        self.write(".git/packed-refs", f"{SHA} refs/heads/other\n")
+        self.assertEqual(self.base_branch(), "trunk")
+        self.assertIsNotNone(self.push("trunk"))
+        self.write(".git/HEAD", SHA + "\n")  # detached: git says main, as config.base_branch does
+        self.assertEqual(self.base_branch(), "main")
+
+    def test_unreadable_files_fail_closed_for_pushes_only(self):
+        broken = {
+            ".git": "not a gitdir line\n",
+            ".git/HEAD": "garbage\n",
+            ".git/refs/remotes/origin/HEAD": "garbage\n",
+        }
+        for rel, text in broken.items():
+            with self.subTest(rel=rel):
+                dot_git = self.tmp / ".git"
+                if dot_git.is_dir():
+                    shutil.rmtree(dot_git)
+                elif dot_git.exists():
+                    dot_git.unlink()
+                if rel != ".git":
+                    self.write(".git/HEAD", "ref: refs/heads/feature\n")
+                self.write(rel, text)
+                why = self.push("a")
+                self.assertIn("[git] base", why)
+                self.assertIn(FORM, why)
+                self.assertEqual(self.decide("git status")[0], "allow")
+        shutil.rmtree(self.tmp / ".git", ignore_errors=True)
+        self.assertIn("[git] base", self.push("a"))  # no git directory at all
+
+    def test_matches_config_base_branch_on_real_repositories(self):
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        from yanf.config import Config
+
+        def same():
+            self.assertEqual(self.base_branch(), Config.load(self.tmp).base_branch)
+
+        _git(self.tmp, "init", "-q", "-b", "trunk", env=env)
+        _git(self.tmp, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty",
+             "-m", "x", env=env)
+        same()
+        _git(self.tmp, "branch", "master", env=env)
+        _git(self.tmp, "pack-refs", "--all", env=env)
+        self.assertFalse((self.tmp / ".git/refs/heads/master").exists())
+        same()
+        _git(self.tmp, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/dev", env=env)
+        same()
+        _git(self.tmp, "worktree", "add", "-q", "-b", "wt", str(self.tmp / "wt"), env=env)
+        run, popen = self.no_subprocess()
+        with run, popen:
+            self.assertEqual(hooks._base_branch(self.tmp / "wt"), "dev")
 
 
 # Config a case needs so that git would update main: a refmap for a push with no `:dst`.
