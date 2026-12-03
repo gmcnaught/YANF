@@ -111,3 +111,7 @@
 {"ts": "2026-12-03T00:48:45Z", "actor": "Claude", "event": "advance", "ref": "T-009", "frm": "open", "to": "in-progress", "why": null}
 {"ts": "2026-12-03T00:48:45Z", "actor": "Claude", "event": "advance", "ref": "T-012", "frm": "open", "to": "in-progress", "why": null}
 {"ts": "2026-12-03T00:53:39Z", "actor": "Claude", "event": "advance", "ref": "T-009", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-03T00:57:16Z", "actor": "Claude", "event": "advance", "ref": "T-012", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-03T00:57:31Z", "actor": "Claude", "event": "review", "ref": "T-009", "result": "FAIL"}
+{"ts": "2026-12-03T00:57:31Z", "actor": "Claude", "event": "advance", "ref": "T-009", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
+{"ts": "2026-12-03T00:58:14Z", "actor": "Claude", "event": "risk-set", "ref": "T-009", "before": {"impact": "medium", "likelihood": "medium", "risk": "medium"}, "after": {"impact": "high", "likelihood": "medium", "risk": "high"}, "why": "Widens what the conductor does without a prompt: it now runs yanf forge restack, which pushes merge commits to other tasks' branches and moves tasks to done. A person must approve that permission change (CLAUDE.md, design \u00a711.1)."}
