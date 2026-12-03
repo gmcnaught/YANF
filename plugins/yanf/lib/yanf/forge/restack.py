@@ -73,9 +73,7 @@ def run(repo, driver, task):
     if view["state"] != "merged":
         raise YanfFail(f"{task.ref}'s pull request is {view['state']}, not merged; nothing to restack",
                        code="not-merged", ref=task.ref)
-    if view.get("head") != branch:
-        raise YanfFail(f"{task.ref}'s pull request is for {view.get('head')!r}, not its branch {branch!r}; "
-                       "a person checks `pr`", code="needs-person", ref=task.ref)
+    _check_own_pr(view, task, branch)
     new_base = view.get("base")
     expected = _expected_bases(repo, task)
     if new_base not in expected:
@@ -167,9 +165,7 @@ class _Restack:
             how = "was closed without merging" if view["state"] == "closed" else "has already merged"
             raise YanfFail(f"{child.ref}'s pull request {how}; a person decides what happens to its branch "
                            f"and anything stacked on it", code="needs-person", ref=child.ref)
-        if view.get("head") != branch:
-            raise YanfFail(f"{child.ref}'s pull request is for {view.get('head')!r}, not its branch {branch!r}",
-                           code="needs-person", ref=child.ref)
+        _check_own_pr(view, child, branch)
         if view.get("base") not in bases:
             raise YanfFail(f"{child.ref}'s pull request is based on {view.get('base')!r}, expected "
                            f"{' or '.join(sorted(bases))}; a person checks the stack", code="needs-person",
@@ -275,6 +271,21 @@ def _check_worktrees(repo, task):
         if not worktree.is_clean(path):
             raise YanfFail(f"{t.ref}'s worktree {path} has uncommitted changes; commit or stash them first",
                            code="dirty", ref=t.ref)
+
+
+def _check_own_pr(view, task, branch):
+    """The pull request is the task's own: its head is the task's branch, in
+    this repository. A fork, or a host that doesn't say (`cross_repo` None or
+    missing), is for a person: a fork's same-named branch isn't ours."""
+    if view.get("head") != branch:
+        raise YanfFail(f"{task.ref}'s pull request is for {view.get('head')!r}, not its branch {branch!r}; "
+                       "a person checks `pr`", code="needs-person", ref=task.ref)
+    cross = view.get("cross_repo")
+    if cross is not False:
+        where = f"from the fork {view.get('head_repo') or '(unknown)'}" if cross is True else \
+            "from a repository the host didn't report"
+        raise YanfFail(f"{task.ref}'s pull request comes {where}, not this repository; a person checks `pr`",
+                       code="needs-person", ref=task.ref)
 
 
 def _expected_bases(repo, task):

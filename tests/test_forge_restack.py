@@ -18,11 +18,11 @@ import doubles
 from helpers import ProjectTest
 from yanf import hostcli, inbox
 from yanf.forge import restack as restack_mod
+from yanf.forge.github import VIEW_FIELDS
 from yanf.artifacts import Repo
 from yanf.config import Config
 
 SENTINEL = doubles.SENTINEL
-VIEW_FIELDS = "state,reviewDecision,statusCheckRollup,baseRefName,headRefName,mergedAt,url"
 GH = "https://github.com/acme/app/pull/{}"
 GL = "https://gitlab.com/acme/app/-/merge_requests/{}"
 NUMBERS = {"A": 1, "B": 2, "C": 3, "Z": 9}
@@ -159,12 +159,12 @@ class RestackProject(ProjectTest):
 
     # -- host helpers -----------------------------------------------------------
 
-    def view(self, k, state, base, head=None, responses=None):
+    def view(self, k, state, base, head=None, responses=None, cross=False):
         """Script the host's answer for k's pull request (a list scripts successive calls)."""
         head = self.branch[k] if head is None else head  # "" reports no head
         if responses is None:
             responses = [(state, base)]
-        out = [self._view_response(k, s, b, head) for s, b in responses]
+        out = [self._view_response(k, s, b, head, cross) for s, b in responses]
         resp = out[0] if len(out) == 1 else [{"stdout": o} for o in out]
         if self.host == "github":
             argv = ["pr", "view", self.pr(k), "--json", VIEW_FIELDS]
@@ -177,13 +177,19 @@ class RestackProject(ProjectTest):
             self.hosts.script("glab", ["api", f"projects/:id/merge_requests/{iid}/approvals"],
                               stdout=json.dumps({"approved": True, "approvals_left": 0}))
 
-    def _view_response(self, k, state, base, head):
+    def _view_response(self, k, state, base, head, cross="absent"):
+        """cross: False (this repository), True (a fork), or "absent" (the host doesn't say)."""
         if self.host == "github":
-            return json.dumps({"state": GH_STATES[state], "reviewDecision": "APPROVED", "statusCheckRollup": [],
+            fork = {}
+            if cross != "absent":
+                fork = {"isCrossRepository": cross, "headRepositoryOwner": {"login": "someone" if cross else "acme"},
+                        "headRepository": {"name": "app"}}
+            return json.dumps({**fork, "state": GH_STATES[state], "reviewDecision": "APPROVED", "statusCheckRollup": [],
                                "baseRefName": base, "headRefName": head or None,
                                "mergedAt": "2026-12-01T00:00:00Z" if state == "merged" else None,
                                "url": self.pr(k)})
-        return json.dumps({"iid": NUMBERS[k], "state": GL_STATES[state], "target_branch": base,
+        ids = {} if cross == "absent" else {"source_project_id": 7 if cross else 1, "target_project_id": 1}
+        return json.dumps({**ids, "iid": NUMBERS[k], "state": GL_STATES[state], "target_branch": base,
                            "source_branch": head or None, "web_url": self.pr(k), "merged_at": None,
                            "head_pipeline": None})
 
@@ -469,6 +475,26 @@ class RestackRefusalTest(RestackProject):
         self.assertEqual(code, 1, res)
         self.assertEqual(self.errors(res), [("needs-person", self.ref["B"])])
         self.assert_untouched()
+
+    def test_merged_pr_from_a_fork_needs_a_person(self):
+        for cross in (True, "absent"):
+            with self.subTest(cross=cross):
+                self.view("A", "merged", base="main", cross=cross)
+                code, res = self.restack()
+                self.assertEqual(code, 1, res)
+                self.assertEqual(self.errors(res), [("needs-person", self.ref["A"])])
+                self.assertIn("fork" if cross is True else "didn't report", res["errors"][0]["message"])
+                self.assertEqual(self.status("A"), "in-pr")
+                self.assert_untouched()
+
+    def test_child_pr_from_a_fork_needs_a_person(self):
+        for cross in (True, "absent"):
+            with self.subTest(cross=cross):
+                self.view("B", "open", base=self.branch["A"], cross=cross)
+                code, res = self.restack()
+                self.assertEqual(code, 1, res)
+                self.assertEqual(self.errors(res), [("needs-person", self.ref["B"])])
+                self.assert_untouched()
 
     def test_closed_child_needs_a_person_and_nothing_is_pushed(self):
         self.view("B", "closed", base=self.branch["A"])
@@ -760,6 +786,16 @@ class RestackGitLabTest(RestackProject):
         self.assertEqual(self.remote_diff("main", "B"), ["b.txt"])
         self.assertEqual(self.remote_diff("B", "C"), ["c.txt"])
         self.assert_no_sentinel()
+
+    def test_merge_requests_from_forks_need_a_person(self):
+        self.view("A", "merged", base="main", cross=True)
+        code, res = self.restack()
+        self.assertEqual(self.errors(res), [("needs-person", self.ref["A"])])
+        self.view("A", "merged", base="main")
+        self.view("B", "open", base=self.branch["A"], cross="absent")
+        code, res = self.restack()
+        self.assertEqual(self.errors(res), [("needs-person", self.ref["B"])])
+        self.assert_untouched()
 
     def test_native_stacking_needs_a_person(self):
         self.native_stacking()
