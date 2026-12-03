@@ -46,14 +46,14 @@ def run_inner(*tests):
     return result
 
 
-def track_templates(test):
-    """Record every template dir the helpers create while `test` runs."""
+def track_dirs(test):
+    """Record every yanf-test-* dir (projects and templates) made while `test` runs."""
     made = []
     real = tempfile.mkdtemp
 
     def mkdtemp(*args, **kwargs):
         path = real(*args, **kwargs)
-        if kwargs.get("prefix", "").startswith("yanf-test-tpl-"):
+        if kwargs.get("prefix", "").startswith("yanf-test-"):
             made.append(Path(path))
         return path
 
@@ -61,6 +61,10 @@ def track_templates(test):
     patcher.start()
     test.addCleanup(patcher.stop)
     return made
+
+
+def templates(made):
+    return [p for p in made if p.name.startswith("yanf-test-tpl-")]
 
 
 def started_task(path):
@@ -94,7 +98,7 @@ def make_pair():
 
         def setUp(self):
             super().setUp()
-            self.use_template(class_template(type(self), GIT_TEMPLATE))
+            self.use_template(GIT_TEMPLATE)  # built once for the class
             Pair.seen.append(self.tmp)
 
         def test_writer(self):
@@ -118,14 +122,12 @@ class IsolationTest(unittest.TestCase):
         for order in (("test_writer", "test_reader"), ("test_reader", "test_writer")):
             with self.subTest(order=order):
                 Pair = make_pair()
-                made = track_templates(self)
+                made = track_dirs(self)
                 result = run_inner(*(Pair(name) for name in order))
                 self.assertEqual((result.testsRun, result.errors, result.failures), (2, [], []))
-                self.assertEqual(len(made), 1, "one build for the class")
+                self.assertEqual(len(templates(made)), 1, "one build for the class")
                 self.assertEqual(len(set(Pair.seen)), 2, "each test has its own copy")
-                self.assertFalse(made[0].exists(), "the class cleanup removed the template")
-                for tmp in Pair.seen:
-                    self.assertFalse(tmp.exists())
+                self.assertEqual([p for p in made if p.exists()], [], "every dir is removed")
 
 
 # -- cleanup and build failures ------------------------------------------------
@@ -133,7 +135,7 @@ class IsolationTest(unittest.TestCase):
 
 class CleanupTest(unittest.TestCase):
     def test_class_template_is_removed_after_the_class(self):
-        made = track_templates(self)
+        made = track_dirs(self)
 
         class Uses(ProjectTest):
             init = False
@@ -156,13 +158,12 @@ class CleanupTest(unittest.TestCase):
         Uses.__module__ = INNER
         result = run_inner(Uses("test_one"), Uses("test_two"))
         self.assertEqual((result.testsRun, result.errors, result.failures), (2, [], []))
-        self.assertEqual(made, [Uses.tpl])
-        self.assertTrue(Uses.tpl.name.startswith("yanf-test-tpl-"))
-        for d in (Uses.tpl, *Uses.dirs):
+        self.assertEqual(templates(made), [Uses.tpl])
+        for d in (*made, *Uses.dirs):
             self.assertFalse(d.exists(), d)
 
     def test_module_template_is_removed_after_the_module(self):
-        made = track_templates(self)
+        made = track_dirs(self)
         name = "yanf_inner_module"
         module = types.ModuleType(name)
         sys.modules[name] = module
@@ -186,12 +187,12 @@ class CleanupTest(unittest.TestCase):
         First.__module__ = Second.__module__ = name
         result = run_inner(First("test_it"), Second("test_it"))
         self.assertEqual((result.testsRun, result.errors, result.failures), (2, [], []))
-        self.assertEqual(len(made), 1, "both classes share the module's template")
-        self.assertEqual(seen["paths"], [made[0], made[0]])
-        self.assertFalse(made[0].exists())
+        self.assertEqual(len(templates(made)), 1, "both classes share the module's template")
+        self.assertEqual(seen["paths"], templates(made) * 2)
+        self.assertEqual([p for p in made if p.exists()], [])
 
     def test_a_failing_build_names_the_step_in_every_test_and_leaves_no_dir(self):
-        made = track_templates(self)
+        made = track_dirs(self)
         build = template_steps(*PRD_TEMPLATE.steps, failing_step)
 
         class Lazy(ProjectTest):
@@ -199,7 +200,7 @@ class CleanupTest(unittest.TestCase):
 
             def setUp(self):
                 super().setUp()
-                self.use_template(class_template(type(self), build))
+                self.use_template(build)  # class_template(type(self), build), cleaning up on failure
 
             def test_one(self):
                 pass
@@ -214,12 +215,13 @@ class CleanupTest(unittest.TestCase):
             self.assertIn("TemplateBuildError", text)
             self.assertIn("failing_step", text)
             self.assertIn("disk full", text)
-        self.assertEqual(len(made), 1, "the build isn't retried for each test")
-        self.assertFalse(made[0].exists())
+        self.assertEqual(len(templates(made)), 1, "the build isn't retried for each test")
+        self.assertEqual(len(made), 3, "the template and each test's project")
+        self.assertEqual([p for p in made if p.exists()], [], "nothing is left behind")
         self.assertNotIn(build, Lazy.__dict__.get("_yanf_templates", {}))
 
     def test_a_failing_build_in_setupclass_names_the_step(self):
-        made = track_templates(self)
+        made = track_dirs(self)
         build = template_steps(*PROJECT_TEMPLATE.steps, bad_gate_step)
 
         class Eager(ProjectTest):
@@ -236,8 +238,8 @@ class CleanupTest(unittest.TestCase):
         text = result.errors[0][1]
         self.assertIn("bad_gate_step", text)
         self.assertIn("yanf gate approve prd/nope", text)
-        self.assertEqual(len(made), 1)
-        self.assertFalse(made[0].exists())
+        self.assertEqual(len(templates(made)), 1)
+        self.assertEqual([p for p in made if p.exists()], [])
 
     def test_build_restores_the_environment(self):
         saved = {k: os.environ.get(k) for k in ("YANF_ACTOR", "YANF_NOW", "YANF_ROOT")}
@@ -359,7 +361,7 @@ class PrdCopyTest(ProjectTest):
         self.assertFalse((self.tmp / ".git").exists())
         self.assertFalse(hasattr(self, "origin"))
         self.assertEqual(sorted(p.name for p in tpl.iterdir()), [TEMPLATE_PROJECT])
-        self.fails("gate", "check", "prd/login")
+        self.fails("gate", "check", "prd/login", code=2, error="not-found")
 
     def test_git_template_has_one_commit_with_a_fixed_identity(self):
         self.use_template(class_template(type(self), GIT_TEMPLATE))

@@ -32,6 +32,19 @@ FILLED_PRD = {
 }
 
 
+def fill_sections_in(p, sections):
+    """Replace each named section's placeholder in the artifact at `p` with text."""
+    s = p.read_text()
+    for name, text in sections.items():
+        s = re.sub(
+            r"(## " + re.escape(name) + r"\n)(<!--.*?-->\n)?(- \[ \]\n)?",
+            lambda m: m.group(1) + text + "\n",
+            s,
+            flags=re.S,
+        )
+    p.write_text(s)
+
+
 class ProjectTest(unittest.TestCase):
     """Each test gets a fresh project directory with yanf initialized."""
 
@@ -84,16 +97,7 @@ class ProjectTest(unittest.TestCase):
     # -- editing artifacts --------------------------------------------------
 
     def fill_sections(self, rel, sections):
-        p = self.tmp / rel
-        s = p.read_text()
-        for name, text in sections.items():
-            s = re.sub(
-                r"(## " + re.escape(name) + r"\n)(<!--.*?-->\n)?(- \[ \]\n)?",
-                lambda m: m.group(1) + text + "\n",
-                s,
-                flags=re.S,
-            )
-        p.write_text(s)
+        fill_sections_in(self.tmp / rel, sections)
 
     def fill_task(self, task_id, epic):
         self.fill_sections(f".yanf/epics/{epic}/{task_id}.md",
@@ -113,3 +117,279 @@ class ProjectTest(unittest.TestCase):
 
     def git(self, *args):
         subprocess.run(["git", *args], cwd=self.tmp, check=True, capture_output=True)
+
+    # -- templates ------------------------------------------------------------
+
+    def use_template(self, template):
+        """Make this test's project a copy of a template; return self.tmp.
+
+        `template` is a template dir, or a build function to build one with
+        class_template(type(self), build). The template's `project/` replaces
+        self.tmp's contents. Each other entry is copied next to it as
+        `<self.tmp>-<name>` and removed after the test; `origin.git` becomes
+        self.origin. Absolute paths the copy carries (the origin URL, worktree
+        links, anything else) are repointed at the copies. If this fails, the
+        test's dirs and environment are cleaned up before the error is raised,
+        since unittest skips tearDown after a failed setUp.
+        """
+        try:
+            path = Path(class_template(type(self), template) if callable(template) else template)
+            self._copy_template(path)
+        except BaseException:
+            ProjectTest.tearDown(self)
+            raise
+        return self.tmp
+
+    def _copy_template(self, path):
+        for child in list(self.tmp.iterdir()):
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
+        moves = {}
+        for entry in sorted(path.iterdir()):
+            if entry.name == TEMPLATE_PROJECT:
+                dest = self.tmp
+            else:
+                dest = self.tmp.with_name(f"{self.tmp.name}-{entry.name}")
+                self.addCleanup(shutil.rmtree, dest, True)
+            shutil.copytree(entry, dest, symlinks=True, dirs_exist_ok=True)
+            moves[entry.name] = dest
+        _repoint(path, moves)
+        if TEMPLATE_ORIGIN in moves:
+            self.origin = moves[TEMPLATE_ORIGIN]
+
+
+# -- cached project templates ------------------------------------------------------
+#
+# A template is a temp dir (yanf-test-tpl-*) built once per class or module and
+# copied into each test with ProjectTest.use_template. The project lives in its
+# `project/`; other top-level entries, such as the bare `origin.git/`, sit
+# beside it. Templates are read-only: tests change only their copies.
+
+TEMPLATE_PROJECT = "project"
+TEMPLATE_ORIGIN = "origin.git"
+GIT_IDENTITY = ("T", "t@example.com")
+_ENV_KEYS = ("YANF_ACTOR", "YANF_NOW", "YANF_ROOT")
+
+
+class TemplateBuildError(Exception):
+    """A template build failed. The message names the failing step."""
+
+
+@contextlib.contextmanager
+def _project_env():
+    """The environment ProjectTest.setUp gives a test, restored afterwards."""
+    saved = {k: os.environ.get(k) for k in _ENV_KEYS}
+    os.environ["YANF_ACTOR"] = "Test Person"
+    os.environ.pop("YANF_NOW", None)
+    os.environ.pop("YANF_ROOT", None)
+    try:
+        yield
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def run_yanf(root, *argv):
+    """Run a yanf command in-process against `root`; return its data or raise TemplateBuildError."""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = cli.main([*argv, "--json", "--root", str(root)])
+    try:
+        res = json.loads(out.getvalue())
+    except ValueError:
+        res = {"ok": False, "errors": [out.getvalue(), err.getvalue()]}
+    if code != 0 or not res.get("ok"):
+        raise TemplateBuildError(f"`yanf {' '.join(argv)}` exited {code}: {res.get('errors')}")
+    return res["data"]
+
+
+def _run_git(cwd, *args):
+    p = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    if p.returncode != 0:
+        raise TemplateBuildError(f"`git {' '.join(args)}` exited {p.returncode}: {(p.stderr or p.stdout).strip()}")
+    return p.stdout
+
+
+def template_project(path):
+    """The project dir inside a template dir."""
+    return Path(path) / TEMPLATE_PROJECT
+
+
+# Build steps. Each takes the template dir and adds to what earlier steps made.
+
+def init_project(path):
+    """`yanf init` in the template's project."""
+    root = template_project(path)
+    root.mkdir(exist_ok=True)
+    run_yanf(root, "init")
+
+
+def approve_prd(path):
+    """An approved PRD `login`, filled with FILLED_PRD (as ProjectTest.approved_prd)."""
+    root = template_project(path)
+    run_yanf(root, "new", "prd", "login")
+    fill_sections_in(root / ".yanf/prds/login.md", FILLED_PRD)
+    run_yanf(root, "advance", "prd/login", "in-review")
+    run_yanf(root, "gate", "approve", "prd/login")
+
+
+def commit_all(path):
+    """A git repo on `main` with everything committed once, by a fixed identity set in its config."""
+    root = template_project(path)
+    _run_git(root, "init", "-q", "-b", "main")
+    name, email = GIT_IDENTITY
+    with open(root / ".git" / "config", "a", encoding="utf-8") as f:
+        f.write(f"[user]\n\tname = {name}\n\temail = {email}\n[commit]\n\tgpgsign = false\n")
+    _run_git(root, "add", "-A")
+    _run_git(root, "commit", "-q", "-m", "template")
+
+
+def add_origin(path):
+    """A bare `origin` holding `main`, which tracks it."""
+    root, origin = template_project(path), Path(path) / TEMPLATE_ORIGIN
+    _run_git(path, "init", "-q", "--bare", str(origin))
+    with open(root / ".git" / "config", "a", encoding="utf-8") as f:
+        f.write(f'[remote "origin"]\n\turl = {origin}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n')
+    _run_git(root, "push", "-q", "-u", "origin", "main")
+
+
+def template_steps(*steps):
+    """A build function that runs `steps` in order. A failure names its step."""
+
+    def build(path):
+        for step in steps:
+            try:
+                step(path)
+            except Exception as e:
+                raise TemplateBuildError(f"template step {step.__name__} failed: {type(e).__name__}: {e}") from e
+
+    build.__name__ = "+".join(step.__name__ for step in steps)
+    build.steps = steps
+    return build
+
+
+PROJECT_TEMPLATE = template_steps(init_project)
+PRD_TEMPLATE = template_steps(init_project, approve_prd)
+GIT_TEMPLATE = template_steps(init_project, approve_prd, commit_all)
+ORIGIN_TEMPLATE = template_steps(init_project, approve_prd, commit_all, add_origin)
+
+
+_MODULE_TEMPLATES = {}  # build -> template path (or failure), for the module being run
+_CARRIERS = {}  # template path -> files and symlinks in it that carry its absolute path
+
+
+def class_template(cls, build):
+    """Build a template once for `cls` and return its path; it's removed after the class.
+
+    Call it from setUpClass, or from setUp so that a failed build makes every
+    test in the class report the error (the build runs once either way). In a
+    ProjectTest's setUp, prefer self.use_template(build), which also cleans up
+    the test's own dirs when the build fails.
+    """
+    memo = cls.__dict__.get("_yanf_templates")
+    if memo is None:
+        memo = {}
+        type.__setattr__(cls, "_yanf_templates", memo)
+    return _template(memo, build, cls.addClassCleanup, cls.__qualname__)
+
+
+def module_template(build):
+    """Build a template once for the running module and return its path; it's removed after the module.
+
+    Call it from setUpModule, setUpClass or a test, never at import time:
+    unittest runs module cleanups when the current module's tests finish.
+    """
+    return _template(_MODULE_TEMPLATES, build, unittest.addModuleCleanup, "module")
+
+
+def _template(memo, build, add_cleanup, owner):
+    got = memo.get(build)
+    if isinstance(got, TemplateBuildError):
+        raise TemplateBuildError(*got.args)  # a fresh instance each time, so tracebacks don't grow
+    if got is not None:
+        return got
+    path = Path(tempfile.mkdtemp(prefix="yanf-test-tpl-"))
+    add_cleanup(_drop_template, memo, build, path)
+    try:
+        with _project_env():
+            build(path)
+    except Exception as e:
+        shutil.rmtree(path, ignore_errors=True)
+        name = getattr(build, "__name__", repr(build))
+        memo[build] = TemplateBuildError(f"building template {name} for {owner} failed: {e}")
+        raise TemplateBuildError(*memo[build].args) from e
+    memo[build] = path
+    return path
+
+
+def _drop_template(memo, build, path):
+    memo.pop(build, None)
+    _CARRIERS.pop(str(path), None)
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def _variants(path):
+    return {os.fsencode(path), os.fsencode(Path(path).resolve())}
+
+
+def _carriers(template):
+    """Relative paths of the template's files and symlinks that contain its absolute path."""
+    key = str(template)
+    if key not in _CARRIERS:
+        needles = _variants(template)
+        found = []
+        for dirpath, dirnames, filenames in os.walk(template):
+            for name in dirnames + filenames:
+                p = os.path.join(dirpath, name)
+                if os.path.islink(p):
+                    data = os.fsencode(os.readlink(p))
+                elif name in filenames:
+                    with open(p, "rb") as f:
+                        data = f.read()
+                else:
+                    continue
+                if any(n in data for n in needles):
+                    found.append(os.path.relpath(p, template))
+        _CARRIERS[key] = found
+    return _CARRIERS[key]
+
+
+def _repoint(template, moves):
+    """Rewrite the template's absolute paths in a copy: `moves` maps each entry name to its copy."""
+    pairs = set()
+    for name, dest in moves.items():
+        src = template / name
+        pairs.add((os.fsencode(src), os.fsencode(dest)))
+        pairs.add((os.fsencode(src.resolve()), os.fsencode(Path(dest).resolve())))
+    pairs = sorted(pairs, key=lambda pair: -len(pair[0]))
+    for rel in _carriers(template):
+        top, _, rest = rel.partition(os.sep)
+        p = Path(moves[top], rest) if rest else Path(moves[top])
+        if p.is_symlink():
+            data = os.fsencode(os.readlink(p))
+        else:
+            data = p.read_bytes()
+        for old, new in pairs:
+            data = data.replace(old, new)
+        if p.is_symlink():
+            p.unlink()
+            os.symlink(os.fsdecode(data), p)
+        else:
+            p.write_bytes(data)
+
+
+def fresh_raise(exc_type, *args):
+    """A mock side_effect that raises a new exc_type(*args) on every call.
+
+    Raising one shared instance again and again grows its traceback each time.
+    """
+
+    def side_effect(*_args, **_kwargs):
+        raise exc_type(*args)
+
+    return side_effect
