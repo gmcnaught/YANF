@@ -394,3 +394,5 @@
 {"ts": "2026-12-04T03:34:35Z", "actor": "Claude", "event": "advance", "ref": "T-036", "frm": "in-verify", "to": "in-pr", "why": "merged into claude/pensive-tesla-1bkdrq on the owner's word"}
 {"ts": "2026-12-04T03:34:35Z", "actor": "Claude", "event": "advance", "ref": "T-036", "frm": "in-pr", "to": "done", "why": "merged; full suite passes; the end-to-end proof is the first run on main"}
 {"ts": "2026-12-04T03:34:35Z", "actor": "Claude", "event": "advance", "ref": "epic/release-ci", "frm": "in-progress", "to": "done", "why": "rollup from T-036"}
+{"ts": "2026-12-04T03:41:51Z", "actor": "Claude", "event": "review", "ref": "T-032", "result": "FAIL"}
+{"ts": "2026-12-04T03:41:51Z", "actor": "Claude", "event": "advance", "ref": "T-032", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
