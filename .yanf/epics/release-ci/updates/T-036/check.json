@@ -1,8 +1,8 @@
 {
   "suite": "default",
-  "ran_at": "2026-12-04T03:13:32Z",
+  "ran_at": "2026-12-04T03:17:35Z",
   "ok": true,
-  "total_seconds": 106.84,
+  "total_seconds": 91.88,
   "budget_seconds": 120,
   "over_budget": false,
   "checks": [
@@ -11,7 +11,7 @@
       "command": "python3 plugins/yanf/bin/yanf validate",
       "ok": true,
       "exit_code": 0,
-      "seconds": 0.17
+      "seconds": 0.19
     },
     {
       "name": "components",
@@ -25,11 +25,11 @@
       "command": "python3 -m unittest discover -s tests",
       "ok": true,
       "exit_code": 0,
-      "seconds": 106.58
+      "seconds": 91.6
     }
   ],
   "cwd": "/home/user/yanf/.yanf/worktrees/T-036",
-  "head": "8e196d036b3a560d2cb6855481ff52c28b2b7927e1369ad6a85555d169f79b4d",
+  "head": "6300b923202cf5b932779ac286aadfa0c7bc0ef32c9892c42a88e410c3cd6564",
   "branch": "yanf/release-ci/T-036",
   "clean": true
 }
