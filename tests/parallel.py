@@ -13,7 +13,8 @@ It prints each failure and error with its test id and traceback, each module
 that failed to import with its path, then a final ``Ran N tests`` line. It
 exits 1 when any test failed or errored, when a module failed to import, when
 any discovered test didn't run or didn't report a result (it lists their ids),
-or when a worker died (it names the module). Tests that a ``SkipTest`` in
+when a worker died (it names the module), or when discovery found no tests
+at all (a serial run fails that too, on Python 3.12+). Tests that a ``SkipTest`` in
 ``setUpClass`` or ``setUpModule`` kept from running count as skipped, as they
 do in a serial run. It exits 0 only when every discovered test ran and passed
 (or was skipped, as unittest counts it). It takes no options: it always runs
@@ -53,9 +54,18 @@ FIXTURE = re.compile(r"^(setUpClass|setUpModule) \((.+)\)$")
 
 # -- discovery -----------------------------------------------------------------------
 
+class Loader(unittest.TestLoader):
+    """unittest's loader, which also tags each module's suite with the module's name."""
+
+    def loadTestsFromModule(self, module, *args, **kwargs):
+        suite = super().loadTestsFromModule(module, *args, **kwargs)
+        suite.yanf_module = module.__name__
+        return suite
+
+
 def discover(start=HERE):
     """The suite ``unittest discover -s <start>`` builds: one sub-suite per module."""
-    return unittest.TestLoader().discover(start_dir=str(start), top_level_dir=str(start))
+    return Loader().discover(start_dir=str(start), top_level_dir=str(start))
 
 
 def leaves(suite):
@@ -95,7 +105,9 @@ def jobs(suite):
         first = tests[0]
         message = failed_import(first) if len(tests) == 1 else None
         # A module that failed to import is a _FailedTest named after the module's dotted name.
-        if isinstance(first, unittest.loader._FailedTest):
+        if getattr(sub, "yanf_module", None):
+            module = sub.yanf_module
+        elif isinstance(first, unittest.loader._FailedTest):
             module = first._testMethodName
         else:
             module = type(first).__module__
@@ -247,14 +259,14 @@ class Outcome:
     """What the workers reported, by test id."""
 
     def __init__(self, found):
-        self.discovered = {job.module: job.ids for job in found}
+        self.discovered = [(job.module, job.ids) for job in found]  # a list: modules never merge
         self.started = []
         self.stopped = set()
         self.fixture_skipped = set()  # ids that didn't run because their class or module skipped
         self.problems = []  # (kind, owner id, description, text)
         self.skipped = 0
         self.expected = 0
-        self.crashed = {}  # module -> why
+        self.crashed = []  # (module, why)
         self.stopped_by = None  # why the run was stopped early
 
     def take(self, event):
@@ -275,21 +287,21 @@ class Outcome:
         # "done" is handled by the caller
 
     def missing(self):
-        """{module: [ids]} of discovered tests that didn't run or didn't report a result."""
-        out = {}
-        for module, ids in self.discovered.items():
-            gone = [i for i in ids if i not in self.stopped and i not in self.fixture_skipped]
-            if gone:
-                out[module] = gone
-        return out
+        """Ids of discovered tests that didn't run or didn't report a result, in discovery order."""
+        return [i for _, ids in self.discovered for i in ids
+                if i not in self.stopped and i not in self.fixture_skipped]
+
+    def total(self):
+        return sum(len(ids) for _, ids in self.discovered)
 
     def undiscovered(self):
         """Ids that reported a result but weren't discovered."""
-        known = {i for ids in self.discovered.values() for i in ids}
+        known = {i for _, ids in self.discovered for i in ids}
         return sorted(i for i in self.stopped if i not in known)
 
     def ok(self):
-        return not (self.problems or self.crashed or self.stopped_by or self.missing() or self.undiscovered())
+        return bool(self.total()) and not (self.problems or self.crashed or self.stopped_by or self.missing()
+                                           or self.undiscovered())
 
 
 def start_method():
@@ -358,7 +370,7 @@ def finish(outcome, conn, entry):
     proc.join()
     if not done or proc.exitcode != 0:
         how = f"exit code {proc.exitcode}" if proc.exitcode >= 0 else f"signal {-proc.exitcode}"
-        outcome.crashed[job.module] = f"worker for {job.module} died before finishing the module ({how})"
+        outcome.crashed.append((job.module, f"worker for {job.module} died before finishing the module ({how})"))
 
 
 def report(outcome, wall, stream=None):
@@ -372,21 +384,21 @@ def report(outcome, wall, stream=None):
         if text and not text.endswith("\n"):
             w("\n")
         w("\n")
-    for module, why in sorted(outcome.crashed.items()):
-        w(f"{DOUBLE}\nCRASH: {module}\n{LINE}\n{why}\n\n")
+    # Every heading starts "FAIL:" or names an error, so `yanf check`'s summary lines name it.
+    for module, why in sorted(outcome.crashed):
+        w(f"{DOUBLE}\nFAIL: crashed: {why}\n\n")
     if outcome.stopped_by:
-        w(f"{DOUBLE}\nSTOPPED: {outcome.stopped_by}; the workers were killed\n\n")
+        w(f"{DOUBLE}\nFAIL: stopped: {outcome.stopped_by}; the workers were killed\n\n")
+    if not outcome.total():
+        w(f"{DOUBLE}\nFAIL: no tests discovered; nothing ran\n\n")
     missing = outcome.missing()
     if missing:
-        count = sum(len(ids) for ids in missing.values())
-        w(f"{DOUBLE}\nMISSING: {count} discovered tests didn't run or didn't report a result\n{LINE}\n")
-        for module in sorted(missing):
-            for test_id in missing[module]:
-                w(f"{test_id}\n")
-        w("\n")
+        w(f"{DOUBLE}\nFAIL: missing: {len(missing)} discovered tests didn't run or didn't report a result\n{LINE}\n")
+        w("".join(f"{test_id}\n" for test_id in missing) + "\n")
     extra = outcome.undiscovered()
     if extra:
-        w(f"{DOUBLE}\nNOT DISCOVERED: {len(extra)} test ids reported a result but weren't in discovery\n{LINE}\n")
+        w(f"{DOUBLE}\nFAIL: not discovered: {len(extra)} test ids reported a result but weren't in discovery\n"
+          f"{LINE}\n")
         w("".join(f"{test_id}\n" for test_id in extra) + "\n")
     w(f"{LINE}\nRan {len(outcome.started)} tests in {wall:.3f}s\n\n")
     kinds = [p[0] for p in outcome.problems]
@@ -394,10 +406,11 @@ def report(outcome, wall, stream=None):
               ("errors", kinds.count("ERROR")),
               ("import errors", kinds.count("IMPORT ERROR")),
               ("unexpected successes", kinds.count("UNEXPECTED SUCCESS")),
-              ("missing", sum(len(ids) for ids in missing.values())),
+              ("missing", len(missing)),
               ("crashed", len(outcome.crashed)),
               ("not discovered", len(extra)),
               ("stopped", int(bool(outcome.stopped_by))),
+              ("no tests", int(not outcome.total())),
               ("skipped", outcome.skipped),
               ("expected failures", outcome.expected)]
     detail = ", ".join(f"{name}={n}" for name, n in counts if n)
