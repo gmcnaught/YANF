@@ -380,3 +380,4 @@
 {"ts": "2026-12-04T03:03:29Z", "actor": "Claude", "event": "advance", "ref": "T-036", "frm": "open", "to": "in-progress", "why": null}
 {"ts": "2026-12-04T03:03:29Z", "actor": "Claude", "event": "advance", "ref": "epic/release-ci", "frm": "open", "to": "in-progress", "why": "rollup from T-036"}
 {"ts": "2026-12-04T03:03:30Z", "actor": "Claude", "event": "review", "ref": "T-035", "result": "PASS"}
+{"ts": "2026-12-04T03:09:17Z", "actor": "Claude", "event": "advance", "ref": "T-036", "frm": "in-progress", "to": "in-verify", "why": "release.yml, release_info.py, tests and docs built; yanf check passes; YAML parsed and run blocks dry-run with stubbed gh; first real run on main is the end-to-end proof"}
