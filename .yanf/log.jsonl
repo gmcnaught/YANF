@@ -379,3 +379,4 @@
 {"ts": "2026-12-04T03:03:18Z", "actor": "Claude", "event": "new", "ref": "T-036", "type": "task"}
 {"ts": "2026-12-04T03:03:29Z", "actor": "Claude", "event": "advance", "ref": "T-036", "frm": "open", "to": "in-progress", "why": null}
 {"ts": "2026-12-04T03:03:29Z", "actor": "Claude", "event": "advance", "ref": "epic/release-ci", "frm": "open", "to": "in-progress", "why": "rollup from T-036"}
+{"ts": "2026-12-04T03:03:30Z", "actor": "Claude", "event": "review", "ref": "T-035", "result": "PASS"}
