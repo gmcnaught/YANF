@@ -40,3 +40,26 @@
 ## Open
 - The <= 60s criterion is judged after merge (check runs the control checkout's [feedback]).
 - test_subprocess_guard leaves an empty yanf-test-tpl-* dir (R8), pre-existing, outside scope.
+
+## 2026-12-04 (harness review fixes)
+- Moved back to in-progress. Merged claude/pensive-tesla-1bkdrq (T-035) into the branch (04dc2ce).
+- Runner (dca4b37): jobs are keyed by the module's dotted name (a _FailedTest by its method name,
+  which is the module); a module that failed to import is reported as `IMPORT ERROR: <path>` with
+  the loader's traceback, counted as a run test (as serially), and fails the run (was the source of
+  the misleading "undiscovered" label; that label is now "NOT DISCOVERED"). SkipTest in
+  setUpClass/setUpModule: the tests it kept from running count as skipped, as serially. SIGTERM,
+  SIGHUP and Ctrl-C kill the workers and exit 1 (STOPPED line); workers watch their parent every
+  0.2s and exit if the runner is gone; the runner stops (kills workers, exits 1) if its own parent
+  goes, which is what happens on `yanf check`'s timeout (it kills `sh -c`, dash doesn't exec).
+- New tests (21 in the file now): import error (top level and subpackage), setUpModule error,
+  unexpected success, worker killed by SIGKILL, fixture SkipTest vs a serial run of the same dir,
+  spawned workers with a subpackage, SIGTERM, runner SIGKILLed, parent shell SIGKILLed. Each test
+  starts at most 2 subprocesses (guard limit 100). Writing them caught a regression in this rework
+  (import errors passed) before commit.
+- Note: the file now takes ~2.4s (21 tests, ~0.08s per scratch runner start), over the original
+  "< 2s" AC that was written for 5 scenarios.
+- Proofs: runner and serial each report 668 ids, identical; py3.13 and py3.11 pass both ways
+  (3.11: runner 26.1s, serial 83.4s); injected failing test -> exit 1 naming it; ledger check
+  0 findings (668 tests); yanf check median of 3 with the runner (clean clone): 26.88/26.83/26.74
+  -> 26.83s, all ok. `yanf check --task T-032`: PASS (87.0s, serial control [feedback]).
+- Still open: test_subprocess_guard leaves one empty yanf-test-tpl-* dir per run (pre-existing).
