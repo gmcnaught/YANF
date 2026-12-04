@@ -1,0 +1,175 @@
+name: release
+
+# Publishes tag v<version> and its GitHub Release when a commit carrying a new
+# version reaches main (prd/release-ci). See "Releasing" in docs/cli.md.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# The default token is read-only; only the publish job can write.
+permissions:
+  contents: read
+
+# One release run at a time; a running release is never cancelled.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # Read-only: check the versions and the changelog, then decide whether
+  # there's anything to publish.
+  plan:
+    # workflow_dispatch can be started on any branch; release only from main.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.decide.outputs.version }}
+      publish: ${{ steps.decide.outputs.publish }}
+      tag_exists: ${{ steps.decide.outputs.tag_exists }}
+    steps:
+      # This repository uses SHA-256 object IDs, which actions/checkout
+      # doesn't support yet, so check out with plain git (as test.yml does),
+      # pinned to the pushed commit.
+      - name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
+          if ! git fetch -q --depth 1 origin "${{ github.sha }}"; then
+            git fetch -q origin "${{ github.ref }}"
+          fi
+          git checkout -q "${{ github.sha }}"
+          test "$(git rev-parse HEAD)" = "${{ github.sha }}"
+          git log -1 --format='%H %s'
+      - name: Decide
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # GET a GitHub API path (extra gh api arguments follow). Prints the
+          # result; prints nothing when it's 404 (absent); fails on any other
+          # error.
+          lookup() {
+            local out err
+            err=$(mktemp)
+            if out=$(gh api "$@" 2>"$err"); then
+              printf '%s\n' "$out"
+              return 0
+            fi
+            if grep -q '(HTTP 404)' "$err"; then
+              return 0
+            fi
+            # stderr: callers capture stdout
+            echo "::error::gh api $1 failed: $(head -n 1 "$err")" >&2
+            return 1
+          }
+
+          version=$(python3 .github/scripts/release_info.py --notes "$RUNNER_TEMP/notes.md")
+          tag="v$version"
+          repo="$GITHUB_REPOSITORY"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+          release=$(lookup "repos/$repo/releases/tags/$tag" --jq .id) || exit 1
+          ref=$(lookup "repos/$repo/git/ref/tags/$tag" --jq '.object.type + " " + .object.sha') || exit 1
+          sha=""
+          if [ -n "$ref" ]; then
+            read -r type sha <<< "$ref"
+            if [ "$type" = tag ]; then  # an annotated tag: find its commit
+              sha=$(lookup "repos/$repo/git/tags/$sha" --jq .object.sha) || exit 1
+            fi
+          fi
+
+          if [ -n "$ref" ] && [ -n "$release" ]; then
+            echo "$tag and its release already exist; nothing to publish."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          elif [ -n "$ref" ] && [ "$sha" != "$GITHUB_SHA" ]; then
+            echo "::error::tag $tag points at $sha, not the pushed commit $GITHUB_SHA; a person decides"
+            exit 1
+          elif [ -n "$ref" ]; then
+            echo "$tag is on $GITHUB_SHA but has no release; publishing the release."
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "tag_exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Publishing $tag at $GITHUB_SHA."
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "tag_exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # The same checks as test.yml, on the pushed commit.
+  test:
+    needs: plan
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.13"]
+    steps:
+      - name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
+          if ! git fetch -q --depth 1 origin "${{ github.sha }}"; then
+            git fetch -q origin "${{ github.ref }}"
+          fi
+          git checkout -q "${{ github.sha }}"
+          test "$(git rev-parse HEAD)" = "${{ github.sha }}"
+          git log -1 --format='%H %s'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python3 -m unittest discover -s tests -v
+      - run: python3 plugins/yanf/bin/yanf validate
+      - run: python3 plugins/yanf/bin/yanf components
+
+  # The only job that can write: create the tag on the pushed commit (unless
+  # plan found it there already), then the release with the changelog notes.
+  publish:
+    needs: [plan, test]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v${{ needs.plan.outputs.version }}
+    steps:
+      - name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
+          if ! git fetch -q --depth 1 origin "${{ github.sha }}"; then
+            git fetch -q origin "${{ github.ref }}"
+          fi
+          git checkout -q "${{ github.sha }}"
+          test "$(git rev-parse HEAD)" = "${{ github.sha }}"
+          git log -1 --format='%H %s'
+      - name: Release notes
+        run: |
+          version=$(python3 .github/scripts/release_info.py --notes "$RUNNER_TEMP/notes.md")
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::version $version doesn't match plan's $TAG"
+            exit 1
+          fi
+      - name: Create the tag
+        if: needs.plan.outputs.tag_exists != 'true'
+        run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --jq .object.sha
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)
+          if [ "$sha" != "$GITHUB_SHA" ]; then
+            echo "::error::tag $TAG points at $sha, not the pushed commit $GITHUB_SHA"
+            exit 1
+          fi
+      - name: Create the release
+        run: gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"

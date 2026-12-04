@@ -584,3 +584,28 @@ hook allows that and nothing looser, and subagents can never record one. yanf
 can't verify a chat approval, so it's always marked as one: `approved_via:
 chat` and the quote on the artifact, and `via`/`quote` in the log. It's off by
 default.
+
+## Releasing
+
+Releases are published by `.github/workflows/release.yml`; nobody tags by
+hand. To release version `X.Y.Z`:
+
+1. Bump the three version strings to `X.Y.Z`: `__version__` in
+   `plugins/yanf/lib/yanf/__init__.py`, and `version` in
+   `plugins/yanf/.claude-plugin/plugin.json` and
+   `plugins/yanf-sdlc/.claude-plugin/plugin.json`.
+2. Add a `## X.Y.Z` section to `CHANGELOG.md` (a suffix such as
+   ` — 2026-12-03` is fine). Its body, up to the next `## ` heading, becomes
+   the release notes.
+3. Merge to `main`.
+4. Check the Releases page for `vX.Y.Z`.
+
+On every push to `main` (or a manual run from `main`), the workflow checks
+that the three versions agree and the section exists and isn't empty
+(`.github/scripts/release_info.py`). If tag `vX.Y.Z` and its release already
+exist, it stops there, so merges without a bump publish nothing. Otherwise it
+runs the same checks as `test.yml`, then creates the tag on the pushed commit
+and the release. A failure at any step publishes nothing, except that a
+release that fails after its tag was created gets created on a re-run. A tag
+that already points at another commit fails the run, naming both commits; a
+person decides what to do.
