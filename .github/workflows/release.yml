@@ -11,9 +11,11 @@ on:
 permissions:
   contents: read
 
-# One release run at a time; a running release is never cancelled.
+# One release run on main at a time; a running release is never cancelled.
+# A manual run started on another branch gets a group of its own, so it can't
+# displace a queued main run (its jobs are then skipped by plan's `if:`).
 concurrency:
-  group: release
+  group: ${{ github.ref == 'refs/heads/main' && 'release' || format('release-off-main-{0}', github.run_id) }}
   cancel-in-progress: false
 
 defaults:
@@ -21,16 +23,17 @@ defaults:
     shell: bash
 
 jobs:
-  # Read-only: check the versions and the changelog, then decide whether
-  # there's anything to publish.
+  # Read-only: check the versions, read the changelog notes, and decide
+  # whether there's anything to publish. The only job that runs repo code
+  # besides test, and neither can write.
   plan:
     # workflow_dispatch can be started on any branch; release only from main.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.decide.outputs.version }}
+      notes: ${{ steps.decide.outputs.notes }}
       publish: ${{ steps.decide.outputs.publish }}
-      tag_exists: ${{ steps.decide.outputs.tag_exists }}
     steps:
       # This repository uses SHA-256 object IDs, which actions/checkout
       # doesn't support yet, so check out with plain git (as test.yml does),
@@ -73,7 +76,13 @@ jobs:
           version=$(python3 .github/scripts/release_info.py --notes "$RUNNER_TEMP/notes.md")
           tag="v$version"
           repo="$GITHUB_REPOSITORY"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          delim="NOTES_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+          {
+            echo "version=$version"
+            echo "notes<<$delim"
+            cat "$RUNNER_TEMP/notes.md"
+            echo "$delim"
+          } >> "$GITHUB_OUTPUT"
 
           release=$(lookup "repos/$repo/releases/tags/$tag" --jq .id) || exit 1
           ref=$(lookup "repos/$repo/git/ref/tags/$tag" --jq '.object.type + " " + .object.sha') || exit 1
@@ -94,11 +103,9 @@ jobs:
           elif [ -n "$ref" ]; then
             echo "$tag is on $GITHUB_SHA but has no release; publishing the release."
             echo "publish=true" >> "$GITHUB_OUTPUT"
-            echo "tag_exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "Publishing $tag at $GITHUB_SHA."
             echo "publish=true" >> "$GITHUB_OUTPUT"
-            echo "tag_exists=false" >> "$GITHUB_OUTPUT"
           fi
 
   # The same checks as test.yml, on the pushed commit.
@@ -129,8 +136,10 @@ jobs:
       - run: python3 plugins/yanf/bin/yanf validate
       - run: python3 plugins/yanf/bin/yanf components
 
-  # The only job that can write: create the tag on the pushed commit (unless
-  # plan found it there already), then the release with the changelog notes.
+  # The only job that can write. It checks out nothing and runs no repo code:
+  # it takes the version and notes from plan and only calls gh. It reads the
+  # live tag and release itself, so "Re-run failed jobs" after a failed
+  # release (plan's outputs reused) still finishes the job.
   publish:
     needs: [plan, test]
     if: needs.plan.outputs.publish == 'true'
@@ -140,36 +149,59 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      TAG: v${{ needs.plan.outputs.version }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      NOTES: ${{ needs.plan.outputs.notes }}
     steps:
-      - name: Check out
-        env:
-          TOKEN: ${{ github.token }}
+      - name: Publish
         run: |
-          git init -q --object-format=sha256 .
-          git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
-          if ! git fetch -q --depth 1 origin "${{ github.sha }}"; then
-            git fetch -q origin "${{ github.ref }}"
-          fi
-          git checkout -q "${{ github.sha }}"
-          test "$(git rev-parse HEAD)" = "${{ github.sha }}"
-          git log -1 --format='%H %s'
-      - name: Release notes
-        run: |
-          version=$(python3 .github/scripts/release_info.py --notes "$RUNNER_TEMP/notes.md")
-          if [ "v$version" != "$TAG" ]; then
-            echo "::error::version $version doesn't match plan's $TAG"
+          lookup() {  # as in plan: the result, nothing on 404, fail otherwise
+            local out err
+            err=$(mktemp)
+            if out=$(gh api "$@" 2>"$err"); then
+              printf '%s\n' "$out"
+              return 0
+            fi
+            if grep -q '(HTTP 404)' "$err"; then
+              return 0
+            fi
+            echo "::error::gh api $1 failed: $(head -n 1 "$err")" >&2
+            return 1
+          }
+          # The tag's commit, or nothing when there's no tag.
+          tag_commit() {
+            local ref type sha
+            ref=$(lookup "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha') || return 1
+            [ -n "$ref" ] || return 0
+            read -r type sha <<< "$ref"
+            if [ "$type" = tag ]; then  # an annotated tag: find its commit
+              sha=$(lookup "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq .object.sha) || return 1
+            fi
+            echo "$sha"
+          }
+
+          if [ -z "$VERSION" ] || [ -z "$NOTES" ]; then
+            echo "::error::plan passed no version or notes"
             exit 1
           fi
-      - name: Create the tag
-        if: needs.plan.outputs.tag_exists != 'true'
-        run: |
-          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
-            -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --jq .object.sha
-          sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)
+          TAG="v$VERSION"
+          printf '%s\n' "$NOTES" > "$RUNNER_TEMP/notes.md"
+
+          sha=$(tag_commit) || exit 1
+          if [ -z "$sha" ]; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --jq .ref
+            sha=$(tag_commit) || exit 1
+          else
+            echo "$TAG already exists; not creating it."
+          fi
           if [ "$sha" != "$GITHUB_SHA" ]; then
-            echo "::error::tag $TAG points at $sha, not the pushed commit $GITHUB_SHA"
+            echo "::error::tag $TAG points at ${sha:-nothing}, not the pushed commit $GITHUB_SHA; a person decides"
             exit 1
           fi
-      - name: Create the release
-        run: gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+
+          release=$(lookup "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .id) || exit 1
+          if [ -n "$release" ]; then
+            echo "The $TAG release already exists; nothing more to do."
+          else
+            gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+          fi

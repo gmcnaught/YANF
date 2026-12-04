@@ -183,8 +183,21 @@ class WorkflowShapeTest(unittest.TestCase):
         publish = self.text[self.text.index("\n  publish:\n"):]
         self.assertIn("contents: write", publish)
 
-    def test_runs_never_overlap_or_cancel(self):
-        self.assertIn("\nconcurrency:\n  group: release\n  cancel-in-progress: false\n", self.text)
+    def test_main_runs_never_overlap_or_cancel(self):
+        self.assertIn(
+            "\nconcurrency:\n"
+            "  group: ${{ github.ref == 'refs/heads/main' && 'release' || "
+            "format('release-off-main-{0}', github.run_id) }}\n"
+            "  cancel-in-progress: false\n",
+            self.text,
+        )
+
+    def test_publish_runs_no_repo_code_and_no_expressions_in_run(self):
+        publish = self.text[self.text.index("\n  publish:\n"):]
+        for needle in ("git ", "python3", "uses:", ".github/scripts"):
+            self.assertNotIn(needle, publish)
+        run = publish[publish.index("run: |"):]
+        self.assertNotIn("${{", run)
 
     def test_no_third_party_actions_beyond_setup_python(self):
         uses = [line.strip() for line in self.text.splitlines() if line.strip().startswith(("uses:", "- uses:"))]
