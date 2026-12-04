@@ -18,6 +18,7 @@ import shutil
 from pathlib import Path
 from unittest import mock
 
+import helpers  # noqa: F401  (installs the subprocess guard when run alone)
 from test_hooks_push import FORM, IMPL, PushHookCase
 
 from yanf import hooks

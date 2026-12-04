@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 import coverage_diff
+import helpers  # noqa: F401  (installs the subprocess guard when run alone)
 import timings
 
 

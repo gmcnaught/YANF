@@ -11,6 +11,7 @@ import types
 import unittest
 from pathlib import Path
 
+import helpers  # noqa: F401  (installs the subprocess guard when run alone)
 import suite_ledger as sl
 
 IMPL = "yanf-sdlc:implementer"
