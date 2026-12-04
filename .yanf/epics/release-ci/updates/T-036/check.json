@@ -1,8 +1,8 @@
 {
   "suite": "default",
-  "ran_at": "2026-12-04T03:09:07Z",
+  "ran_at": "2026-12-04T03:13:32Z",
   "ok": true,
-  "total_seconds": 77.91,
+  "total_seconds": 106.84,
   "budget_seconds": 120,
   "over_budget": false,
   "checks": [
@@ -18,14 +18,14 @@
       "command": "python3 plugins/yanf/bin/yanf components",
       "ok": true,
       "exit_code": 0,
-      "seconds": 0.1
+      "seconds": 0.09
     },
     {
       "name": "test",
       "command": "python3 -m unittest discover -s tests",
       "ok": true,
       "exit_code": 0,
-      "seconds": 77.63
+      "seconds": 106.58
     }
   ],
   "cwd": "/home/user/yanf/.yanf/worktrees/T-036",

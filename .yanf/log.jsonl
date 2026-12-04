@@ -383,3 +383,4 @@
 {"ts": "2026-12-04T03:09:17Z", "actor": "Claude", "event": "advance", "ref": "T-036", "frm": "in-progress", "to": "in-verify", "why": "release.yml, release_info.py, tests and docs built; yanf check passes; YAML parsed and run blocks dry-run with stubbed gh; first real run on main is the end-to-end proof"}
 {"ts": "2026-12-04T03:13:18Z", "actor": "Claude", "event": "advance", "ref": "T-035", "frm": "in-verify", "to": "in-pr", "why": "merged into claude/pensive-tesla-1bkdrq on the owner's word"}
 {"ts": "2026-12-04T03:13:18Z", "actor": "Claude", "event": "advance", "ref": "T-035", "frm": "in-pr", "to": "done", "why": "merged; full suite passes"}
+{"ts": "2026-12-04T03:14:05Z", "actor": "Claude", "event": "review", "ref": "T-036", "result": "PASS"}
