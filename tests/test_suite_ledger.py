@@ -627,5 +627,60 @@ class SecondReviewTest(unittest.TestCase):
                 self.assertTrue(any("no longer runs" in f for f in found), found)
 
 
+class VersionTest(unittest.TestCase):
+    """T-035: a release bump changes `yanf --version`'s output, and that alone isn't a finding."""
+
+    T = "test_lifecycle.ContractTest.test_bin_entry_point"
+    SRC = ("test_lifecycle.py::ContractTest.test_bin_entry_point", "self.assertIn('yanf', p.stdout)")
+
+    def version_entry(self, args):
+        return ("assertIn", args, *self.SRC)
+
+    def stored(self, *entries):
+        """A snapshot as `check` reads it from disk: through the ledger's text form."""
+        s = snap([self.T], {(self.T, ()): case(entries)})
+        s.ledger = sl.Ledger.loads(s.ledger.dumps())
+        return s
+
+    def test_versions_normalise_to_the_same_text(self):
+        n = sl.Normaliser("/work/repo", "/tmp", ["2026-12-03"])
+        self.assertEqual(n.text("yanf 0.2.0\n"), "yanf <version>\n")
+        self.assertEqual(n.text("yanf 9.9.9\n"), n.text("yanf 0.2.0\n"))
+        self.assertEqual(n.call(("yanf", "yanf 0.2.0\n"), {}), n.call(("yanf", "yanf 9.9.9\n"), {}))
+        self.assertEqual(n.call(("yanf", "yanf 0.3.0\n"), {}), "('yanf', 'yanf <version>\\n')")
+        self.assertEqual(sl.normalise_version("('yanf', 'yanf 0.2.0\\n')"), "('yanf', 'yanf <version>\\n')")
+
+    def test_other_version_like_numbers_stay(self):
+        n = sl.Normaliser("/work/repo", "/tmp", ["2026-12-03"])
+        for text in ("Python 3.11.4", "python 3.11", "# base x python 3.13.0", "requires Python 3.11+",
+                     "yanf 3.11", "yanf 0.2.0.1", "yanf 0.2.0rc1", "plugins/yanf 0.2.0", "my-yanf 1.2.3",
+                     "yanf-sdlc 0.2.0", "version 0.2.0", "yanf v0.2.0", "yanfx 0.2.0"):
+            with self.subTest(text=text):
+                self.assertEqual(n.text(text), text)
+                self.assertEqual(sl.normalise_version(text), text)
+        self.assertEqual(n.text("yanf " + "a" * 40), "yanf <sha>")
+        self.assertEqual(n.text("[main 8659238] yanf 0.2.0"), "[main <sha>] yanf <version>")
+
+    def test_a_release_bump_is_not_a_finding(self):
+        # The baseline was stored before this rule, with the version as it was then.
+        base = self.stored(self.version_entry("('yanf', 'yanf 0.2.0\\n')"))
+        cur = self.stored(entry("assertIn", "yanf", "yanf 0.3.0\n", loc=self.SRC[0], src=self.SRC[1]))
+        self.assertEqual(run_check(base, cur), [])
+        self.assertEqual(run_check(base, self.stored(self.version_entry("('yanf', 'yanf 9.9.9\\n')"))), [])
+
+    def test_a_changed_version_assert_is_still_a_finding(self):
+        base = self.stored(self.version_entry("('yanf', 'yanf 0.2.0\\n')"),
+                           ("assertEqual", "(0, 0)", self.SRC[0], "self.assertEqual(p.returncode, 0)"))
+        dropped = self.stored(("assertEqual", "(0, 0)", self.SRC[0], "self.assertEqual(p.returncode, 0)"))
+        self.assertEqual(run_check(base, dropped),
+                         [f"rule 2: {self.T} []: assertIn('yanf', 'yanf <version>\\n') is no longer seen"])
+        for args in ("('', 'yanf 0.3.0\\n')", "('yanf', 'yanf\\n')", "('yanf', '')"):
+            with self.subTest(args=args):
+                changed = self.stored(self.version_entry(args),
+                                      ("assertEqual", "(0, 0)", self.SRC[0], "self.assertEqual(p.returncode, 0)"))
+                self.assertEqual(run_check(base, changed),
+                                 [f"rule 2: {self.T} []: assertIn('yanf', 'yanf <version>\\n') is no longer seen"])
+
+
 if __name__ == "__main__":
     unittest.main()

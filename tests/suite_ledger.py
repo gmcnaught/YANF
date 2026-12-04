@@ -93,6 +93,18 @@ GROUPS = ("hooks", "forge", "binding", "rest")
 # ---------------------------------------------------------------------------
 # Normalisation
 
+#: `yanf --version` prints `yanf X.Y.Z`, so a release bump changes the text a test sees. Only that
+#: exact form is replaced: `yanf` as its own word (not a path's or another name's tail) and three
+#: dot-separated numbers that end there. Python versions, shas and other numbers stay literal.
+YANF_VERSION = re.compile(r"(?<![\w./-])yanf \d+\.\d+\.\d+(?![\w.])")
+
+
+def normalise_version(s):
+    """`yanf X.Y.Z` -> `yanf <version>`. Applied when a ledger is captured and again when one is
+    read, so a baseline stored before the rule compares equal to a tree on a later release."""
+    return YANF_VERSION.sub("yanf <version>", s)
+
+
 
 class Normaliser:
     """Canonical text for a value, with per-run values replaced by a small, explicit rule list.
@@ -102,7 +114,8 @@ class Normaliser:
     abbreviated commit id (`X..Y`, `[branch X]`, after `commit `, ` at `, ` for `, or the whole
     string) -> <sha>; other hex runs of 13 or more with a digit and a letter -> <hexN>; float
     seconds (`"..._seconds": 0.05`, `0.05s`, and dict values under a `*seconds` key) -> <secs>;
-    ISO timestamps -> <ts>; the run's own dates -> <today>; os.environ itself -> <os.environ>.
+    ISO timestamps -> <ts>; the run's own dates -> <today>; `yanf X.Y.Z` -> `yanf <version>`
+    (see `normalise_version`); os.environ itself -> <os.environ>.
     Everything else stays literal, so reason text compares exactly. Sets and dict items are
     sorted and object addresses dropped, so a value's text doesn't depend on hashing or memory.
     """
@@ -131,6 +144,7 @@ class Normaliser:
                       "<ts>"))
         for day in sorted(set(today)):
             rules.append((re.compile(re.escape(day)), "<today>"))
+        rules.append((YANF_VERSION, "yanf <version>"))
         self.rules = rules
 
     @classmethod
@@ -579,9 +593,15 @@ class Ledger:
             else:
                 key = (rec["case"], tuple(tuple(p) for p in rec["params"]))
                 cases[key] = Case(frozenset(rec["agents"]), frozenset(rec["ran"]),
-                                  frozenset(tuple(e) for e in rec["entries"]),
-                                  frozenset(tuple(e) for e in rec.get("fixture", ())))
+                                  frozenset(_read_entry(e) for e in rec["entries"]),
+                                  frozenset(_read_entry(e) for e in rec.get("fixture", ())))
         return cls(header, defs, cases, run, kept)
+
+
+def _read_entry(e):
+    """A stored entry, with rules added since it was captured applied to its argument text."""
+    method, args, *rest = e
+    return (method, normalise_version(args), *rest)
 
 
 def record(root):
