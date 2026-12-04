@@ -77,7 +77,7 @@ budget_seconds = 120
 validate   = "python3 plugins/yanf/bin/yanf validate"
 components = "python3 plugins/yanf/bin/yanf components"
 # lint = "ruff check ."
-test = "python3 -m unittest discover -s tests"
+test = "python3 tests/parallel.py"   # every test, one module per CPU; CI runs plain unittest discover
 
 # [feedback.suites.qa]
 # e2e = "npx playwright test"
