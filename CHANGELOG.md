@@ -38,9 +38,13 @@
     to it, or an ancestor of it.
 
 ### Test suite
-- The suite runs in about 60s, down from about 105s, without losing any
-  behaviour: cached project templates, subTests for near-identical cases,
-  and one caller where a rule ignores the caller.
+- `yanf check` runs in about 25–35s, down from about 105s, without losing
+  any behaviour: cached project templates, subTests for near-identical
+  cases, one caller where a rule ignores the caller, and a stdlib parallel
+  runner (`tests/parallel.py`) as the `[feedback]` test command. CI still
+  runs the suite serially.
+- A per-test subprocess guard fails any test that starts more than 100
+  subprocesses, unless it is in a frozen allowance table.
 - New tools under `tests/`:
   - `timings.py`: per-test timings; it exits 1 above half of the
     `[feedback]` budget.
@@ -50,6 +54,11 @@
 - Fixed a CI-only failure (a git commit in a test had no identity) and a
   flaky template-copy test.
 
+### Releases
+- Releases publish from CI: when a new version reaches `main`, the release
+  workflow tags `v<version>` and creates a GitHub Release with that
+  version's section of this changelog.
+
 ### Known gaps
 - **Jira tracker deferred** (T-005).
 - **Evidence-edit bypasses** (I-015): the hook can be talked around. A
@@ -57,8 +66,6 @@
 - **Push-hook residuals** (I-016) are accepted. The server-side "Protect
   Main" ruleset is the control: no direct pushes to main, PRs required, and
   stale reviews dismissed.
-- **`yanf check` takes about 62s**, just over the 60s target. A parallel
-  runner (T-032) and a per-test subprocess cap (T-030) are in progress.
 
 ## 0.2.0 — 2026-12-02
 - **M2:** the conductor (`/yanf:run`), default roles, guardrail hooks,
