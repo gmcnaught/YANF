@@ -12,7 +12,7 @@ never does the work itself.
 import json
 import shutil
 
-from . import log, worktree
+from . import hostcli, log, worktree
 from . import risk as risk_mod
 from .deps import blockers, conflicting_active
 from .errors import YanfFail
@@ -116,6 +116,24 @@ def _preconditions(repo, art, frm, to, why, allow_unchecked=False):
                 ref=art.ref,
             )
     if to == "in-pr":
+        # The diff may touch more than the plan said: re-check the floors.
+        a = risk_mod.assess(repo, art, base=stack_base(art, repo), diff=True)
+        if a["below_floor"]:
+            rules = a.get("diff_rules") or a.get("scope_rules") or []
+            names = "; ".join(r["why"] or ", ".join(r["paths"]) for r in rules)
+            raise YanfFail(
+                f"the change touches paths with an impact floor of {a['floor']} ({names}), above the task's "
+                f"{art.meta.get('impact') or 'unrated'}: `yanf risk set {art.ref} impact={a['floor']} --why \"...\"`",
+                code="risk-raised",
+                ref=art.ref,
+            )
+        if risk_mod.task_tier(repo.config, art) == "high" and not art.meta.get("plan_approved_by"):
+            raise YanfFail(
+                f"{art.ref} is now high risk: a person approves it before the pull request "
+                f"(`yanf gate approve {art.ref}`)",
+                code="gated",
+                ref=art.ref,
+            )
         report = repo.verify_for(art.ref)
         if report is None or report.meta.get("result") != "PASS":
             raise YanfFail(
@@ -123,6 +141,109 @@ def _preconditions(repo, art, frm, to, why, allow_unchecked=False):
                 code="not-verified",
                 ref=art.ref,
             )
+        if worktree.is_git_project(repo.config):
+            _check_verified_commit(repo, art)
+
+
+def verified_commit(repo, task):
+    """The `commit` the task's PASS verify report recorded, or None (no PASS, or none recorded)."""
+    report = repo.verify_for(task.ref)
+    if report is None or report.meta.get("result") != "PASS":
+        return None
+    commit = report.meta.get("commit")
+    return commit if isinstance(commit, str) and commit else None
+
+
+def origin_tip(config, branch, cwd=None):
+    """The sha of `refs/heads/<branch>` on `origin`, or None when origin has no such branch
+    or there is no `origin` remote (checked locally first: no host call then).
+
+    `cwd` is where git runs (default: the project root); pass the directory a push of
+    the branch would run in, so origin means the same remote for both.
+
+    Reads origin with `git ls-remote` through hostcli, which raises YanfFail `auth`,
+    `unreachable` or `rate-limited`. Any other failure, or output that isn't a sha,
+    raises YanfFail `git`.
+    """
+    if not worktree.valid_branch_name(branch):
+        raise YanfFail(f"{branch!r} is not a valid branch name", code="no-branch")
+    cwd = cwd or config.root
+    try:
+        remote = worktree._git(cwd, "remote", "get-url", "origin", check=False)
+    except worktree._GIT_UNAVAILABLE as e:
+        raise YanfFail(f"git remote get-url origin failed: {e}", code="git") from e
+    if remote.returncode == 2:  # git's exit code for "No such remote"
+        return None
+    if remote.returncode != 0:
+        raise YanfFail(f"git remote get-url origin failed: {hostcli.redact((remote.stderr or '').strip())}",
+                       code="git")
+    ref = f"refs/heads/{branch}"
+    p = hostcli.run(["git", "ls-remote", "origin", ref], cwd=cwd)
+    if not p.ok:
+        raise YanfFail(f"git ls-remote origin {ref} failed: {(p.stderr or p.stdout).strip() or f'exit {p.code}'}",
+                       code="git")
+    # ls-remote matches its pattern against the tail of each ref: keep the exact ref only.
+    shas = [line.split("\t", 1)[0] for line in p.stdout.splitlines()
+            if line.partition("\t")[2].strip() == ref]
+    if not shas:
+        return None
+    if len(shas) != 1 or not worktree._SHA.fullmatch(shas[0]):
+        raise YanfFail(f"git ls-remote origin {ref} gave {p.stdout.strip()!r}, not one commit sha", code="git")
+    return shas[0]
+
+
+def _is_ancestor(cwd, older, newer):
+    """True when `older` is an ancestor of `newer`, False when it isn't or this checkout
+    doesn't have it (ancestry can't be proved). Raises YanfFail `git` when git fails otherwise."""
+    try:
+        p = worktree._git(cwd, "merge-base", "--is-ancestor", older, newer, check=False)
+        if p.returncode == 0:
+            return True
+        if p.returncode == 1:
+            return False
+        if p.returncode == 128 and worktree._git(cwd, "cat-file", "-e", f"{older}^{{commit}}",
+                                                 check=False).returncode != 0:
+            return None
+    except worktree._GIT_UNAVAILABLE as e:
+        raise YanfFail(f"git merge-base --is-ancestor failed: {e}", code="git") from e
+    raise YanfFail(f"git merge-base --is-ancestor {older} {newer} failed: "
+                   f"{(p.stderr or p.stdout).strip() or f'exit {p.returncode}'}", code="git")
+
+
+def _check_verified_commit(repo, task):
+    """In a git project, `in-pr` needs the verified commit (V) at the local tip of the task's
+    branch, then origin's branch absent, at V, or at an ancestor of V (an earlier verified
+    push, before review fixes). The local check runs first, with no host call."""
+    ref = task.ref
+    branch = task.meta.get("branch")
+    tip = worktree.branch_tip(repo.config.root, branch)
+    v = verified_commit(repo, task)
+    way_back = (f"to verify the tip: `yanf advance {ref} in-progress`, `yanf check --task {ref}`, "
+                f"`yanf advance {ref} in-verify`, then verify again")
+    if v != tip:
+        what = f"is for {v}" if v else "has no verified commit (none recorded)"
+        raise YanfFail(
+            f"{ref}'s verify report {what}, but {branch} is at {tip}; {way_back}",
+            code="not-verified",
+            ref=ref,
+        )
+    # Read origin where `forge open` pushes from: the task's worktree, or the root without one.
+    wt = repo.config.worktree_for(ref)
+    cwd = wt if wt.is_dir() else repo.config.root
+    theirs = origin_tip(repo.config, branch, cwd=cwd)
+    if theirs is None or theirs == v:
+        return
+    ancestor = _is_ancestor(cwd, theirs, v)
+    if ancestor:
+        return
+    why = "isn't present locally, so it can't be shown to be an ancestor of" if ancestor is None \
+        else "is not an ancestor of"
+    raise YanfFail(
+        f"origin's {branch} is at {theirs}, which {why} the verified commit {v}; a person must look at "
+        f"what was pushed there, then bring the local branch to it and verify again ({way_back})",
+        code="not-verified",
+        ref=ref,
+    )
 
 
 def check_start(repo, task):
@@ -280,7 +401,11 @@ def next_actions(repo):
                 continue  # offered next time, once the conflicting task is done
             offered.append(t)
             base = stack_base(t, repo)
-            acts.append(_action(cfg, "build", t.ref, "ready to build", base=base))
+            act = _action(cfg, "build", t.ref, "ready to build", base=base)
+            slot = t.meta.get("role")
+            if slot and slot in cfg.builder_slots:
+                act["component"] = {**act["component"], "role": slot, "agent": cfg.resolve_role(slot)}
+            acts.append(act)
         elif st == "in-verify":
             report = repo.verify_for(t.ref)
             if report is not None and report.meta.get("result") == "PASS":

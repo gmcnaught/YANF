@@ -1,0 +1,83 @@
+# Condensed-test mapping (forge). Read with the other files in tests/condensed/ as one
+# mapping (the PRD's tests/condensed.txt); `python3 tests/suite_ledger.py check` enforces it.
+# Lines are one of three kinds; `#` starts a comment, and every line ends with `  # <reason>`.
+#
+#   id-level, one per removed or merged baseline id:
+#     <baseline id> -> <target id>[ [<k>=<v>, ...]]  # reason
+#   caller-drop, running a caller-independent rule under one caller:
+#     <baseline id> [<k>=<v>, ...|*] -> <target id> [<k>=<v>, ...|*]  # caller-drop <agent>: <rule>
+#   helper-assert, for an assert that lives in a helper rather than a test:
+#     assert <file>::<qualname> <source> -> <target id>  # reason
+#
+# Brackets select subTest parameters (a case matches when it has all of them); `*` is every
+# case of the id. A value is a Python literal or bare text, e.g. [agent=None] or
+# [command='git push origin a:a # main']. A caller-drop <agent> is the dropped caller: IMPL,
+# PM or a full agent_type, and it must be a baseline caller of every case the line selects.
+
+# T-027: forge drivers and hostcli
+test_forge_drivers.PreflightGitHubTest.test_reports_forge_authenticated_and_stacking -> test_forge_drivers.PreflightTest.test_reports_forge_authenticated_and_stacking [forge=github]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_drivers.PreflightGitLabTest.test_reports_and_uses_glab -> test_forge_drivers.PreflightTest.test_reports_forge_authenticated_and_stacking [forge=gitlab]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_drivers.PreflightGitHubTest.test_auth_failure_exits_1_with_reason -> test_forge_drivers.PreflightTest.test_auth_failure_exits_1_with_reason [forge=github]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_drivers.PreflightGitLabTest.test_auth_failure -> test_forge_drivers.PreflightTest.test_auth_failure_exits_1_with_reason [forge=gitlab]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_drivers.PreflightGitHubTest.test_unreachable_host_exits_1_with_reason -> test_forge_drivers.PreflightTest.test_unreachable_host_exits_1_with_reason [forge=github]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_drivers.PreflightGitLabTest.test_unreachable -> test_forge_drivers.PreflightTest.test_unreachable_host_exits_1_with_reason [forge=gitlab]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_drivers.PreflightGitHubTest.test_native_when_stack_help_succeeds_and_no_extension -> test_forge_drivers.PreflightTest.test_native_when_stack_help_succeeds [forge=github]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_drivers.PreflightGitLabTest.test_native_when_glab_stack_help_succeeds -> test_forge_drivers.PreflightTest.test_native_when_stack_help_succeeds [forge=gitlab]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_drivers.PreflightGitHubTest.test_preflight_declares_native_commands -> test_forge_drivers.PreflightTest.test_preflight_declares_native_commands [forge=github]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_drivers.PreflightGitLabTest.test_preflight_declares_native_commands -> test_forge_drivers.PreflightTest.test_preflight_declares_native_commands [forge=gitlab]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_drivers.PreflightGitHubTest.test_every_call_rechecks -> test_forge_drivers.PreflightTest.test_every_call_rechecks [forge=github]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_drivers.PreflightGitLabTest.test_every_call_rechecks -> test_forge_drivers.PreflightTest.test_every_call_rechecks [forge=gitlab]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_drivers.StatusGitHubTest.test_state_review_ci_and_base -> test_forge_drivers.StatusTest.test_state_review_ci_and_base [forge=github]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_drivers.StatusGitLabTest.test_state_review_ci_and_base -> test_forge_drivers.StatusTest.test_state_review_ci_and_base [forge=gitlab]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_drivers.StatusGitHubTest.test_states -> test_forge_drivers.StatusTest.test_states [forge=github]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_drivers.StatusGitLabTest.test_states -> test_forge_drivers.StatusTest.test_states [forge=gitlab]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_drivers.StatusGitHubTest.test_review_decisions -> test_forge_drivers.StatusTest.test_review_decisions [forge=github]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_drivers.StatusGitLabTest.test_review_decisions -> test_forge_drivers.StatusTest.test_review_decisions [forge=gitlab]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_drivers.StatusGitHubTest.test_ci_from_check_runs_and_commit_statuses -> test_forge_drivers.StatusTest.test_ci [forge=github]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_drivers.StatusGitLabTest.test_ci_from_head_pipeline -> test_forge_drivers.StatusTest.test_ci [forge=gitlab]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_drivers.StatusGitHubTest.test_no_pr_exits_1 -> test_forge_drivers.StatusTest.test_no_pr_exits_1 [forge=github]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_drivers.StatusGitLabTest.test_no_pr -> test_forge_drivers.StatusTest.test_no_pr_exits_1 [forge=gitlab]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_drivers.StatusGitHubTest.test_rate_limited -> test_forge_drivers.StatusTest.test_rate_limited [forge=github]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_drivers.StatusGitLabTest.test_rate_limited -> test_forge_drivers.StatusTest.test_rate_limited [forge=gitlab]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_drivers.ConfigAndLoaderTest.test_missing_glab_is_no_cli -> test_forge_drivers.ConfigAndLoaderTest.test_missing_cli_is_no_cli [forge=gitlab]  # the glab twin of the missing-gh case, merged
+test_hostcli.RunTest.test_auth_status_failure -> test_hostcli.RunTest.test_auth_failures [case=auth_status_failure]  # error-mapping cases merged into one table
+test_hostcli.RunTest.test_http_401 -> test_hostcli.RunTest.test_auth_failures [case=http_401]  # error-mapping cases merged into one table
+test_hostcli.RunTest.test_not_logged_in -> test_hostcli.RunTest.test_auth_failures [case=not_logged_in]  # error-mapping cases merged into one table
+test_hostcli.PushTest.test_a_push_refmap_in_git_config_cannot_redirect_the_push -> test_hostcli.PushTest.test_a_push_refmap_cannot_redirect_the_push [where='git config']  # git config and environment twins merged; each runs on its own copy
+test_hostcli.PushTest.test_a_push_refmap_in_the_environment_cannot_redirect_the_push -> test_hostcli.PushTest.test_a_push_refmap_cannot_redirect_the_push [where=environment]  # git config and environment twins merged; each runs on its own copy
+test_hostcli.PushTest.test_follow_tags_in_git_config_pushes_no_tags -> test_hostcli.PushTest.test_follow_tags_pushes_no_tags [where='git config']  # git config and environment twins merged; each runs on its own copy
+test_hostcli.PushTest.test_follow_tags_in_the_environment_pushes_no_tags -> test_hostcli.PushTest.test_follow_tags_pushes_no_tags [where=environment]  # git config and environment twins merged; each runs on its own copy
+test_hostcli.PushTest.test_push_options_in_git_config_never_reach_the_remote -> test_hostcli.PushTest.test_push_options_never_reach_the_remote [where='git config']  # git config and environment twins merged; each runs on its own copy
+test_hostcli.PushTest.test_push_options_in_the_environment_never_reach_the_remote -> test_hostcli.PushTest.test_push_options_never_reach_the_remote [where=environment]  # git config and environment twins merged; each runs on its own copy
+test_hostcli.PushTest.test_push_refuses_a_task_with_no_branch -> test_hostcli.PushTest.test_push_refuses_unsafe_branches [case=a_task_with_no_branch]  # branch refusals merged into one table; every name kept
+test_hostcli.PushTest.test_push_refuses_head -> test_hostcli.PushTest.test_push_refuses_unsafe_branches [case=head]  # branch refusals merged into one table; every name kept
+test_hostcli.PushTest.test_push_refuses_main -> test_hostcli.PushTest.test_push_refuses_unsafe_branches [case=main]  # branch refusals merged into one table; every name kept
+test_hostcli.PushTest.test_push_refuses_master -> test_hostcli.PushTest.test_push_refuses_unsafe_branches [case=master]  # branch refusals merged into one table; every name kept
+test_hostcli.PushTest.test_push_refuses_the_configured_base -> test_hostcli.PushTest.test_push_refuses_unsafe_branches [case=the_configured_base]  # branch refusals merged into one table; every name kept
+test_hostcli.PushTest.test_push_refuses_force -> test_hostcli.PushTest.test_push_refuses_unsafe_branches [case=force]  # branch refusals merged into one table; every name kept
+test_hostcli.PushTest.test_push_refuses_mirror -> test_hostcli.PushTest.test_push_refuses_unsafe_branches [case=mirror]  # branch refusals merged into one table; every name kept
+test_hostcli.PushTest.test_push_refuses_all -> test_hostcli.PushTest.test_push_refuses_unsafe_branches [case=all]  # branch refusals merged into one table; every name kept
+test_hostcli.PushTest.test_push_refuses_delete -> test_hostcli.PushTest.test_push_refuses_unsafe_branches [case=delete]  # branch refusals merged into one table; every name kept
+test_hostcli.PushTest.test_push_refuses_a_plus_refspec -> test_hostcli.PushTest.test_push_refuses_unsafe_branches [case=a_plus_refspec]  # branch refusals merged into one table; every name kept
+test_hostcli.PushTest.test_push_refuses_a_colon_refspec -> test_hostcli.PushTest.test_push_refuses_unsafe_branches [case=a_colon_refspec]  # branch refusals merged into one table; every name kept
+test_hostcli.PushTest.test_push_refuses_other_unsafe_names -> test_hostcli.PushTest.test_push_refuses_unsafe_branches [case=other_unsafe_names]  # branch refusals merged into one table; every name kept
+
+# T-027: forge open and restack
+test_forge_open.OpenGitHubTest.test_opens_a_stacked_pull_request -> test_forge_open.OpenTest.test_opens_a_stacked_pull_request [forge=github]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_open.OpenGitLabTest.test_chained_flow -> test_forge_open.OpenTest.test_opens_a_stacked_pull_request [forge=gitlab]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_open.OpenGitHubTest.test_a_forks_pull_request_is_never_reused -> test_forge_open.OpenTest.test_a_forks_pull_request_is_never_reused [forge=github]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_open.OpenGitLabTest.test_a_forks_merge_request_is_never_reused -> test_forge_open.OpenTest.test_a_forks_pull_request_is_never_reused [forge=gitlab]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_restack.RestackChainTest.test_moves_parent_to_done_and_restacks_the_chain -> test_forge_restack.RestackChainTest.test_restacks_the_chain [forge=github]  # ran the same restack as its siblings; their checks now share one run
+test_forge_restack.RestackChainTest.test_pushes_both_branches_through_hostcli_push_without_force -> test_forge_restack.RestackChainTest.test_restacks_the_chain [forge=github]  # ran the same restack as its siblings; their checks now share one run
+test_forge_restack.RestackChainTest.test_remote_diffs_touch_only_each_tasks_files -> test_forge_restack.RestackChainTest.test_restacks_the_chain [forge=github]  # ran the same restack as its siblings; their checks now share one run
+test_forge_restack.RestackChainTest.test_missing_worktree_is_created_on_the_existing_branch -> test_forge_restack.RestackChainTest.test_restacks_the_chain [forge=github]  # ran the same restack as its siblings; their checks now share one run
+test_forge_restack.RestackGitLabTest.test_restacks_the_chain_through_glab -> test_forge_restack.RestackChainTest.test_restacks_the_chain [forge=gitlab]  # GitLab twin of the chain restack, merged
+test_forge_restack.RestackRefusalTest.test_native_stacking_needs_a_person_and_runs_nothing -> test_forge_restack.RestackRefusalTest.test_native_stacking_needs_a_person [forge=github]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_restack.RestackGitLabTest.test_native_stacking_needs_a_person -> test_forge_restack.RestackRefusalTest.test_native_stacking_needs_a_person [forge=gitlab]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_restack.RestackRefusalTest.test_merged_pr_from_a_fork_needs_a_person -> test_forge_restack.RestackRefusalTest.test_prs_from_forks_need_a_person [forge=github, pr=merged]  # fork refusals for the merged and the child pull request, merged with their GitLab twin
+test_forge_restack.RestackRefusalTest.test_child_pr_from_a_fork_needs_a_person -> test_forge_restack.RestackRefusalTest.test_prs_from_forks_need_a_person [forge=github, pr=child]  # fork refusals for the merged and the child pull request, merged with their GitLab twin
+test_forge_restack.RestackGitLabTest.test_merge_requests_from_forks_need_a_person -> test_forge_restack.RestackRefusalTest.test_prs_from_forks_need_a_person [forge=gitlab]  # GitHub/GitLab twins merged; the subTest names the forge
+test_forge_restack.RestackMergeOptionsTest.test_no_commit -> test_forge_restack.RestackMergeOptionsTest.test_merge_options_dont_change_the_merges [value='--no-commit']  # one mergeOptions value per test, merged into a table; each runs on its own copy
+test_forge_restack.RestackMergeOptionsTest.test_squash -> test_forge_restack.RestackMergeOptionsTest.test_merge_options_dont_change_the_merges [value='--squash']  # one mergeOptions value per test, merged into a table; each runs on its own copy
+test_forge_restack.RestackMergeOptionsTest.test_strategy_ours -> test_forge_restack.RestackMergeOptionsTest.test_merge_options_dont_change_the_merges [value='-s ours']  # one mergeOptions value per test, merged into a table; each runs on its own copy
+test_forge_restack.RestackMergeOptionsTest.test_ff_only -> test_forge_restack.RestackMergeOptionsTest.test_merge_options_dont_change_the_merges [value='--ff-only']  # one mergeOptions value per test, merged into a table; each runs on its own copy

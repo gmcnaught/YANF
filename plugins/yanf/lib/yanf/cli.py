@@ -13,15 +13,15 @@ from . import __version__
 from . import check as check_mod
 from . import components as components_mod
 from . import gates, hooks as hooks_mod, inbox as inbox_mod, lifecycle, log, readiness as readiness_mod
-from . import packet as packet_mod, roles as roles_mod, worktree as worktree_mod
-from . import risk as risk_mod
+from . import packet as packet_mod, roles as roles_mod, statecommit, worktree as worktree_mod
+from . import forge as forge_mod, risk as risk_mod
 from .artifacts import Repo, normalize_ref
 from .config import CONFIG_NAME, STATE_DIR, Config, find_root, template_path
 from .deps import waves
 from .errors import YanfError, YanfFail
 from .output import Result, error_result, table
 from .schemas import TEMPLATES
-from .trackers import get_tracker
+from .trackers import common as tracker_common, get_tracker
 from .util import actor, as_list, check_name, now_iso
 from .validate import validate_artifact, validate_repo
 
@@ -126,18 +126,33 @@ def cmd_new(args):
         for d in deps + conflicts:
             if repo.find(d) is None:
                 raise YanfFail(f"no task {d}", code="dangling-ref", ref=d)
-        tier = risk_mod.tier(repo.config.risk_matrix, args.impact, args.likelihood)
+        impact = args.impact
+        fl, fl_rules = risk_mod.floor(repo.config, as_list(args.scope), exact=False)
+        raised = None
+        if fl and risk_mod.rank(impact) < risk_mod.rank(fl):
+            raised = (impact, fl, "; ".join(r["why"] or ", ".join(r["paths"]) for r in fl_rules))
+            impact = fl
+        tier = risk_mod.tier(repo.config.risk_matrix, impact, args.likelihood)
         meta = {
             "id": id_, "title": args.title, "epic": epic.meta["name"], "status": "open",
             "created": now, "updated": now,
             "depends_on": deps, "conflicts_with": conflicts, "parallel": not args.serial,
             "scope": as_list(args.scope),
-            "impact": args.impact, "likelihood": args.likelihood, "risk": tier, "risk_why": args.risk_why,
+            "impact": impact, "likelihood": args.likelihood, "risk": tier, "risk_why": args.risk_why,
             "branch": f"yanf/{epic.meta['name']}/{id_}", "tracker_ref": None,
         }
+        if args.role:
+            if args.role not in repo.config.builder_slots:
+                raise YanfFail(f"role {args.role!r} isn't a builder; builders: "
+                               f"{', '.join(repo.config.builder_slots)} (add it to [stage.build].roles)",
+                               code="bad-role")
+            meta["role"] = args.role
         body = TEMPLATES["task"].format(id=id_, title=args.title)
         art = repo.create("task", id_, repo.path_for("task", id_=id_, epic=epic.meta["name"]), meta, body)
         nxt = [f"fill in {_rel(repo, art.path)}", f"yanf deps {epic.meta['name']}"]
+        if raised:
+            nxt.insert(0, f"impact raised from {raised[0] or 'unrated'} to {raised[1]} by the scope's impact rules "
+                          f"({raised[2]})")
         if tier == "high":
             nxt.append(f"high risk: a person approves the plan with `yanf gate approve {id_}`")
     else:  # pragma: no cover - argparse restricts choices
@@ -258,8 +273,9 @@ def cmd_gate(args):
         return Result(data=g, failed=not g["approved"],
                       render=lambda r: f"{ref}: {'approved by ' + str(g['approved_by']) if g['approved_by'] else 'not approved'}"
                       if g.get("required", True) else f"{ref}: no approval needed ({g.get('risk') or 'unrated'} risk)")
-    g = gates.approve(repo, ref, args.as_)
-    return Result(data=g, render=lambda r: f"✓ {ref} approved by {g['approved_by']}",
+    g = gates.approve(repo, ref, args.as_, via=args.via, quote=args.quote)
+    return Result(data=g, render=lambda r: f"✓ {ref} approved by {g['approved_by']}"
+                  + (" (in chat)" if g.get("approved_via") == "chat" else ""),
                   next=["yanf next"])
 
 
@@ -343,10 +359,21 @@ def cmd_check(args):
         cwd = str(repo.config.worktree_for(task.ref))  # check the task's code, wherever yanf is run from
     if cwd is None:
         cwd = str(repo.config.work_dir)
+    # Task evidence (R11): what was checked, read before the run in the directory it runs in.
+    state = tracked = None
+    if task is not None:
+        state = {"head": None, "branch": None, "clean": None}
+        if worktree_mod.is_git_project(repo.config):
+            state = worktree_mod.head_state(cwd)
+            tracked = worktree_mod.tracked_changes(cwd)
     rep = check_mod.run(repo.config, suite=args.suite, only=as_list(args.only) or None, cwd=cwd)
     rep["cwd"] = cwd
     saved = None
     if task is not None:
+        if state["head"] is not None and (worktree_mod.head_sha(cwd) != state["head"] or tracked is None
+                                          or worktree_mod.tracked_changes(cwd) != tracked):
+            state["head"] = None  # HEAD or tracked files changed during the run: no single commit was checked
+        rep.update(state)
         saved = _rel(repo, check_mod.save_for_task(repo, task, rep))
         rep["saved_to"] = saved
 
@@ -418,12 +445,47 @@ def cmd_review(args):
                        code="bad-state", ref=task.ref)
     verdict = args.verdict.upper()
     evidence = task.path.parent / "updates" / task.ref / "check.json"
-    check_ok = None
+    check_ok, saved = None, {}
     if evidence.is_file():
         try:
-            check_ok = bool(json.loads(evidence.read_text()).get("ok"))
+            saved = json.loads(evidence.read_text())
         except ValueError:
-            check_ok = None
+            saved = None
+        if isinstance(saved, dict):
+            check_ok = bool(saved.get("ok"))
+        else:
+            saved = {}
+    # In a git project the report binds the commit it reviewed: the tip of the
+    # task's branch in the control checkout, always read from git (PRD R12).
+    git = worktree_mod.is_git_project(repo.config)
+    commit, bound = None, check_ok is True
+    if git and verdict == "PASS":
+        commit = worktree_mod.branch_tip(repo.config.root, task.meta.get("branch"))  # no-branch / git
+        wt = repo.config.worktree_for(task.ref)
+        if wt.exists() and not worktree_mod.is_clean_strict(wt):
+            raise YanfFail(f"{task.ref}'s worktree {wt} has uncommitted changes; commit or remove them, "
+                           f"then run `yanf check --task {task.ref}` again", code="dirty", ref=task.ref)
+        head, branch, checked_branch = saved.get("head"), task.meta.get("branch"), saved.get("branch")
+        same_branch = checked_branch is None or checked_branch == branch  # None: a detached HEAD
+        bound = (check_ok is True and saved.get("clean") is True and isinstance(head, str) and head == commit
+                 and same_branch)
+        if check_ok is True and not bound and not args.allow_unchecked:
+            if head != commit:
+                why = f"is for {head or 'no commit'}"
+            elif not same_branch:
+                why = f"ran on branch {checked_branch!r}, not {branch!r}"
+            else:
+                why = "was run with uncommitted changes"
+            raise YanfFail(
+                f"PASS needs check evidence for the branch tip: the check {why}, and "
+                f"{branch} is at {commit}. Run `yanf check --task {task.ref}` again",
+                code="not-checked", ref=task.ref,
+            )
+    elif git:
+        try:
+            commit = worktree_mod.branch_tip(repo.config.root, task.meta.get("branch"))
+        except YanfFail:
+            commit = None  # a FAIL is never refused for a missing commit
     if verdict == "PASS" and check_ok is not True and not args.allow_unchecked:
         raise YanfFail(
             f"PASS needs passing check evidence: run `yanf check --task {task.ref}` first "
@@ -436,7 +498,8 @@ def cmd_review(args):
     findings = "\n".join(f"- {f}" for f in (args.finding or [])) or "None."
     meta = {"task": task.ref, "result": verdict, "created": now_iso(), "reviewer": actor(),
             "check_evidence": _rel(repo, evidence) if evidence.is_file() else None,
-            "checks_passed": check_ok, "unchecked": bool(args.allow_unchecked and check_ok is not True)}
+            "checks_passed": check_ok, "unchecked": bool(args.allow_unchecked and not bound),
+            "commit": commit}
     body = TEMPLATES["verify"].format(task=task.ref, result=verdict, summary=args.summary or "", findings=findings)
     if args.guide:
         body = body.rstrip("\n") + "\n\n## Review Guide\n\n" + "\n".join(f"- {g}" for g in args.guide) + "\n"
@@ -468,6 +531,69 @@ def cmd_role(args):
     )
 
 
+def cmd_commit(args):
+    cfg = Config.load(find_root(getattr(args, "root", None)))
+    res = statecommit.commit(cfg, if_auto=args.if_auto, dry_run=args.dry_run, trailers=args.trailer)
+
+    def render(r):
+        if res["committed"]:
+            return f"Committed {len(res['files'])} file(s) as {res['commit']} on {res['branch']}: {res['subject']}"
+        if not res["files"]:
+            return "Lifecycle state is committed; nothing to do."
+        lines = [f"Not committed ({res['reason']}). Changed:"] + [f"  {f}" for f in res["files"]]
+        lines.append(f"Message would be: {res['subject']}")
+        return "\n".join(lines)
+
+    nxt = ["yanf commit"] if res["files"] and not res["committed"] and not args.dry_run else []
+    return Result(data=res, render=render, next=nxt)
+
+
+def cmd_risk(args):
+    repo = _repo(args)
+    task = repo.get(normalize_ref(args.task))
+    if task.type != "task":
+        raise YanfFail(f"{task.ref} is not a task", code="bad-type", ref=task.ref)
+    if args.action == "assess":
+        base = args.base or lifecycle.stack_base(task, repo)
+        a = risk_mod.assess(repo, task, base=base, diff=args.diff)
+
+        def render(r):
+            out = [f"{task.ref}: impact {a['impact'] or '?'} × likelihood {a['likelihood'] or '?'} → {a['tier'] or 'unrated'}"]
+            for key, label in (("scope_rules", "scope"), ("diff_rules", "diff")):
+                for rule in a.get(key) or []:
+                    out.append(f"  {label} floor {rule['min']}: {rule['why'] or ', '.join(rule['paths'])}"
+                               f" ← {', '.join(rule['matched'][:5])}")
+            if a.get("outside_scope"):
+                out.append("  outside scope: " + ", ".join(a["outside_scope"][:10]))
+            if a["below_floor"]:
+                out.append(f"  ✗ below the floor ({a['floor']}): raise it with "
+                           f"`yanf risk set {task.ref} impact={a['floor']} --why \"...\"`")
+            return "\n".join(out)
+
+        return Result(data=a, failed=a["below_floor"], render=render)
+    # set
+    pairs = dict(kv.split("=", 1) for kv in args.ratings if "=" in kv)
+    bad = [k for k in pairs if k not in ("impact", "likelihood")] + [
+        v for v in pairs.values() if v not in risk_mod.RISK_LEVELS]
+    if bad or not pairs:
+        raise YanfError("usage: yanf risk set T-NNN impact=low|medium|high likelihood=low|medium|high --why \"...\"",
+                        code="usage")
+    before, lowered = risk_mod.set_rating(repo, task, pairs.get("impact"), pairs.get("likelihood"), args.why,
+                                          lower=args.lower)
+    task.meta["updated"] = now_iso()
+    task.save()
+    repo.invalidate()
+    log.record(repo.config, "risk-set", ref=task.ref, before=before,
+               after={k: task.meta.get(k) for k in ("impact", "likelihood", "risk")}, why=args.why,
+               **({"lowered": lowered} if lowered else {}))
+    after = repo.get(task.ref)
+    nxt = []
+    if risk_mod.task_tier(repo.config, after) == "high" and not after.meta.get("plan_approved_by"):
+        nxt.append(f"high risk now: a person approves with `yanf gate approve {task.ref}`")
+    return Result(data={**after.summary(), "before": before, "lowered": lowered}, next=nxt,
+                  render=lambda r: f"{task.ref}: risk {before['risk'] or 'unrated'} → {after.meta.get('risk')}")
+
+
 def cmd_hook(args):
     """Claude Code hook entry point. Prints raw hook JSON, not a Result (see CLAUDE.md)."""
     payload = hooks_mod.read_payload(sys.stdin)
@@ -480,23 +606,39 @@ def cmd_hook(args):
 def cmd_tracker(args):
     repo = _repo(args)
     tr = get_tracker(repo)
+    if args.action != "record" and (args.ref is not None or args.key is not None):
+        raise YanfError(f"yanf tracker {args.action} takes no ref or key", code="usage")
     if args.action == "preflight":
         res = tr.preflight()
         return Result(data=res, failed=not res["ok"], render=lambda r: f"{res['tracker']}: {res['detail']}")
+    if args.action == "record":
+        if args.ref is None or args.key is None:
+            raise YanfError("usage: yanf tracker record <ref> <key> [--replace]", code="usage")
+        res = tr.record(repo.get(normalize_ref(args.ref)), args.key, replace=args.replace)
+        return Result(data=res, render=lambda r: f"{res['ref']}: tracker_ref {res['tracker_ref']}"
+                      + ("" if res["changed"] else " (already recorded)"))
     # sync
-    created = []
-    for a in repo.all("epic") + repo.all("task"):
-        if a.meta.get("tracker_ref") or a.status in ("archived", "discarded"):
-            continue
-        ref = tr.create_epic(a) if a.type == "epic" else tr.create_task(a, None)
-        if ref:
-            a.meta["tracker_ref"] = ref
-            a.save()
-            created.append({"ref": a.ref, "tracker_ref": ref})
-    if created:
-        log.record(repo.config, "tracker-sync", created=created)
-    msg = f"{tr.name}: {len(created)} item(s) created" if tr.name != "markdown" else "markdown: nothing to sync (local files are the record)"
-    return Result(data={"tracker": tr.name, "created": created}, render=lambda r: msg)
+    res = {**tracker_common.empty_sync(tr.name), **tr.sync(repo)}
+    nxt = list(res.pop("next", None) or [])
+    res["warnings"] = [f"{k} in yanf.toml is ignored: credentials come from gh/glab auth or the MCP connector"
+                       for k in repo.config.tracker_ignored_keys] + list(res["warnings"])
+    changed = {k: res[k] for k in ("created", "updated", "closed") if res[k]}
+    if changed:
+        log.record(repo.config, "tracker-sync", tracker=tr.name, **changed)
+
+    def render(r):
+        if tr.name == "markdown" and not changed:
+            out = ["markdown: nothing to sync (local files are the record)"]
+        else:
+            out = [f"{tr.name}: " + ", ".join(f"{len(res[k])} {k}" for k in ("created", "updated", "closed"))
+                   + (f", {len(res['operations'])} operation(s) to perform" if res["operations"] else "")]
+        return "\n".join(out + [f"  ! {w}" for w in res["warnings"]])
+
+    return Result(data=res, next=nxt, render=render)
+
+
+def cmd_forge(args):
+    return forge_mod.run(_repo(args), args.action, args.task)
 
 
 def cmd_log(args):
@@ -516,7 +658,8 @@ COMMANDS = {
     "next": cmd_next, "advance": cmd_advance, "gate": cmd_gate, "deps": cmd_deps,
     "components": cmd_components, "check": cmd_check, "inbox": cmd_inbox, "readiness": cmd_readiness,
     "review": cmd_review, "tracker": cmd_tracker, "log": cmd_log,
-    "start": cmd_start, "packet": cmd_packet, "role": cmd_role, "hook": cmd_hook,
+    "start": cmd_start, "packet": cmd_packet, "role": cmd_role, "hook": cmd_hook, "commit": cmd_commit,
+    "risk": cmd_risk, "forge": cmd_forge,
 }
 
 
@@ -558,6 +701,7 @@ def build_parser():
     n.add_argument("--likelihood", choices=["low", "medium", "high"])
     n.add_argument("--risk-why", dest="risk_why")
     n.add_argument("--serial", action="store_true", help="must not run in parallel with other tasks")
+    n.add_argument("--role", help="builder role slot for this task (default: the build stage's role)")
 
     s = sub.add_parser("show", parents=[common], help="print an artifact")
     s.add_argument("ref")
@@ -582,6 +726,9 @@ def build_parser():
     s.add_argument("action", choices=["check", "approve"])
     s.add_argument("ref")
     s.add_argument("--as", dest="as_", help="approver name (default: git user.name)")
+    s.add_argument("--via", choices=list(gates.VIAS), default="terminal",
+                   help="where the person approved: terminal (default) or chat (opt-in; needs --as and --quote)")
+    s.add_argument("--quote", help="the person's words, for a chat approval")
 
     s = sub.add_parser("deps", parents=[common], help="dependency waves for an epic")
     s.add_argument("epic")
@@ -622,11 +769,36 @@ def build_parser():
     r.add_argument("slot")
     r.add_argument("--description")
 
+    s = sub.add_parser("risk", parents=[common], help="assess or set a task's impact × likelihood rating")
+    rsub = s.add_subparsers(dest="action", required=True)
+    r = rsub.add_parser("assess", parents=[common], help="rating, impact-rule floors, and (--diff) what changed")
+    r.add_argument("task")
+    r.add_argument("--diff", action="store_true", help="check the task branch's actual changes too")
+    r.add_argument("--base", help="branch to diff against (default: the task's stack base)")
+    r = rsub.add_parser("set", parents=[common], help="change the rating (raising is open; lowering is human-only)")
+    r.add_argument("task")
+    r.add_argument("ratings", nargs="+", metavar="impact=LEVEL|likelihood=LEVEL")
+    r.add_argument("--why", required=True)
+    r.add_argument("--lower", action="store_true", help="allow lowering (people only; logged)")
+
+    s = sub.add_parser("commit", parents=[common], help="commit lifecycle state (.yanf/, yanf.toml) only")
+    s.add_argument("--if-auto", action="store_true",
+                   help="commit only when [lifecycle] commit_state = \"auto\"; otherwise report what's pending")
+    s.add_argument("--dry-run", action="store_true", help="show the files and message without committing")
+    s.add_argument("--trailer", action="append", help="git trailer to add, e.g. \"Co-Authored-By: …\" (repeatable)")
+
     s = sub.add_parser("hook", help="Claude Code hook handler (reads hook JSON on stdin)")
     s.add_argument("event", choices=["pre-tool-use", "subagent-stop"])
 
     s = sub.add_parser("tracker", parents=[common], help="tracker adapter operations")
-    s.add_argument("action", choices=["preflight", "sync"])
+    s.add_argument("action", choices=["preflight", "sync", "record"])
+    s.add_argument("ref", nargs="?", help="record: the epic or task (T-001, epic/name)")
+    s.add_argument("key", nargs="?", help="record: the tracker's key for it (PROJ-12, an issue number)")
+    s.add_argument("--replace", action="store_true", help="record: change a key that is already recorded")
+
+    s = sub.add_parser("forge", parents=[common], help="code host: preflight, pull request status, open, restack")
+    s.add_argument("action", choices=["preflight", "status", "open", "restack"])
+    s.add_argument("task", nargs="?", help="status, open, restack: the task (T-001)")
 
     s = sub.add_parser("log", parents=[common], help="recent audit log entries")
     s.add_argument("--limit", type=int, default=20)

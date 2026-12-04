@@ -7,6 +7,7 @@ open questions.
 """
 
 import re
+from urllib.parse import urlsplit
 
 from . import risk as risk_mod
 from .schemas import PLACEHOLDER_MARKERS, SCHEMAS
@@ -36,6 +37,15 @@ def validate_artifact(art, repo):
         v = m.get(f)
         if v is not None and not isinstance(v, list):
             out.append(issue(ref, "bad-value", f"'{f}' must be a list"))
+    for f, kind in schema.get("fields", {}).items():
+        v = m.get(f)
+        if v is None or v == "" or v == []:
+            continue  # optional: unset or empty passes
+        check = _FIELD_TYPES.get(kind)
+        if check is None:
+            out.append(issue(ref, "unknown-type", f"'{f}' has type {kind!r}, which validate has no check for"))
+        elif not check(v):
+            out.append(issue(ref, "bad-value", f"'{f}' is {v!r}; expected {_FIELD_DESC[kind]}"))
     for f in ("created", "updated", "approved_at"):
         if m.get(f) and parse_iso(m[f]) is None:
             out.append(issue(ref, "bad-date", f"'{f}' must be ISO 8601 UTC like 2026-01-31T12:00:00Z"))
@@ -61,6 +71,30 @@ def validate_artifact(art, repo):
     if art.type == "task":
         out += _risk(art, repo)
     return out
+
+
+def _is_url(v):
+    """An http(s) URL with a real host, and no whitespace or control characters."""
+    if not isinstance(v, str) or any(c.isspace() or not c.isprintable() for c in v):
+        return False
+    try:
+        parts = urlsplit(v)
+        return parts.scheme in ("http", "https") and bool(parts.hostname)
+    except ValueError:
+        return False
+
+
+_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def _is_sha(v):
+    """A full git object name: 40 (SHA-1) or 64 (SHA-256) lowercase hex digits."""
+    return isinstance(v, str) and _SHA.fullmatch(v) is not None
+
+
+# Checks and descriptions for the types a schema's "fields" map may use.
+_FIELD_TYPES = {"url": _is_url, "sha": _is_sha}
+_FIELD_DESC = {"url": "an http:// or https:// URL", "sha": "a full commit sha (40 or 64 lowercase hex digits)"}
 
 
 def _references(art, repo):
@@ -119,6 +153,14 @@ def _risk(art, repo):
         out.append(issue(ref, "risk-mismatch", f"risk is {m['risk']!r} but impact × likelihood gives {computed!r}"))
     if bool(m.get("impact")) != bool(m.get("likelihood")):
         out.append(issue(ref, "risk-partial", "rate both impact and likelihood, or neither", "warning"))
+    if m.get("role") and m["role"] not in repo.config.builder_slots:
+        out.append(issue(ref, "bad-role", f"role {m['role']!r} isn't a builder; add it to [stage.build].roles "
+                                          f"(builders: {', '.join(repo.config.builder_slots) or 'none'})"))
+    fl, rules = risk_mod.floor(repo.config, list(m.get("scope") or []), exact=False)
+    if fl and risk_mod.rank(m.get("impact")) < risk_mod.rank(fl):
+        names = "; ".join(r["why"] or ", ".join(r["paths"]) for r in rules)
+        out.append(issue(ref, "below-risk-floor",
+                         f"impact is {m.get('impact') or 'unrated'} but its scope sets a floor of {fl} ({names})"))
     return out
 
 

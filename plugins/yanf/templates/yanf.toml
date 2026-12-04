@@ -8,6 +8,9 @@ forge = "github"
 
 [lifecycle]
 stages = ["intake", "define", "plan", "sync", "build", "verify", "ship"]  # "learn" arrives in M5
+# Lifecycle state (.yanf/, yanf.toml) in git: "ask" leaves it for you to commit
+# with `yanf commit`; "auto" lets the conductor commit it at the end of each run.
+commit_state = "ask"
 
 # Role slots. Stages name a slot; this table binds each slot to an agent.
 # Values: "plugin:agent", "local:<name>" (.claude/agents/<name>.md), or a built-in

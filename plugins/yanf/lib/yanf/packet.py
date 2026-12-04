@@ -11,6 +11,7 @@ Packets are built from artifacts only; no model is involved.
 
 import json
 
+from . import gates
 from . import risk as risk_mod
 from .errors import YanfFail
 from .validate import validate_artifact
@@ -69,7 +70,8 @@ def _prd(repo, prd):
         "✓ meets the contract for review" if not issues else "\n".join(f"- ✗ {i['message']}" for i in issues),
         "",
         "## Commands",
-        f"- Approve: `yanf gate approve {prd.ref}` (in your own terminal)",
+        f"- Approve: `yanf gate approve {prd.ref}` (in your own terminal)"
+        + (f", or reply in chat: **approve {prd.ref}**" if gates.chat_approvals_enabled(repo.config) else ""),
         f"- Send back: `yanf advance {prd.ref} draft --why \"...\"`",
     ]
     return "\n".join(lines) + "\n"
@@ -107,7 +109,8 @@ def _plan(repo, task):
         "- Is the scope as narrow as it can be?",
         "",
         "## Commands",
-        f"- Approve: `yanf gate approve {task.ref}` (in your own terminal)",
+        f"- Approve: `yanf gate approve {task.ref}` (in your own terminal)"
+        + (f", or reply in chat: **approve {task.ref}**" if gates.chat_approvals_enabled(repo.config) else ""),
     ]
     return "\n".join(lines) + "\n"
 

@@ -3,6 +3,13 @@
 `yanf gate approve` is meant to be run by a person. The engine records who
 approved and when; the plugin's PreToolUse hook (M2) is what stops agents from
 running it.
+
+Chat approvals (opt-in with `[gates] chat_approvals = true`): when a person
+approves in the conversation, for example from a phone, the main conversation
+records it with `--via chat --as NAME --quote "<their words>"`. yanf can't
+verify a chat approval, so it is always recorded as one: the channel and the
+quote are stored on the artifact and in the log, and shown wherever the
+approval is.
 """
 
 from . import log
@@ -21,6 +28,7 @@ def check(repo, ref):
             "approved": art.status in ("approved", "done") and bool(art.meta.get("approved_by")),
             "approved_by": art.meta.get("approved_by"),
             "approved_at": art.meta.get("approved_at"),
+            "approved_via": art.meta.get("approved_via") or ("terminal" if art.meta.get("approved_by") else None),
             "status": art.status,
         }
     if art.type == "task":
@@ -33,15 +41,42 @@ def check(repo, ref):
             "approved": (not needed) or bool(art.meta.get("plan_approved_by")),
             "approved_by": art.meta.get("plan_approved_by"),
             "approved_at": art.meta.get("plan_approved_at"),
+            "approved_via": art.meta.get("plan_approved_via") or (
+                "terminal" if art.meta.get("plan_approved_by") else None),
             "risk": tier,
         }
     raise YanfFail(f"{art.type} artifacts have no gate", code="no-gate", ref=art.ref)
 
 
-def approve(repo, ref, as_=None):
+VIAS = ("terminal", "chat")
+
+
+def chat_approvals_enabled(config):
+    return bool(config.raw.get("gates", {}).get("chat_approvals", False))
+
+
+def approve_hint(config, ref):
+    """How a person approves ref, for packets and the inbox."""
+    hint = f"yanf gate approve {ref}"
+    if chat_approvals_enabled(config):
+        hint += f"   (or reply in chat: approve {ref})"
+    return hint
+
+
+def approve(repo, ref, as_=None, via="terminal", quote=None):
     art = repo.get(ref)
+    if via not in VIAS:
+        raise YanfFail(f"--via must be one of {', '.join(VIAS)}", code="bad-via", ref=art.ref)
+    if via == "chat":
+        if not chat_approvals_enabled(repo.config):
+            raise YanfFail("chat approvals are off; a person enables them with `[gates] chat_approvals = true` "
+                           "in yanf.toml", code="chat-approvals-off", ref=art.ref)
+        if not as_ or not (quote or "").strip():
+            raise YanfFail("a chat approval needs --as <the person> and --quote \"<their words>\"",
+                           code="needs-quote", ref=art.ref)
     who = as_ or actor()
     when = now_iso()
+    prefix = "plan_" if art.type == "task" else ""
     if art.type == "prd":
         if art.status != "in-review":
             raise YanfFail(
@@ -59,19 +94,23 @@ def approve(repo, ref, as_=None):
         if tier != "high":
             raise YanfFail(f"{art.ref} is {tier or 'unrated'} risk; plan approval is only for high-risk tasks",
                            code="not-required", ref=art.ref)
-        if art.status != "open":
-            raise YanfFail(f"plan approval happens before build; {art.ref} is '{art.status}'",
-                           code="too-late", ref=art.ref)
+        if art.status not in ("open", "in-verify"):
+            raise YanfFail(f"plan approval happens before build (or in verify, when risk was raised); "
+                           f"{art.ref} is '{art.status}'", code="too-late", ref=art.ref)
         art.meta["plan_approved_by"] = who
         art.meta["plan_approved_at"] = when
         art.meta["updated"] = when
     else:
         raise YanfFail(f"{art.type} artifacts have no gate", code="no-gate", ref=art.ref)
 
+    if via == "chat":
+        art.meta[f"{prefix}approved_via"] = "chat"
+        art.meta[f"{prefix}approved_quote"] = quote.strip()
     problems = [i for i in validate_artifact(art, repo) if i["severity"] == "error"]
     if problems:
         raise YanfFail("can't approve: " + "; ".join(p["message"] for p in problems), code="invalid", ref=art.ref)
     art.save()
     repo.invalidate()
-    log.record(repo.config, "gate-approve", ref=art.ref, by=who)
+    extra = {"via": "chat", "quote": quote.strip()} if via == "chat" else {}
+    log.record(repo.config, "gate-approve", ref=art.ref, by=who, **extra)
     return check(repo, art.ref)

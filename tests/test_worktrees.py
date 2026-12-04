@@ -7,21 +7,46 @@ import os
 import subprocess
 from pathlib import Path
 
-from helpers import ProjectTest
+from helpers import (
+    ProjectTest,
+    approve_prd,
+    fill_sections_in,
+    init_project,
+    module_template,
+    run_yanf,
+    template_project,
+    template_steps,
+)
 
 from yanf import cli
 
 
+def model_task(path):
+    """WorktreeTest's project before its setUp: test = "test -f built.txt" and task Model (T-001), filled."""
+    root = template_project(path)
+    cfg = root / "yanf.toml"
+    cfg.write_text(cfg.read_text().replace("[feedback]\nbudget_seconds = 120\n",
+                                           '[feedback]\nbudget_seconds = 120\ntest = "test -f built.txt"\n', 1))
+    approve_prd(path)
+    run_yanf(root, "new", "epic", "login")
+    run_yanf(root, "new", "task", "login", "Model")
+    fill_sections_in(root / ".yanf/epics/login/T-001.md",
+                     {"Description": "Build it.", "Acceptance Criteria": "- [ ] It works"})
+
+
+MODEL_TEMPLATE = template_steps(init_project, model_task)
+
+
 class WorktreeTest(ProjectTest):
+    init = False  # the template is an initialized project
+
     def setUp(self):
+        template = module_template(MODEL_TEMPLATE)  # before super().setUp(): a failed build leaves no dirs
         super().setUp()
-        self.set_feedback('test = "test -f built.txt"')
-        self.approved_prd()
-        self.ok("new", "epic", "login")
-        self.ok("new", "task", "login", "Model")
+        self.use_template(template)
+        # Made here, not in the template, so this setup check stays in a fixture the ledger sees.
         self.ok("new", "task", "login", "API", "--depends", "T-001")
-        for t in ("T-001", "T-002"):
-            self.fill_task(t, "login")
+        self.fill_task("T-002", "login")
         self.g("init", "-q", "-b", "main")
         self.g("add", "-A")
         self.g("commit", "-q", "-m", "start")

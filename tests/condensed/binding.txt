@@ -1,0 +1,38 @@
+# Condensed-test mapping (binding). Read with the other files in tests/condensed/ as one
+# mapping (the PRD's tests/condensed.txt); `python3 tests/suite_ledger.py check` enforces it.
+# Lines are one of three kinds; `#` starts a comment, and every line ends with `  # <reason>`.
+#
+#   id-level, one per removed or merged baseline id:
+#     <baseline id> -> <target id>[ [<k>=<v>, ...]]  # reason
+#   caller-drop, running a caller-independent rule under one caller:
+#     <baseline id> [<k>=<v>, ...|*] -> <target id> [<k>=<v>, ...|*]  # caller-drop <agent>: <rule>
+#   helper-assert, for an assert that lives in a helper rather than a test:
+#     assert <file>::<qualname> <source> -> <target id>  # reason
+#
+# Brackets select subTest parameters (a case matches when it has all of them); `*` is every
+# case of the id. A value is a Python literal or bare text, e.g. [agent=None] or
+# [command='git push origin a:a # main']. A caller-drop <agent> is the dropped caller: IMPL,
+# PM or a full agent_type, and it must be a baseline caller of every case the line selects.
+
+test_verify_binding.VerifyBindingTest.test_null_or_missing_head_is_not_checked -> test_verify_binding.VerifyBindingTest.test_evidence_that_does_not_bind_the_tip_is_not_checked [old=test_null_or_missing_head_is_not_checked]  # merged: not-checked refusal on edited check evidence; same fixture, own subTest restores the evidence first
+test_verify_binding.VerifyBindingTest.test_clean_must_be_exactly_true -> test_verify_binding.VerifyBindingTest.test_evidence_that_does_not_bind_the_tip_is_not_checked [old=test_clean_must_be_exactly_true]  # merged: not-checked refusal on edited check evidence; same fixture, own subTest restores the evidence first
+test_verify_binding.VerifyBindingTest.test_check_of_another_branch_is_not_checked -> test_verify_binding.VerifyBindingTest.test_evidence_that_does_not_bind_the_tip_is_not_checked [old=test_check_of_another_branch_is_not_checked]  # merged: not-checked refusal on edited check evidence; same fixture, own subTest restores the evidence first
+test_verify_binding.VerifyBindingTest.test_failing_check_is_still_not_checked -> test_verify_binding.VerifyBindingTest.test_evidence_that_does_not_bind_the_tip_is_not_checked [old=test_failing_check_is_still_not_checked]  # merged: not-checked refusal on edited check evidence; same fixture, own subTest restores the evidence first
+test_verify_binding.VerifyBindingTest.test_check_json_that_is_not_an_object_is_not_checked -> test_verify_binding.VerifyBindingTest.test_evidence_that_does_not_bind_the_tip_is_not_checked [old=test_check_json_that_is_not_an_object_is_not_checked]  # merged: not-checked refusal on edited check evidence; same fixture, own subTest restores the evidence first
+
+test_verify_binding.VerifyBindingTest.test_branch_names_that_are_not_plain_branches_are_no_branch -> test_verify_binding.VerifyBindingTest.test_bad_or_missing_branch_is_no_branch [old=test_branch_names_that_are_not_plain_branches_are_no_branch]  # merged: no-branch refusal; same fixture, own subTest (the deleted ref runs last)
+test_verify_binding.VerifyBindingTest.test_missing_branch_is_no_branch -> test_verify_binding.VerifyBindingTest.test_bad_or_missing_branch_is_no_branch [old=test_missing_branch_is_no_branch]  # merged: no-branch refusal; same fixture, own subTest (the deleted ref runs last)
+
+test_verify_binding.VerifyBindingTest.test_dirty_worktree_refuses_with_and_without_allow_unchecked -> test_verify_binding.VerifyBindingTest.test_dirty_worktree_refuses [old=test_dirty_worktree_refuses_with_and_without_allow_unchecked]  # merged: dirty refusal; same fixture, own subTest undoes its change (the commit runs last)
+test_verify_binding.VerifyBindingTest.test_untracked_file_is_dirty -> test_verify_binding.VerifyBindingTest.test_dirty_worktree_refuses [old=test_untracked_file_is_dirty]  # merged: dirty refusal; same fixture, own subTest undoes its change (the commit runs last)
+test_verify_binding.VerifyBindingTest.test_dirty_is_checked_before_not_checked -> test_verify_binding.VerifyBindingTest.test_dirty_worktree_refuses [old=test_dirty_is_checked_before_not_checked]  # merged: dirty refusal; same fixture, own subTest undoes its change (the commit runs last)
+
+test_verify_binding.VerifyBindingTest.test_worktree_git_failure_is_git_not_clean -> test_verify_binding.VerifyBindingTest.test_git_failures_are_git [old=test_worktree_git_failure_is_git_not_clean]  # merged: git refusal from a mocked git failure; same fixture, own subTest
+test_verify_binding.VerifyBindingTest.test_git_failing_rev_parse_is_git -> test_verify_binding.VerifyBindingTest.test_git_failures_are_git [old=test_git_failing_rev_parse_is_git]  # merged: git refusal from a mocked git failure; same fixture, own subTest
+
+test_inpr_binding.InPrBindingTest.test_ls_remote_unreachable_refuses -> test_inpr_binding.InPrBindingTest.test_ls_remote_failures_refuse [old=test_ls_remote_unreachable_refuses]  # merged: ls-remote refusal from a scripted response; same fixture, own subTest with a fresh call log
+test_inpr_binding.InPrBindingTest.test_ls_remote_auth_refuses -> test_inpr_binding.InPrBindingTest.test_ls_remote_failures_refuse [old=test_ls_remote_auth_refuses]  # merged: ls-remote refusal from a scripted response; same fixture, own subTest with a fresh call log
+test_inpr_binding.InPrBindingTest.test_ls_remote_rate_limited_refuses_after_retries -> test_inpr_binding.InPrBindingTest.test_ls_remote_failures_refuse [old=test_ls_remote_rate_limited_refuses_after_retries]  # merged: ls-remote refusal from a scripted response; same fixture, own subTest with a fresh call log
+test_inpr_binding.InPrBindingTest.test_ls_remote_other_failure_is_git -> test_inpr_binding.InPrBindingTest.test_ls_remote_failures_refuse [old=test_ls_remote_other_failure_is_git]  # merged: ls-remote refusal from a scripted response; same fixture, own subTest with a fresh call log
+test_inpr_binding.InPrBindingTest.test_ls_remote_output_that_is_not_a_sha_is_git -> test_inpr_binding.InPrBindingTest.test_ls_remote_failures_refuse [old=test_ls_remote_output_that_is_not_a_sha_is_git]  # merged: ls-remote refusal from a scripted response; same fixture, own subTest with a fresh call log
+test_inpr_binding.InPrBindingTest.test_ls_remote_with_two_lines_for_the_exact_ref_is_git -> test_inpr_binding.InPrBindingTest.test_ls_remote_failures_refuse [old=test_ls_remote_with_two_lines_for_the_exact_ref_is_git]  # merged: ls-remote refusal from a scripted response; same fixture, own subTest with a fresh call log

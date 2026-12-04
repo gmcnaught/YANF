@@ -4,6 +4,9 @@ If something isn't in the inbox, it doesn't need you yet. CLI only for now;
 `yanf inbox --json` is the stable interface a future web view will read.
 """
 
+import json
+
+from . import gates
 from . import risk as risk_mod
 from .util import age_days
 
@@ -11,10 +14,11 @@ from .util import age_days
 PRIORITY = {
     "approve-prd": 0,
     "approve-plan": 1,
-    "review-pr": 2,
-    "blocked": 3,
-    "verify-failing": 4,
-    "stale": 5,
+    "restack-conflict": 2,
+    "review-pr": 3,
+    "blocked": 4,
+    "verify-failing": 5,
+    "stale": 6,
 }
 
 
@@ -39,12 +43,14 @@ def items(repo):
     for p in repo.all("prd"):
         if p.status == "in-review":
             out.append(_item("approve-prd", p, "PRD waiting for approval",
-                             f"yanf gate approve {p.ref}   (or send back: yanf advance {p.ref} draft --why \"...\")"))
+                             gates.approve_hint(cfg, p.ref) + f"   · send back: yanf advance {p.ref} draft --why \"...\""))
     for t in repo.all("task"):
         st = t.status
         if st == "open" and risk_mod.task_tier(cfg, t) == "high" and not t.meta.get("plan_approved_by"):
             out.append(_item("approve-plan", t, "high-risk task: plan needs your approval before build",
-                             f"yanf gate approve {t.ref}"))
+                             gates.approve_hint(cfg, t.ref)))
+        elif st == "in-pr" and _restack_note_path(t).is_file():
+            out.append(_restack_item(t))
         elif st == "in-pr":
             out.append(_item("review-pr", t, "pull request waiting for your review",
                              "review and merge on the code host; then yanf advance " + t.ref + " done",
@@ -67,6 +73,36 @@ def items(repo):
                                  f"check the progress log in {t.path.parent / 'updates' / t.ref}"))
     out.sort(key=lambda i: (PRIORITY.get(i["kind"], 9), -(i["age_days"] or 0), i["ref"]))
     return out
+
+
+def _restack_note_path(task):
+    """Written by `yanf forge restack` when merging the new base into the task's branch conflicted."""
+    return task.path.parent / "updates" / task.ref / "restack.json"
+
+
+def _restack_item(task):
+    try:
+        note = json.loads(_restack_note_path(task).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        note = None
+    if not isinstance(note, dict):
+        note = {}
+    text = lambda key: note.get(key) if isinstance(note.get(key), str) else None  # noqa: E731
+    files = note.get("files")
+    files = [f for f in files if isinstance(f, str)] if isinstance(files, list) else []
+    parent, base, at = text("parent"), text("base"), text("at")
+    branch = task.meta.get("branch")
+    why = "restack hit a merge conflict"
+    if files:
+        why += " in " + ", ".join(files)
+    if base:
+        why += f" merging origin/{base}"
+    if not note:
+        why += " (restack.json is unreadable)"
+    rerun = f"yanf forge restack {parent}" if parent else "yanf forge restack <the merged task>"
+    action = f"resolve the merge on {branch or 'the task branch'} and commit it, then rerun {rerun}"
+    return _item("restack-conflict", task, why, action, since=at, branch=branch, files=files, parent=parent,
+                 base=base)
 
 
 def _verify_failures(task):
