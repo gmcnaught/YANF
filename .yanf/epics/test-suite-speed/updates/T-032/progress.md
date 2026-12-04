@@ -63,3 +63,24 @@
   0 findings (668 tests); yanf check median of 3 with the runner (clean clone): 26.88/26.83/26.74
   -> 26.83s, all ok. `yanf check --task T-032`: PASS (87.0s, serial control [feedback]).
 - Still open: test_subprocess_guard leaves one empty yanf-test-tpl-* dir per run (pre-existing).
+
+## 2026-12-04 (principal review 1 fixes)
+- [high] test file time: restructured (cd8b92a). FailureModesTest runs one scratch tree holding a
+  module per failure mode (fail+subTest, error, setUpClass, setUpModule, unexpected success,
+  import error top-level and in a subpackage, os._exit crash, SIGKILL, guard over-limit) through
+  one runner run with two workers; each mode has its own test asserting its block. Exit 1 per kind
+  is checked in-process (OutcomeTest, one subTest per kind). PassingRunTest shares one tree
+  (subpackage + fixture skips, compared with a serial run of the same dir). The fault injections
+  share one run. Stop tests use a 0.02s watch in the scratch copy. Scratch copies cap workers at 2.
+  Time: 1.02-1.28s on 3.13, 0.93-0.98s on 3.11, 1.21-1.26s while a full runner run loaded all 4
+  CPUs; 10 repeats all OK. No failure mode dropped (27 tests, was 21).
+- [medium] zero tests discovered: Outcome.ok() is false when nothing was discovered; report prints
+  `FAIL: no tests discovered; nothing ran` and `FAILED (no tests=1)`; exit 1. Tested in-process.
+- [low] module keys: discovery uses a TestLoader subclass that only tags each module's suite with
+  the module's name, so a job is named by its file, not by an imported class's module; the Outcome
+  keeps a list per job (crashed too), so two jobs can't share a key. Tested.
+- [low] summary wording: crash, stop, missing, not-discovered and no-tests headings now start with
+  `FAIL:` so check.py's summary lines name them (IMPORT ERROR already matched "error").
+- Proofs: runner and serial each 674 ids, identical; 3.13 runner OK; 3.11 runner OK (25.6s) and
+  serial OK (78.6s); ledger 0 findings (674 tests); yanf check with runner (clean clone):
+  31.60/30.51/28.78 -> median 30.51s, all ok; yanf check --task T-032 PASS (83.3s, serial control).

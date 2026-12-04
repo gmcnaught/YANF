@@ -396,3 +396,4 @@
 {"ts": "2026-12-04T03:34:35Z", "actor": "Claude", "event": "advance", "ref": "epic/release-ci", "frm": "in-progress", "to": "done", "why": "rollup from T-036"}
 {"ts": "2026-12-04T03:41:51Z", "actor": "Claude", "event": "review", "ref": "T-032", "result": "FAIL"}
 {"ts": "2026-12-04T03:41:51Z", "actor": "Claude", "event": "advance", "ref": "T-032", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
+{"ts": "2026-12-04T03:54:33Z", "actor": "Claude", "event": "advance", "ref": "T-032", "frm": "in-progress", "to": "in-verify", "why": "Principal review fixes: runner test file 1.0-1.3s (was 2.2-3.2s) with every failure mode kept; zero tests now fails; module keys from files; check-visible FAIL headings. Same 674 ids as serial, 3.11/3.13 pass, ledger 0 findings, yanf check median 30.5s with runner, check --task passes."}
