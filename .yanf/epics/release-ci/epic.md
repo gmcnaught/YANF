@@ -2,9 +2,9 @@
 name: release-ci
 title: Release from CI
 prd: release-ci
-status: in-progress
+status: done
 created: 2026-12-04T03:03:05Z
-updated: 2026-12-04T03:03:29Z
+updated: 2026-12-04T03:34:35Z
 tracker_ref:
 ---
 

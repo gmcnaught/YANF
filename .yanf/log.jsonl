@@ -391,3 +391,6 @@
 {"ts": "2026-12-04T03:17:45Z", "actor": "Claude", "event": "advance", "ref": "T-032", "frm": "in-verify", "to": "in-progress", "why": "harness findings: lock failure modes with tests"}
 {"ts": "2026-12-04T03:20:15Z", "actor": "Claude", "event": "review", "ref": "T-036", "result": "PASS"}
 {"ts": "2026-12-04T03:31:42Z", "actor": "Claude", "event": "advance", "ref": "T-032", "frm": "in-progress", "to": "in-verify", "why": "Harness findings fixed and locked by tests: import errors (by path), setUpModule/setUpClass errors, unexpected success, signal-killed worker, fixture SkipTest as serial, SIGTERM/parent-loss kills workers; same 668 ids as serial; 3.11/3.13 pass; ledger 0 findings; yanf check median 26.8s with runner; check --task passes."}
+{"ts": "2026-12-04T03:34:35Z", "actor": "Claude", "event": "advance", "ref": "T-036", "frm": "in-verify", "to": "in-pr", "why": "merged into claude/pensive-tesla-1bkdrq on the owner's word"}
+{"ts": "2026-12-04T03:34:35Z", "actor": "Claude", "event": "advance", "ref": "T-036", "frm": "in-pr", "to": "done", "why": "merged; full suite passes; the end-to-end proof is the first run on main"}
+{"ts": "2026-12-04T03:34:35Z", "actor": "Claude", "event": "advance", "ref": "epic/release-ci", "frm": "in-progress", "to": "done", "why": "rollup from T-036"}
