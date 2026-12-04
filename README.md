@@ -81,3 +81,6 @@ python3 -m unittest discover -s tests
 
 YANF uses itself: `yanf check` runs the tests through its own feedback loop,
 and `yanf readiness` scores this repo.
+
+Releases are published from CI when a version bump reaches `main`; see
+[Releasing](docs/cli.md#releasing).
