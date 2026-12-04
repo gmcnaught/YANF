@@ -371,3 +371,21 @@
 {"ts": "2026-12-04T02:54:36Z", "actor": "Claude", "event": "advance", "ref": "T-030", "frm": "in-verify", "to": "in-pr", "why": "merged into claude/pensive-tesla-1bkdrq on the owner's word"}
 {"ts": "2026-12-04T02:54:36Z", "actor": "Claude", "event": "advance", "ref": "T-030", "frm": "in-pr", "to": "done", "why": "merged; full suite passes (643 tests)"}
 {"ts": "2026-12-04T02:54:37Z", "actor": "Claude", "event": "new", "ref": "I-024", "type": "intake"}
+{"ts": "2026-12-04T02:54:52Z", "actor": "Claude", "event": "advance", "ref": "T-032", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-04T02:54:52Z", "actor": "Claude", "event": "advance", "ref": "T-035", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-04T03:00:09Z", "actor": "Claude", "event": "advance", "ref": "T-035", "frm": "in-progress", "to": "in-verify", "why": "yanf X.Y.Z normalised in capture and baseline read; ledger check 0 findings; VersionTest covers bump, other versions and a dropped assert; yanf check passes"}
+{"ts": "2026-12-04T03:03:05Z", "actor": "Claude", "event": "gate-approve", "ref": "prd/release-ci", "by": "gmcnaught", "via": "chat", "quote": "approve prd/release-ci"}
+{"ts": "2026-12-04T03:03:05Z", "actor": "Claude", "event": "new", "ref": "epic/release-ci", "type": "epic"}
+{"ts": "2026-12-04T03:03:18Z", "actor": "Claude", "event": "new", "ref": "T-036", "type": "task"}
+{"ts": "2026-12-04T03:03:29Z", "actor": "Claude", "event": "advance", "ref": "T-036", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-04T03:03:29Z", "actor": "Claude", "event": "advance", "ref": "epic/release-ci", "frm": "open", "to": "in-progress", "why": "rollup from T-036"}
+{"ts": "2026-12-04T03:03:30Z", "actor": "Claude", "event": "review", "ref": "T-035", "result": "PASS"}
+{"ts": "2026-12-04T03:09:17Z", "actor": "Claude", "event": "advance", "ref": "T-036", "frm": "in-progress", "to": "in-verify", "why": "release.yml, release_info.py, tests and docs built; yanf check passes; YAML parsed and run blocks dry-run with stubbed gh; first real run on main is the end-to-end proof"}
+{"ts": "2026-12-04T03:13:18Z", "actor": "Claude", "event": "advance", "ref": "T-035", "frm": "in-verify", "to": "in-pr", "why": "merged into claude/pensive-tesla-1bkdrq on the owner's word"}
+{"ts": "2026-12-04T03:13:18Z", "actor": "Claude", "event": "advance", "ref": "T-035", "frm": "in-pr", "to": "done", "why": "merged; full suite passes"}
+{"ts": "2026-12-04T03:14:05Z", "actor": "Claude", "event": "review", "ref": "T-036", "result": "PASS"}
+{"ts": "2026-12-04T03:14:34Z", "actor": "Claude", "event": "advance", "ref": "T-036", "frm": "in-verify", "to": "in-progress", "why": "fix review findings before merge"}
+{"ts": "2026-12-04T03:15:18Z", "actor": "Claude", "event": "advance", "ref": "T-032", "frm": "in-progress", "to": "in-verify", "why": "Runner built and proven: same 654 ids as serial, injected failure exits 1 naming the test, guard message intact; yanf check median 79.8s serial -> 34.3s with runner on this machine; ledger shows only the known T-035 finding; yanf check --task T-032 passes."}
+{"ts": "2026-12-04T03:15:35Z", "actor": "Claude", "event": "new", "ref": "I-025", "type": "intake"}
+{"ts": "2026-12-04T03:17:41Z", "actor": "Claude", "event": "advance", "ref": "T-036", "frm": "in-progress", "to": "in-verify", "why": "review findings fixed: publish recovers on re-run from live state, runs no repo code, off-main runs use their own concurrency group; dry-runs and yanf check pass"}
+{"ts": "2026-12-04T03:17:45Z", "actor": "Claude", "event": "advance", "ref": "T-032", "frm": "in-verify", "to": "in-progress", "why": "harness findings: lock failure modes with tests"}

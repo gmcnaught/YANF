@@ -1,11 +1,13 @@
 ---
 name: release-ci
 title: Release from CI
-status: in-review
+status: approved
 created: 2026-12-03T22:14:03Z
-updated: 2026-12-03T22:14:23Z
-approved_by:
-approved_at:
+updated: 2026-12-04T03:03:05Z
+approved_by: gmcnaught
+approved_at: 2026-12-04T03:03:05Z
+approved_via: chat
+approved_quote: approve prd/release-ci
 ---
 
 # PRD: Release from CI
