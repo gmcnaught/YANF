@@ -374,3 +374,8 @@
 {"ts": "2026-12-04T02:54:52Z", "actor": "Claude", "event": "advance", "ref": "T-032", "frm": "open", "to": "in-progress", "why": null}
 {"ts": "2026-12-04T02:54:52Z", "actor": "Claude", "event": "advance", "ref": "T-035", "frm": "open", "to": "in-progress", "why": null}
 {"ts": "2026-12-04T03:00:09Z", "actor": "Claude", "event": "advance", "ref": "T-035", "frm": "in-progress", "to": "in-verify", "why": "yanf X.Y.Z normalised in capture and baseline read; ledger check 0 findings; VersionTest covers bump, other versions and a dropped assert; yanf check passes"}
+{"ts": "2026-12-04T03:03:05Z", "actor": "Claude", "event": "gate-approve", "ref": "prd/release-ci", "by": "gmcnaught", "via": "chat", "quote": "approve prd/release-ci"}
+{"ts": "2026-12-04T03:03:05Z", "actor": "Claude", "event": "new", "ref": "epic/release-ci", "type": "epic"}
+{"ts": "2026-12-04T03:03:18Z", "actor": "Claude", "event": "new", "ref": "T-036", "type": "task"}
+{"ts": "2026-12-04T03:03:29Z", "actor": "Claude", "event": "advance", "ref": "T-036", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-04T03:03:29Z", "actor": "Claude", "event": "advance", "ref": "epic/release-ci", "frm": "open", "to": "in-progress", "why": "rollup from T-036"}
