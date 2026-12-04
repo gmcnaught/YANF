@@ -398,3 +398,7 @@
 {"ts": "2026-12-04T03:41:51Z", "actor": "Claude", "event": "advance", "ref": "T-032", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
 {"ts": "2026-12-04T03:54:33Z", "actor": "Claude", "event": "advance", "ref": "T-032", "frm": "in-progress", "to": "in-verify", "why": "Principal review fixes: runner test file 1.0-1.3s (was 2.2-3.2s) with every failure mode kept; zero tests now fails; module keys from files; check-visible FAIL headings. Same 674 ids as serial, 3.11/3.13 pass, ledger 0 findings, yanf check median 30.5s with runner, check --task passes."}
 {"ts": "2026-12-04T03:56:14Z", "actor": "Claude", "event": "review", "ref": "T-032", "result": "PASS"}
+{"ts": "2026-12-04T04:23:16Z", "actor": "Claude", "event": "advance", "ref": "T-032", "frm": "in-verify", "to": "in-pr", "why": "merged into claude/pensive-tesla-1bkdrq on the owner's word"}
+{"ts": "2026-12-04T04:23:16Z", "actor": "Claude", "event": "advance", "ref": "T-032", "frm": "in-pr", "to": "done", "why": "merged; serial suite 694 OK in 80.6s, yanf check through the runner PASS in 24.5s"}
+{"ts": "2026-12-04T04:23:16Z", "actor": "Claude", "event": "advance", "ref": "epic/test-suite-speed", "frm": "in-progress", "to": "done", "why": "rollup from T-032"}
+{"ts": "2026-12-04T04:23:25Z", "actor": "Claude", "event": "advance", "ref": "prd/test-suite-speed", "frm": "approved", "to": "done", "why": "epic test-suite-speed done: yanf check 24-34s through the runner (R1 <=60s), serial 80.6s (<=80s on this machine), ledger 0 findings, CI green"}

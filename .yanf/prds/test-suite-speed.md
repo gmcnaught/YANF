@@ -1,9 +1,9 @@
 ---
 name: test-suite-speed
 title: Keep the test suite well inside its feedback budget
-status: approved
+status: done
 created: 2026-12-03T16:31:13Z
-updated: 2026-12-03T16:54:15Z
+updated: 2026-12-04T04:23:25Z
 approved_by: gmcnaught
 approved_at: 2026-12-03T16:54:15Z
 intake: I-017

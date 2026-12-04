@@ -2,9 +2,9 @@
 name: test-suite-speed
 title: Keep the test suite well inside its feedback budget
 prd: test-suite-speed
-status: in-progress
+status: done
 created: 2026-12-03T16:56:19Z
-updated: 2026-12-03T17:06:18Z
+updated: 2026-12-04T04:23:16Z
 tracker_ref:
 ---
 
