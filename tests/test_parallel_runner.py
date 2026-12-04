@@ -15,6 +15,7 @@ import textwrap
 import unittest
 from pathlib import Path
 
+import helpers  # noqa: F401  (installs the subprocess guard, PRD R9)
 import parallel
 
 TESTS = Path(__file__).resolve().parent
