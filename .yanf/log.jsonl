@@ -411,3 +411,4 @@
 {"ts": "2026-12-06T21:26:45Z", "actor": "Claude", "event": "advance", "ref": "prd/forge-open-fixes", "frm": "draft", "to": "in-review", "why": "drafted from I-026 and I-027 after the M3 owner check"}
 {"ts": "2026-12-06T21:26:46Z", "actor": "Claude", "event": "advance", "ref": "I-027", "frm": "triaged", "to": "promoted", "why": "covered by prd/forge-open-fixes (R5-R7)"}
 {"ts": "2026-12-06T21:26:49Z", "actor": "Claude", "event": "advance", "ref": "I-026", "frm": "triaged", "to": "promoted", "why": "covered by prd/forge-open-fixes (R1-R4)"}
+{"ts": "2026-12-06T23:51:49Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/forge-open-fixes", "by": "gmcnaught", "via": "chat", "quote": "yanf gate approve"}

@@ -1,12 +1,14 @@
 ---
 name: forge-open-fixes
 title: "Forge open: create the native stack, failures reach the inbox"
-status: in-review
+status: approved
 created: 2026-12-06T21:26:13Z
-updated: 2026-12-06T21:26:45Z
-approved_by:
-approved_at:
+updated: 2026-12-06T23:51:49Z
+approved_by: gmcnaught
+approved_at: 2026-12-06T23:51:49Z
 intake: I-026
+approved_via: chat
+approved_quote: yanf gate approve
 ---
 
 # PRD: Forge open: create the native stack, failures reach the inbox
