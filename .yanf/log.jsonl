@@ -405,3 +405,9 @@
 {"ts": "2026-12-04T16:10:19Z", "actor": "Claude", "event": "advance", "ref": "prd/release-ci", "frm": "approved", "to": "done", "why": "first run on main (47372030097) published v0.3.0 on merge commit 24afe8b2 with notes matching the changelog; manual re-run (47372841701) skipped test and publish; owner confirmation in chat (\"rerun release\")"}
 {"ts": "2026-12-06T21:23:43Z", "actor": "Claude", "event": "new", "ref": "I-026", "type": "intake"}
 {"ts": "2026-12-06T21:23:43Z", "actor": "Claude", "event": "new", "ref": "I-027", "type": "intake"}
+{"ts": "2026-12-06T21:26:13Z", "actor": "Claude", "event": "advance", "ref": "I-026", "frm": "new", "to": "triaged", "why": "M3 owner check found it; owner: fix I-026 I-027"}
+{"ts": "2026-12-06T21:26:13Z", "actor": "Claude", "event": "advance", "ref": "I-027", "frm": "new", "to": "triaged", "why": "M3 owner check found it; owner: fix I-026 I-027"}
+{"ts": "2026-12-06T21:26:13Z", "actor": "Claude", "event": "new", "ref": "prd/forge-open-fixes", "type": "prd"}
+{"ts": "2026-12-06T21:26:45Z", "actor": "Claude", "event": "advance", "ref": "prd/forge-open-fixes", "frm": "draft", "to": "in-review", "why": "drafted from I-026 and I-027 after the M3 owner check"}
+{"ts": "2026-12-06T21:26:46Z", "actor": "Claude", "event": "advance", "ref": "I-027", "frm": "triaged", "to": "promoted", "why": "covered by prd/forge-open-fixes (R5-R7)"}
+{"ts": "2026-12-06T21:26:49Z", "actor": "Claude", "event": "advance", "ref": "I-026", "frm": "triaged", "to": "promoted", "why": "covered by prd/forge-open-fixes (R1-R4)"}
