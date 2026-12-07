@@ -1,8 +1,8 @@
 {
   "suite": "default",
-  "ran_at": "2026-12-07T20:37:45Z",
-  "ok": false,
-  "total_seconds": 46.52,
+  "ran_at": "2026-12-07T20:41:21Z",
+  "ok": true,
+  "total_seconds": 47.23,
   "budget_seconds": 120,
   "over_budget": false,
   "checks": [
@@ -23,47 +23,13 @@
     {
       "name": "test",
       "command": "python3 tests/parallel.py",
-      "ok": false,
-      "exit_code": 1,
-      "seconds": 46.29,
-      "summary": [
-        "FAIL: test_without_a_tracker_it_is_the_markdown_fixture (test_e2e_fixture.DefaultFixtureTest.test_without_a_tracker_it_is_the_markdown_fixture)",
-        "Traceback (most recent call last):",
-        "self.assertEqual(r.stdout.strip(), str(self.tmp.resolve()))",
-        "AssertionError: '/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-dbnnoqx9' != '/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-dbnnoqx9'",
-        "FAIL: test_forge_open_reaches_a_pull_request (test_e2e_fixture.GitHubFixtureTest.test_forge_open_reaches_a_pull_request)",
-        "Traceback (most recent call last):",
-        "self.assertEqual(r.stdout.strip(), str(self.tmp.resolve()))",
-        "AssertionError: '/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-evrxhk9h' != '/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-evrxhk9h'",
-        "FAIL: test_ready_for_the_github_tracker_and_forge (test_e2e_fixture.GitHubFixtureTest.test_ready_for_the_github_tracker_and_forge)",
-        "Traceback (most recent call last):"
-      ],
-      "tail": [
-        "AssertionError: '/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-v0rzil6g' != '/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-v0rzil6g'",
-        "- /var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-v0rzil6g",
-        "+ /private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-v0rzil6g",
-        "? ++++++++",
-        "",
-        "",
-        "======================================================================",
-        "FAIL: test_yanf_runs_against_the_copy (test_helpers_templates.GitCopyTest.test_yanf_runs_against_the_copy)",
-        "----------------------------------------------------------------------",
-        "Traceback (most recent call last):",
-        "  File \"/Users/gmcnaught/projects/YANF/.yanf/worktrees/T-046/tests/test_helpers_templates.py\", line 323, in test_yanf_runs_against_the_copy",
-        "    self.assertTrue(task[\"path\"].startswith(str(self.tmp)), task[\"path\"])",
-        "    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
-        "AssertionError: False is not true : /private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-g5d9iy_k/.yanf/epics/login/T-001.md",
-        "",
-        "----------------------------------------------------------------------",
-        "Ran 695 tests in 46.232s",
-        "",
-        "FAILED (failures=5)",
-        "parallel: 695 tests in 30 modules, 8 workers"
-      ]
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 47.01
     }
   ],
   "cwd": "/Users/gmcnaught/projects/YANF/.yanf/worktrees/T-046",
-  "head": "24afe8b20e1d3cb7ec017beb09477ed2bb451418b6a3ad9e3638b1102617e034",
+  "head": "54dab24fd0eddd547ede340a52d7fd2dae86503bff81c9291c6932f216516496",
   "branch": "yanf/restack-native-merge/T-046",
-  "clean": false
+  "clean": true
 }
