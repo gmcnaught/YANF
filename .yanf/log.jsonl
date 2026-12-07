@@ -436,3 +436,7 @@
 {"ts": "2026-12-07T00:35:10Z", "actor": "Grant McNaught", "event": "review", "ref": "T-039", "result": "PASS"}
 {"ts": "2026-12-07T00:37:50Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-040", "frm": "in-progress", "to": "in-verify", "why": null}
 {"ts": "2026-12-07T00:40:45Z", "actor": "Grant McNaught", "event": "review", "ref": "T-040", "result": "PASS"}
+{"ts": "2026-12-07T00:43:21Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-037", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-07T00:50:43Z", "actor": "Grant McNaught", "event": "review", "ref": "T-037", "result": "PASS"}
+{"ts": "2026-12-07T00:51:10Z", "actor": "Grant McNaught", "event": "new", "ref": "I-028", "type": "intake"}
+{"ts": "2026-12-07T00:51:10Z", "actor": "Grant McNaught", "event": "new", "ref": "I-029", "type": "intake"}
