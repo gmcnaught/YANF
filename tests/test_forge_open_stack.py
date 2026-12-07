@@ -1,0 +1,569 @@
+"""T-041: with native stacking, `yanf forge open` puts the task's branch into a gh stack
+(`gh stack init` or `gh stack add`), checks the stack against the chain, and guards local refs.
+
+The project is test_forge_open's: A <- B, A `in-pr`, B `in-verify` with a PASS report. `gh` is the
+double; `git` is the real one behind the recording double. Every test here ends with
+`assert_stack_contract`: only the declared `gh stack` commands ran, `init` and `add` only in a
+task's worktree (never the control checkout), and no push was forced.
+"""
+
+import json
+import os
+import unittest
+from unittest import mock
+
+import doubles
+import helpers  # noqa: F401  (every test module imports it: it installs the subprocess guard)
+from test_forge_open import GH_PR, OpenProject, gh_pr, setup_git, stack_json, submitted
+from yanf.errors import YanfFail
+from yanf.forge import open as forge_open
+
+VIEW = ["stack", "view", "--json"]
+NOT_STACKED = {"code": 2, "stderr": "current branch is not part of a stack\n"}
+REAL_GIT = f'"${doubles.REAL_GIT_ENV}"'  # in an `sh` side effect: the real git, kept out of the call log
+
+
+class StackProject(OpenProject):
+    def setUp(self):
+        super().setUp()
+        # calls_with_cwd gives resolved paths (`pwd -P`), so every path compared with it is resolved too.
+        self.root = os.path.realpath(self.tmp)
+        self.worktrees = os.path.realpath(self.tmp / ".yanf" / "worktrees")
+        self.wt_a = os.path.join(self.worktrees, self.A)
+        self.wt_b = os.path.join(self.worktrees, self.B)
+        self.assertEqual(self.wt_b, os.path.realpath(self.wt))
+        self.hosts.script("gh", ["stack", "--help"], stdout="Usage: gh stack\n")
+        self.hosts.script("gh", ["extension", "list"], stdout="")
+        self.pr_list(1)
+        self.hosts.script("gh", ["stack", "submit"], stdout="submitted\n")
+        self.hosts.script("gh", ["stack", "view"], NOT_STACKED)  # no branch is in a stack, unless a test says so
+        self.hosts.script("gh", ["stack", "init"], stdout="Initialized the stack\n")
+        self.hosts.script("gh", ["stack", "add"], stdout="Adopted existing branch\n")
+        self.addCleanup(self.assert_stack_contract)
+
+    # -- scripting
+
+    def pr_list(self, misses):
+        """The pull request lookup: none for the first `misses` calls, then the one submit made."""
+        self.hosts.script("gh", ["pr", "list"], [{"stdout": "[]"}] * misses + [{"stdout": json.dumps([gh_pr("OPEN")])}])
+
+    def view_in(self, cwd, *answers):
+        """`gh stack view` in `cwd` answers in turn: a response dict, or the JSON of a stack."""
+        self.hosts.script("gh", ["stack", "view"], [a if isinstance(a, dict) else {"stdout": a} for a in answers],
+                          cwd=cwd)
+
+    def done_ancestor(self):
+        """A is merged and done: B is the bottom of its stack, on main."""
+        t = self.task(self.A)
+        t.meta["status"] = "done"
+        t.save()
+
+    def bottom_ancestor(self):
+        """A third task Z below A (Z <- A <- B), `in-pr`, its branch on origin and with no worktree.
+        Returns (ref, branch, its worktree's resolved path)."""
+        z = self.ok("new", "task", "login", "Z")["ref"]
+        branch = f"yanf/login/{z}-z"
+        setup_git("branch", branch, "main", cwd=self.tmp)
+        self.bare_fetch("main", branch)
+        t = self.task(z)
+        t.meta.update(status="in-pr", branch=branch)
+        t.save()
+        a = self.task(self.A)
+        a.meta["depends_on"] = [z]
+        a.save()
+        repo = self.repo()
+        self.assertEqual([t.ref for t in forge_open._stack_ancestors(repo, repo.get(self.B))], [self.A, z])
+        return z, branch, os.path.join(self.worktrees, z)
+
+    # -- reading the call log
+
+    def stack_calls(self):
+        """Every `gh stack` call but `--help`, in order, as `(argv, resolved cwd)`."""
+        return [(argv, cwd) for argv, cwd in self.hosts.calls_with_cwd("gh")
+                if argv[:1] == ["stack"] and argv != ["stack", "--help"]]
+
+    def recorded(self, name):
+        """The `gh stack <name>` calls (`init` or `add`), as `(argv, resolved cwd)`."""
+        return [(argv, cwd) for argv, cwd in self.stack_calls() if argv[1:2] == [name]]
+
+    def submits(self):
+        """The directories `gh stack submit` ran in (matched by prefix, see `submitted`)."""
+        return [cwd for argv, cwd in self.stack_calls() if submitted([argv])]
+
+    def assert_not_submitted(self):
+        self.assertFalse(submitted(self.hosts.calls("gh")))
+        self.assertEqual(self.task(self.B).status, "in-verify")
+        self.assertIsNone(self.task(self.B).meta.get("pr"))
+
+    def assert_opened(self, data=None):
+        data = data or self.ok("forge", "open", self.B)
+        self.assertEqual((data["pr"], data["created"], data["stacking"]), (GH_PR, True, "native"))
+        self.assertEqual(self.submits(), [self.wt_b])
+        task = self.task(self.B)
+        self.assertEqual((task.meta["pr"], task.status), (GH_PR, "in-pr"))
+        return data
+
+    def refused(self, error="needs-person"):
+        return self.fails("forge", "open", self.B, code=1, error=error)["errors"][0]["message"]
+
+    def assert_stack_contract(self):
+        """The epic's contract, for whatever this test ran."""
+        for argv, cwd in self.hosts.calls_with_cwd("gh"):
+            self.assertNotEqual(argv[:2], ["pr", "merge"], argv)
+            if argv[:1] != ["stack"] or argv == ["stack", "--help"] or argv == VIEW:
+                continue
+            if submitted([argv]):
+                self.assertEqual(argv[2:], ["--auto", "--open"], argv)
+                continue
+            if argv[1:2] == ["init"]:
+                self.assertEqual(argv[2:4], ["--base", "main"], argv)
+                branches = argv[4:]
+            else:
+                self.assertEqual(argv[1:2], ["add"], f"`gh {' '.join(argv)}` is not a command YANF may run")
+                branches = argv[2:]
+                self.assertEqual(len(branches), 1, argv)
+            self.assertTrue(branches and not [b for b in branches if b.startswith("-")], argv)
+            self.assertNotEqual(cwd, self.root, f"`gh {' '.join(argv)}` ran in the control checkout")
+            self.assertEqual(os.path.dirname(cwd), self.worktrees, f"`gh {' '.join(argv)}` ran in {cwd}")
+        for push in self.pushes():
+            self.assertFalse([a for a in push if a.startswith(("--force", "+")) or a in ("-f", "--mirror", "--all")],
+                             push)
+
+
+class CreateOrExtendTest(StackProject):
+    def test_a_bottom_task_inits_its_stack_then_submits(self):
+        self.done_ancestor()
+        self.view_in(self.wt_b, NOT_STACKED, stack_json("main", self.branch))
+        data = self.assert_opened()
+        self.assertEqual(data["base"], "main")
+        calls = self.stack_calls()
+        self.assertEqual(calls[:3], [(VIEW, self.wt_b),
+                                     (["stack", "init", "--base", "main", self.branch], self.wt_b),
+                                     (VIEW, self.wt_b)])
+        self.assertEqual(len(calls), 4, calls)  # the fourth is the submit assert_opened found
+        self.assertEqual(self.recorded("add"), [])
+        self.assertFalse([c for c in self.hosts.calls("gh") if c[:2] == ["pr", "create"]])
+
+    def test_a_dependent_task_is_added_on_top_of_its_stacked_ancestor(self):
+        self.view_in(self.wt_b, NOT_STACKED, stack_json("main", self.a_branch, self.branch))
+        self.view_in(self.wt_a, stack_json("main", self.a_branch))
+        self.assert_opened()
+        self.assertEqual(self.stack_calls()[:4], [(VIEW, self.wt_b), (VIEW, self.wt_a),
+                                                  (["stack", "add", self.branch], self.wt_a), (VIEW, self.wt_b)])
+        self.assertEqual(self.recorded("init"), [])
+
+    def test_a_dependent_task_with_no_ancestor_stacked_inits_the_whole_chain(self):
+        self.view_in(self.wt_b, NOT_STACKED, stack_json("main", self.a_branch, self.branch))
+        self.assert_opened()
+        self.assertEqual(self.recorded("init"),
+                         [(["stack", "init", "--base", "main", self.a_branch, self.branch], self.wt_b)])
+        self.assertEqual(self.recorded("add"), [])
+        self.assertIn((VIEW, self.wt_a), self.stack_calls())  # the ancestor was asked, in its own worktree
+
+    def test_a_branch_already_in_the_expected_stack_is_only_submitted(self):
+        self.view_in(self.wt_b, stack_json("main", self.a_branch, self.branch))
+        self.assert_opened()
+        self.assertEqual(self.recorded("init") + self.recorded("add"), [])
+        self.assertEqual([c for c in self.stack_calls() if c[0] == VIEW], [(VIEW, self.wt_b)])
+
+    def test_a_rerun_after_a_failed_submit_finds_the_stack_and_submits_again(self):
+        stack = stack_json("main", self.a_branch, self.branch)
+        self.view_in(self.wt_b, NOT_STACKED, stack, stack)
+        self.pr_list(2)
+        self.hosts.script("gh", ["stack", "submit"], [{"code": 1, "stderr": "GraphQL: something broke\n"},
+                                                      {"stdout": "submitted\n"}])
+        self.assertIn("something broke", self.refused("host-error"))
+        self.assertEqual(self.submits(), [self.wt_b])
+        self.assertEqual(self.task(self.B).status, "in-verify")
+        first = [p[-1] for p in self.pushes()]
+        va, vb = self.verified(self.A), self.verified(self.B)
+        self.assertEqual(sorted(first), sorted([f"{va}:refs/heads/{self.a_branch}", f"{vb}:refs/heads/{self.branch}"]))
+        on_origin = (self.remote_sha(self.a_branch), self.remote_sha(self.branch))
+        self.assertEqual(on_origin, (va, vb))
+
+        data = self.ok("forge", "open", self.B)
+        self.assertEqual((data["pr"], data["created"]), (GH_PR, True))
+        self.assertEqual(len(self.recorded("init")), 1)  # the first run's
+        self.assertEqual(self.recorded("add"), [])
+        self.assertEqual(self.submits(), [self.wt_b, self.wt_b])
+        again = [p[-1] for p in self.pushes()][len(first):]
+        self.assertTrue(again)
+        self.assertLessEqual(set(again), set(first))  # the same verified shas: nothing new
+        self.assertEqual((self.remote_sha(self.a_branch), self.remote_sha(self.branch)), on_origin)
+        self.assertEqual(self.task(self.B).status, "in-pr")
+
+    def test_three_tasks_none_stacked_init_names_the_chain_bottom_first(self):
+        z, z_branch, wt_z = self.bottom_ancestor()
+        self.assertFalse(os.path.exists(wt_z))
+        self.view_in(self.wt_b, NOT_STACKED, stack_json("main", z_branch, self.a_branch, self.branch))
+        self.assert_opened()
+        self.assertEqual(self.recorded("init"),
+                         [(["stack", "init", "--base", "main", z_branch, self.a_branch, self.branch], self.wt_b)])
+        views = [cwd for argv, cwd in self.stack_calls() if argv == VIEW]
+        self.assertEqual(views, [self.wt_b, self.wt_a, wt_z, self.wt_b])  # each ancestor in its own worktree
+        self.assertEqual(setup_git("branch", "--show-current", cwd=wt_z).strip(), z_branch)  # recreated for it
+
+    def test_add_needs_the_ancestors_own_chain_below_it(self):
+        z, z_branch, wt_z = self.bottom_ancestor()
+        self.view_in(self.wt_a, stack_json("main", self.a_branch))  # A is stacked without Z below it
+        msg = self.refused()
+        for part in (f"main <- {self.a_branch}", f"main <- {z_branch} <- {self.a_branch}", z_branch):
+            self.assertIn(part, msg)
+        self.assertEqual(self.recorded("init") + self.recorded("add"), [])
+        self.assertIn((VIEW, self.wt_a), self.stack_calls())
+        self.assert_not_submitted()
+
+    def test_add_on_an_ancestor_with_its_own_chain_below_it(self):
+        z, z_branch, wt_z = self.bottom_ancestor()
+        self.view_in(self.wt_b, NOT_STACKED, stack_json("main", z_branch, self.a_branch, self.branch))
+        self.view_in(self.wt_a, stack_json("main", z_branch, self.a_branch))
+        self.assert_opened()
+        self.assertEqual(self.recorded("add"), [(["stack", "add", self.branch], self.wt_a)])
+        self.assertEqual(self.recorded("init"), [])
+
+
+class RefusedStackTest(StackProject):
+    def assert_nothing_recorded(self):
+        self.assertEqual(self.recorded("init") + self.recorded("add"), [])
+        self.assert_not_submitted()
+
+    def test_in_a_stack_that_doesnt_list_the_branch(self):
+        self.view_in(self.wt_b, stack_json("main", self.a_branch))
+        msg = self.refused()
+        self.assertIn(f"main <- {self.a_branch}", msg)  # the stack found
+        self.assertIn(f"main <- {self.a_branch} <- {self.branch}", msg)  # the chain
+        self.assertEqual([c for c in self.stack_calls()], [(VIEW, self.wt_b)])
+        self.assert_nothing_recorded()
+
+    def test_a_stack_with_an_extra_unmerged_branch_after_init(self):
+        found = stack_json("main", "someone/else", self.a_branch, self.branch)
+        self.view_in(self.wt_b, NOT_STACKED, found)
+        msg = self.refused()
+        self.assertIn(f"main <- someone/else <- {self.a_branch} <- {self.branch}", msg)
+        self.assertIn(f"main <- {self.a_branch} <- {self.branch}", msg)
+        self.assertEqual(len(self.recorded("init")), 1)  # it ran, in B's worktree; the check came after
+        self.assertEqual(self.recorded("init")[0][1], self.wt_b)
+        self.assert_not_submitted()
+        self.assertEqual(self.remote_sha(self.branch), self.verified(self.B))  # only the verified commit went out
+
+    def test_a_merged_branch_below_that_isnt_in_the_chain_is_accepted(self):
+        self.view_in(self.wt_b, stack_json("main", {"name": "yanf/login/old", "isMerged": True}, self.a_branch,
+                                           self.branch))
+        self.assert_opened()
+
+    def assert_counts_as_unmerged(self, **fields):
+        """An entry under the chain that isn't in it, with `isMerged` as given: refused, as unmerged."""
+        entry = {"name": "yanf/login/old", **fields}
+        self.view_in(self.wt_b, stack_json("main", entry, self.a_branch, self.branch))
+        self.assertIn(f"main <- yanf/login/old <- {self.a_branch} <- {self.branch}", self.refused())
+        self.assertEqual(self.stack_calls(), [(VIEW, self.wt_b)])
+        self.assert_nothing_recorded()
+
+    def test_is_merged_missing_counts_as_unmerged(self):
+        self.assert_counts_as_unmerged()
+
+    def test_is_merged_null_counts_as_unmerged(self):
+        self.assert_counts_as_unmerged(isMerged=None)
+
+    def test_is_merged_as_a_string_counts_as_unmerged(self):
+        self.assert_counts_as_unmerged(isMerged="true")
+
+    def test_a_done_tasks_branch_listed_as_unmerged_is_a_stale_record(self):
+        self.done_ancestor()
+        self.view_in(self.wt_b, stack_json("main", self.a_branch, self.branch))
+        msg = self.refused()
+        for part in (self.a_branch, self.A, "stale"):
+            self.assertIn(part, msg)
+        self.assertEqual(self.stack_calls(), [(VIEW, self.wt_b)])
+        self.assert_nothing_recorded()
+
+    def test_a_stale_record_under_the_ancestor_stops_the_add(self):
+        z, z_branch, wt_z = self.bottom_ancestor()
+        t = self.task(z)
+        t.meta["status"] = "done"  # merged and restacked: A is on main now, the record still lists Z
+        t.save()
+        self.view_in(self.wt_a, stack_json("main", z_branch, self.a_branch))
+        msg = self.refused()
+        for part in (z_branch, z, "stale"):
+            self.assertIn(part, msg)
+        self.assertIn((VIEW, self.wt_a), self.stack_calls())
+        self.assert_nothing_recorded()
+
+    def test_one_ancestor_stacked_and_another_not(self):
+        z, z_branch, wt_z = self.bottom_ancestor()
+        self.view_in(wt_z, stack_json("main", z_branch))
+        msg = self.refused()
+        for part in (f"main <- {z_branch}", f"main <- {z_branch} <- {self.a_branch} <- {self.branch}", self.A, z):
+            self.assertIn(part, msg)
+        views = [cwd for argv, cwd in self.stack_calls() if argv == VIEW]
+        self.assertEqual(views, [self.wt_b, self.wt_a, wt_z])
+        self.assert_nothing_recorded()
+
+    def test_the_nearest_ancestor_isnt_the_top_of_its_stack(self):
+        self.view_in(self.wt_a, stack_json("main", self.a_branch, "someone/else"))
+        msg = self.refused()
+        self.assertIn(f"main <- {self.a_branch} <- someone/else", msg)
+        self.assertIn(f"main <- {self.a_branch} <- {self.branch}", msg)
+        self.assertIn((VIEW, self.wt_a), self.stack_calls())
+        self.assert_nothing_recorded()
+
+    def test_the_ancestors_stack_has_another_trunk(self):
+        self.view_in(self.wt_a, stack_json("develop", self.a_branch))
+        self.assertIn(f"develop <- {self.a_branch}", self.refused())
+        self.assertIn((VIEW, self.wt_a), self.stack_calls())
+        self.assert_nothing_recorded()
+
+    def test_init_said_ok_and_the_branch_is_still_in_no_stack(self):
+        self.assertIn("no stack", self.refused())  # every view exits 2, also the one after init
+        self.assertEqual(len(self.recorded("init")), 1)
+        self.assert_not_submitted()
+
+
+class ExitCodeTest(StackProject):
+    def test_view_exiting_other_than_0_or_2_is_a_host_error(self):
+        self.view_in(self.wt_b, {"code": 4, "stderr": "GitHub API error\n"})
+        msg = self.refused("host-error")
+        self.assertIn("exited 4", msg)
+        self.assertIn("GitHub API error", msg)
+        self.assertEqual(self.stack_calls(), [(VIEW, self.wt_b)])
+        self.assert_not_submitted()
+
+    def test_an_ancestors_view_exiting_other_than_0_or_2_is_a_host_error(self):
+        self.view_in(self.wt_a, {"code": 1, "stderr": "could not read the stack file\n"})
+        msg = self.refused("host-error")
+        self.assertIn("exited 1", msg)
+        self.assertIn(self.A, msg)
+        self.assertEqual(self.stack_calls(), [(VIEW, self.wt_b), (VIEW, self.wt_a)])
+        self.assert_not_submitted()
+
+    def test_init_exit_8_is_a_host_error_saying_to_rerun(self):
+        self.hosts.script("gh", ["stack", "init"], code=8, stderr="stack file is locked\n")
+        msg = self.refused("host-error")
+        for part in ("exited 8", "locked", f"yanf forge open {self.B}"):
+            self.assertIn(part, msg)
+        self.assertEqual([cwd for _, cwd in self.recorded("init")], [self.wt_b])
+        self.assert_not_submitted()
+
+    def test_add_exit_5_needs_a_person_with_the_exit_code(self):
+        self.view_in(self.wt_a, stack_json("main", self.a_branch))
+        self.hosts.script("gh", ["stack", "add"], code=5, stderr="branch is already part of a stack\n")
+        msg = self.refused("needs-person")
+        self.assertIn("exited 5", msg)
+        self.assertIn("already part of a stack", msg)
+        self.assertEqual([cwd for _, cwd in self.recorded("add")], [self.wt_a])
+        self.assert_not_submitted()
+
+    def test_add_exit_8_and_init_exit_5(self):
+        self.view_in(self.wt_a, stack_json("main", self.a_branch), NOT_STACKED)
+        self.pr_list(2)
+        self.hosts.script("gh", ["stack", "add"], code=8, stderr="stack file is locked\n")
+        self.assertIn("exited 8", self.refused("host-error"))
+        self.hosts.script("gh", ["stack", "init"], code=5, stderr="invalid arguments\n")
+        self.assertIn("exited 5", self.refused("needs-person"))
+        self.assertEqual((len(self.recorded("add")), len(self.recorded("init"))), (1, 1))
+        self.assert_not_submitted()
+
+    def test_view_output_that_isnt_a_stack_is_a_host_error(self):
+        self.view_in(self.wt_b, "Usage: gh stack view\n")
+        self.assertIn("JSON", self.refused("host-error"))
+        self.assertEqual(self.recorded("init") + self.recorded("add"), [])
+        self.assert_not_submitted()
+
+
+class LocalRefGuardTest(StackProject):
+    """The real git, and a fake `gh stack` whose side effect changes the local repository."""
+
+    def test_an_add_that_resets_a_local_branch(self):
+        old, new = self.local_sha(self.a_branch), self.local_sha("main")
+        self.assertNotEqual(old, new)
+        self.view_in(self.wt_a, stack_json("main", self.a_branch))
+        self.hosts.script("gh", ["stack", "add"], {
+            "sh": f"{REAL_GIT} update-ref refs/heads/{self.a_branch} {new}", "stdout": "Adopted existing branch\n"})
+        msg = self.refused()
+        self.assertEqual(self.local_sha(self.a_branch), new)  # the side effect did happen
+        self.assertEqual(self.recorded("add"), [(["stack", "add", self.branch], self.wt_a)])
+        for part in (self.a_branch, old, new, "another task", f"yanf forge open {self.B}", "safe"):
+            self.assertIn(part, msg)
+        self.assert_not_submitted()
+        self.assertEqual(self.remote_sha(self.a_branch), old)  # origin keeps what YANF pushed
+
+    def test_an_init_that_switches_a_worktree(self):
+        self.done_ancestor()
+        self.hosts.script("gh", ["stack", "init"], {"sh": f"{REAL_GIT} switch -q -c elsewhere", "stdout": "ok\n"})
+        msg = self.refused()
+        self.assertEqual(setup_git("branch", "--show-current", cwd=self.wt).strip(), "elsewhere")  # it did switch
+        self.assertEqual([cwd for _, cwd in self.recorded("init")], [self.wt_b])
+        self.assertTrue(str(self.wt) in msg or self.wt_b in msg, msg)
+        for part in (self.branch, "elsewhere", "switched"):
+            self.assertIn(part, msg)
+        self.assert_not_submitted()
+
+    def test_an_init_that_changes_nothing_passes_the_guard(self):
+        self.done_ancestor()
+        self.view_in(self.wt_b, NOT_STACKED, stack_json("main", self.branch))
+        self.hosts.script("gh", ["stack", "init"], {"sh": f"{REAL_GIT} rev-parse HEAD", "stdout": "ok\n"})
+        self.assert_opened()
+        self.assertEqual([cwd for _, cwd in self.recorded("init")], [self.wt_b])
+
+    def test_local_state_reads_every_branch_and_worktree(self):
+        repo = self.repo()
+        branches, worktrees = forge_open._local_state(repo.config.root, self.B)
+        self.assertEqual(branches, {b: self.local_sha(b) for b in ("main", self.a_branch, self.branch)})
+        by_path = {os.path.realpath(p): b for p, b in worktrees.items()}
+        self.assertEqual(by_path, {self.root: "main", self.wt_a: self.a_branch, self.wt_b: self.branch})
+        setup_git("checkout", "-q", "--detach", cwd=self.wt)
+        _, worktrees = forge_open._local_state(repo.config.root, self.B)
+        self.assertIsNone({os.path.realpath(p): b for p, b in worktrees.items()}[self.wt_b])
+
+    def test_local_changes_names_what_moved(self):
+        before = ({"a": "1" * 40, "b": "2" * 40, "gone": "3" * 40}, {"/w/a": "a", "/w/b": "b", "/w/c": "a"})
+        after = ({"a": "1" * 40, "b": "4" * 40, "new": "5" * 40}, {"/w/a": "a", "/w/b": None, "/w/d": "new"})
+        self.assertEqual(forge_open._local_changes(before, before), [])
+        text = "; ".join(forge_open._local_changes(before, after))
+        for part in (f"b moved from {'2' * 40} to {'4' * 40}", "gone", "3" * 40, "new", "5" * 40, "/w/b", "/w/c",
+                     "/w/d"):
+            self.assertIn(part, text)
+        self.assertNotIn("/w/a", text)
+
+
+class WorktreeTest(StackProject):
+    def test_the_tasks_missing_worktree_is_recreated_for_init(self):
+        self.done_ancestor()
+        setup_git("worktree", "remove", str(self.wt), cwd=self.tmp)
+        self.assertFalse(self.wt.exists())
+        self.view_in(self.wt_b, NOT_STACKED, stack_json("main", self.branch))
+        self.assert_opened()
+        self.assertEqual(setup_git("branch", "--show-current", cwd=self.wt).strip(), self.branch)
+        self.assertEqual(self.recorded("init"), [(["stack", "init", "--base", "main", self.branch], self.wt_b)])
+
+    def test_an_ancestors_missing_worktree_is_recreated_for_view_and_add(self):
+        setup_git("worktree", "remove", self.wt_a, cwd=self.tmp)
+        self.assertFalse(os.path.exists(self.wt_a))
+        self.view_in(self.wt_b, NOT_STACKED, stack_json("main", self.a_branch, self.branch))
+        self.view_in(self.wt_a, stack_json("main", self.a_branch))
+        self.assert_opened()
+        self.assertEqual(setup_git("branch", "--show-current", cwd=self.wt_a).strip(), self.a_branch)
+        self.assertEqual(self.recorded("add"), [(["stack", "add", self.branch], self.wt_a)])
+
+    def test_a_branch_checked_out_in_the_control_checkout_needs_a_person(self):
+        setup_git("worktree", "remove", str(self.wt), cwd=self.tmp)
+        setup_git("checkout", "-q", self.branch, cwd=self.tmp)
+        msg = self.refused()
+        self.assertEqual(setup_git("branch", "--show-current", cwd=self.tmp).strip(), self.branch)
+        self.assertIn(self.branch, msg)
+        self.assertIn("worktree", msg)
+        self.assertFalse(self.wt.exists())
+        self.assertEqual(self.stack_calls(), [])  # not even a view: there is no worktree to run it in
+        self.assert_not_submitted()
+
+    def test_a_worktree_on_another_branch_needs_a_person(self):
+        setup_git("switch", "-q", "-c", "elsewhere", cwd=self.wt)
+        msg = self.refused()
+        self.assertIn("elsewhere", msg)
+        self.assertEqual(self.stack_calls(), [])
+        self.assert_not_submitted()
+
+    def test_a_directory_git_doesnt_list_as_a_worktree_needs_a_person(self):
+        # A plain directory at the worktree's path would run `gh stack` in the control checkout's repository.
+        with mock.patch.object(forge_open, "_worktrees", return_value={str(self.tmp): self.branch}):
+            msg = self.refused()
+        self.assertIn("doesn't list a worktree", msg)
+        self.assertEqual(self.stack_calls(), [])
+        self.assert_not_submitted()
+
+    def test_an_ancestors_worktree_on_another_branch_needs_a_person(self):
+        setup_git("switch", "-q", "-c", "elsewhere", cwd=self.wt_a)
+        msg = self.refused()
+        self.assertIn("elsewhere", msg)
+        self.assertIn(self.A, msg)
+        self.assertEqual(self.stack_calls(), [(VIEW, self.wt_b)])
+        self.assert_not_submitted()
+
+
+class RemoteRefTest(StackProject):
+    def stray(self, code):
+        """A fake `gh stack init` that creates a branch on origin, then exits `code`."""
+        sha = self.local_sha("main")
+        self.hosts.script("gh", ["stack", "init"], {
+            "sh": f"{REAL_GIT} --git-dir '{self.bare}' update-ref refs/heads/yanf/login/stray {sha}",
+            "stdout": "ok\n", "code": code})
+        return sha
+
+    def test_a_remote_ref_moved_by_init_is_found_after_submit(self):
+        sha = self.stray(0)  # the snapshot is taken before init, so submit's comparison sees it
+        self.view_in(self.wt_b, NOT_STACKED, stack_json("main", self.a_branch, self.branch))
+        msg = self.refused()
+        self.assertEqual(self.remote_sha("yanf/login/stray"), sha)
+        self.assertIn("origin refs/heads/yanf/login/stray", msg)
+        self.assertEqual(self.submits(), [self.wt_b])
+        self.assertIsNone(self.task(self.B).meta.get("pr"))
+        self.assertEqual(self.task(self.B).status, "in-verify")
+
+    def test_a_remote_ref_moved_by_an_init_that_fails_wins_over_its_error(self):
+        sha = self.stray(5)
+        msg = self.refused()
+        self.assertEqual(self.remote_sha("yanf/login/stray"), sha)
+        self.assertIn("origin refs/heads/yanf/login/stray", msg)
+        self.assertEqual([cwd for _, cwd in self.recorded("init")], [self.wt_b])
+        self.assert_not_submitted()
+
+    def test_a_refused_stack_also_compares_the_remote_refs(self):
+        self.view_in(self.wt_b, stack_json("main", self.a_branch))
+        self.refused()
+        lists = [i for i, c in enumerate(self.all_calls()) if c[:3] == ["git", "ls-remote", "--heads"]]
+        view = next(i for i, c in enumerate(self.all_calls()) if c == ["gh", *VIEW])
+        self.assertTrue([i for i in lists if i < view])  # the snapshot, before the stack is read
+        self.assertTrue([i for i in lists if i > view])  # the comparison, after the refusal
+        self.assert_not_submitted()
+
+
+class StackCheckTest(unittest.TestCase):
+    """`_stack_problem` and `_parse_view`: the R3 check and the reading of `view --json`, case by case."""
+
+    def problem(self, text, below=("a",), top="b", base="main"):
+        return forge_open._stack_problem(forge_open._parse_view(text, "T-002", "gh stack view --json"), base,
+                                         list(below), top)
+
+    def test_the_expected_stack_has_no_problem(self):
+        self.assertIsNone(self.problem(stack_json("main", "a", "b")))
+        self.assertIsNone(self.problem(stack_json("main", "b"), below=()))
+        self.assertIsNone(self.problem(stack_json("main", {"name": "m", "isMerged": True}, "a",
+                                                  {"name": "n", "isMerged": True}, "b")))
+        self.assertIsNone(self.problem(stack_json("main", "a", {"name": "b", "isMerged": True})))
+
+    def test_trunk_top_and_order(self):
+        cases = {"another trunk": stack_json("develop", "a", "b"),
+                 "trunk not a string": json.dumps({"trunk": {"name": "main"}, "branches": [{"name": "a"},
+                                                                                          {"name": "b"}]}),
+                 "no trunk": json.dumps({"branches": [{"name": "a"}, {"name": "b"}]}),
+                 "not the top": stack_json("main", "a", "b", "c"),
+                 "another top on the same chain": stack_json("main", "a", "x"),
+                 "below the ancestor": stack_json("main", "b", "a"),
+                 "no branches": stack_json("main"),
+                 "an ancestor missing": stack_json("main", "b"),
+                 "an extra branch": stack_json("main", "x", "a", "b"),
+                 "an extra branch above the ancestor": stack_json("main", "a", "x", "b"),
+                 "the ancestor merged": stack_json("main", {"name": "a", "isMerged": True}, "b"),
+                 "the top listed twice": stack_json("main", "b", "a", "b"),
+                 "isMerged missing": stack_json("main", {"name": "x"}, "a", "b"),
+                 "isMerged null": stack_json("main", {"name": "x", "isMerged": None}, "a", "b"),
+                 "isMerged a string": stack_json("main", {"name": "x", "isMerged": "true"}, "a", "b"),
+                 "isMerged 1": stack_json("main", {"name": "x", "isMerged": 1}, "a", "b")}
+        for label, text in cases.items():
+            with self.subTest(label):
+                self.assertIsInstance(self.problem(text), str)
+        self.assertIsInstance(self.problem(stack_json("main", "x"), below=()), str)  # a bottom task, another's stack
+        self.assertIsInstance(self.problem(stack_json("main", "z", "a", "b"), below=("a", "z")), str)  # out of order
+        self.assertIsNone(self.problem(stack_json("main", "z", "a", "b"), below=("z", "a")))
+
+    def test_output_that_isnt_a_stack_is_a_host_error(self):
+        for text in ("", "not json", "[]", "null", '"main"', json.dumps({"trunk": "main"}),
+                     json.dumps({"trunk": "main", "branches": {"name": "a"}}),
+                     json.dumps({"trunk": "main", "branches": ["a"]}),
+                     json.dumps({"trunk": "main", "branches": [{"name": "a"}, {"base": "a"}]}),
+                     json.dumps({"trunk": "main", "branches": [{"name": 7}]}),
+                     json.dumps({"trunk": "main", "branches": [{"name": ""}]})):
+            with self.subTest(text=text):
+                with self.assertRaises(YanfFail) as cm:
+                    forge_open._parse_view(text, "T-002", "gh stack view --json")
+                self.assertEqual(cm.exception.code, "host-error")

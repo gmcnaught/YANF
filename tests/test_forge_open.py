@@ -55,6 +55,19 @@ def submitted(calls):
     return any(c[:2] == ["stack", "submit"] for c in calls)
 
 
+def stack_json(trunk, *branches):
+    """What `gh stack view --json` prints (gh-stack v0.3.0) for a stack on `trunk`, bottom first.
+
+    A branch is a name, or a dict with `name` and any field to set or leave out (`isMerged`)."""
+    out, below = [], trunk
+    for b in branches:
+        entry = {"name": b, "isMerged": False} if isinstance(b, str) else dict(b)
+        entry = {"base": below, "isCurrent": False, "isQueued": False, "needsRebase": False, **entry}
+        out.append(entry)
+        below = entry["name"]
+    return json.dumps({"trunk": trunk, "currentBranch": below, "branches": out})
+
+
 def run_git(*args, cwd):
     return subprocess.run(["git", "-c", "user.name=T", "-c", "user.email=t@example.com", *args],
                           cwd=cwd, check=True, capture_output=True, text=True).stdout
@@ -614,6 +627,9 @@ class NativeGitHubTest(OpenProject):
         self.hosts.script("gh", ["pr", "list"], [
             {"stdout": "[]"}, {"stdout": json.dumps([gh_pr("OPEN")])}])
         self.hosts.script("gh", ["stack", "submit"], stdout="submitted\n")
+        # T-041: open reads the stack before it submits. Here the branch is already in the expected
+        # stack (main <- A <- B), so these tests still reach submit; test_forge_open_stack.py has the rest.
+        self.hosts.script("gh", ["stack", "view"], stdout=stack_json("main", self.a_branch, self.branch))
 
     def bare_git(self, *args):
         return subprocess.run(["git", "-c", "user.name=T", "-c", "user.email=t@example.com", *args],
@@ -645,7 +661,7 @@ class NativeGitHubTest(OpenProject):
         self.assertTrue(submitted(gh))
         # The one place the whole argv is pinned, and with it every `gh stack` command an open runs.
         self.assertEqual([c for c in gh if c[0] == "stack" and c != ["stack", "--help"]],
-                         [["stack", "submit", "--auto", "--open"]])
+                         [["stack", "view", "--json"], ["stack", "submit", "--auto", "--open"]])
         self.assertFalse([c for c in gh if c[:2] == ["pr", "create"]])
         seq = self.all_calls()
         submit_at = next(i for i, c in enumerate(seq) if c[0] == "gh" and submitted([c[1:]]))
