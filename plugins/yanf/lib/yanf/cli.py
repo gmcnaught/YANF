@@ -240,19 +240,24 @@ def cmd_next(args):
         acts = [a for a in acts if a["stage"] == args.stage]
     if args.limit:
         acts = acts[: args.limit]
+    # Verified tasks whose `yanf forge open` failed: no ship action until a person has looked.
+    held = lifecycle.held_ships(repo) if args.stage in (None, "ship") else []
+    waiting = f"Waiting in `yanf inbox` after a failed `yanf forge open`: {', '.join(held)}"
 
     def render(r):
         if not acts:
-            return "Nothing ready to run. Check `yanf inbox` for what's waiting on a person."
+            out = "Nothing ready to run. Check `yanf inbox` for what's waiting on a person."
+            return f"{out}\n{waiting}" if held else out
         rows = []
         for a in acts:
             c = a["component"]
             comp = c.get("skill") or c.get("script") or ("steps" if c.get("steps") else "")
             role = f"{c['role']} → {c.get('agent')}" if c.get("role") else ""
             rows.append((a["stage"], a["ref"], a["why"], comp, role))
-        return table(rows, ["Stage", "Ref", "Why", "Component", "Role"])
+        out = table(rows, ["Stage", "Ref", "Why", "Component", "Role"])
+        return f"{out}\n\n{waiting}" if held else out
 
-    return Result(data=acts, render=render)
+    return Result(data=acts, render=render, next=["yanf inbox"] if held else [])
 
 
 def cmd_advance(args):
