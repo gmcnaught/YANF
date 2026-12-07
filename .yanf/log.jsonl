@@ -456,3 +456,9 @@
 {"ts": "2026-12-07T01:29:11Z", "actor": "Grant McNaught", "event": "review", "ref": "T-038", "result": "PASS"}
 {"ts": "2026-12-07T01:45:37Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-038", "frm": "in-verify", "to": "in-pr", "why": null}
 {"ts": "2026-12-07T01:45:40Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-038", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-07T01:45:45Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-041", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-07T02:10:38Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-041", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-07T02:18:50Z", "actor": "Grant McNaught", "event": "review", "ref": "T-041", "result": "FAIL"}
+{"ts": "2026-12-07T02:18:50Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-041", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
+{"ts": "2026-12-07T02:27:53Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-041", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-07T02:32:36Z", "actor": "Grant McNaught", "event": "review", "ref": "T-041", "result": "PASS"}
