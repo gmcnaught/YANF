@@ -16,8 +16,10 @@ pull request against the task's stack base with the `yanf packet` body (or
 records the one already open for the branch), saves `pr` and moves the task
 to `in-pr`. With native stacking on GitHub it also puts the branch into a
 `gh stack` and runs `gh stack submit --auto --open` itself. You never push
-or call `gh` / `glab`, `gh stack` included. The hooks deny merges and force
-pushes.
+or call `gh` / `glab`, `gh stack` included. The hooks deny force pushes and
+merges, a merge through `gh api` or `glab api` (`pulls/<n>/merge`,
+`merge-async`, GraphQL `mergePullRequest` / `enqueuePullRequest`,
+`merge_requests/<n>/merge`) included.
 
 1. `yanf forge open T-NNN --json`
 2. If `ok` is true, report from `data` and stop:
@@ -54,6 +56,13 @@ T-004: PR ready for your review
 https://github.com/o/r/pull/12 (base yanf/login/T-003, stacked)
 ```
 
+A person merges. On GitHub with native stacking, a stacked pull request is
+merged in GitHub's web or mobile app (`gh pr merge` fails on one), merging
+one also merges the open pull requests below it, and GitHub then restacks
+the rest of the stack itself.
+
 After the pull request merges, the conductor's `yanf forge restack T-NNN`
 moves the task to `done` and brings the pull requests stacked on it up to
-date. Nobody needs to run `yanf advance T-NNN done` by hand.
+date: a branch GitHub already rewrote is set to `origin/<branch>` (row
+`synced`), and a dependent whose pull request merged too is moved to `done`
+in the same call. Nobody needs to run `yanf advance T-NNN done` by hand.

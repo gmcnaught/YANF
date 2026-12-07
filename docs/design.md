@@ -515,7 +515,7 @@ per host call, all through `hostcli`:
 | edit title and body | `gh pr edit --title --body-file` (native stacking only: after submit, or on a rerun that finds the pull request open) | none |
 | native stack membership | `gh stack view --json`, then `gh stack init --base <base> <branches…>` or `gh stack add <branch>` for a branch in no stack; none of them pushes | none |
 | native submit | `gh stack submit --auto --open`: pushes every branch of the stack with `--force-with-lease`. YANF runs it only after its own guarded push of the same commits, so that push changes nothing, and checks every remote ref afterwards | `glab stack sync`: force-pushes, so never run (`needs-person`) |
-| native restack | `gh stack sync`: rewrites, never run. With native stacking, `yanf forge restack` runs the chained restack instead | `glab stack sync`: rewrites, never run (`needs-person`) |
+| native restack | `gh stack sync`: rewrites, never run. With native stacking, `yanf forge restack` runs the chained restack instead. On merge GitHub rewrites and retargets the rest of a native stack itself; restack sets a local branch GitHub rewrote to `origin/<branch>` first (`synced`) | `glab stack sync`: rewrites, never run (`needs-person`) |
 | `deploy_status(sha, env)` | Planned for the watch stage (M4, §9.2) | Planned for the watch stage (M4, §9.2) |
 
 A driver has no merge method and no push method.
@@ -550,6 +550,34 @@ preview and GitLab's `glab stack` is experimental. So:
   guarded unforced push, retarget. It runs no `gh stack` command, so gh's
   local stack record isn't updated and may still list a merged branch; the
   checks `open` makes before and after submit exist for that.
+- **GitHub restacks a native stack itself on merge** (prd/restack-native-merge):
+  it rewrites each remaining branch onto the new base and retargets its
+  pull request, so the local branch and `origin/<branch>` diverge. Restack
+  syncs first, on the GitHub driver whatever stacking was detected. It
+  records `refs/remotes/origin/<branch>` for every dependent before its
+  first fetch. After the fetch, when the two have diverged, the local tip
+  is that recorded sha or the `commit` of the task's PASS verify report (so
+  every local commit was on origin) and the worktree is clean (untracked
+  files count), it sets the branch and worktree to `origin/<branch>`,
+  checks the result, and puts the branch back (`needs-person`) if it didn't
+  land. The chained steps then run from that commit; when GitHub also
+  retargeted, they do nothing and the row is `synced`, with `synced_from`
+  and `synced_to`. The sync sends nothing to origin. Diverged without that
+  match is `needs-person`, naming the local sha, the recorded one and
+  origin's. GitLab never syncs. This is a check in `forge/restack.py`
+  against the driver's name, not a driver capability: it describes what
+  GitHub does on merge. Not known: GitHub's restack is asynchronous, and
+  if `yanf forge restack` runs before it lands the branch hasn't diverged,
+  so the chained steps run (merge, unforced push, retarget); whether that
+  can happen, and what GitHub then does, hasn't been observed.
+- **A dependent that merged too.** Merging one stacked pull request also
+  merges the open ones below it, so a parent and its dependent can merge in
+  one step. Restack checks a merged dependent as it checks the parent (its
+  own pull request, merged into the base branch or a prerequisite's
+  branch), moves it to `done` in the same call (row `done`; nothing is
+  fetched, merged, pushed or retargeted for it) and restacks what is
+  stacked on it onto the same new base. Merged anywhere else, or closed
+  without merging: `needs-person`.
 - **Native open (GitHub).** After the guarded pushes, `yanf forge open`
   reads the stack with `gh stack view --json`; for a branch in no stack it
   runs `gh stack init` (in the task's worktree) or `gh stack add` (in the
@@ -579,8 +607,20 @@ preview and GitLab's `glab stack` is experimental. So:
   at writes the `open.json` note (§5): `yanf inbox` shows `open-failed`, and
   `yanf next` stops offering that task's ship action until an open succeeds.
 - **Evidence so far.** gh-stack's exit codes and JSON come from v0.3.0 in
-  throwaway repositories, and the tests use a fake `gh`; no run against
-  GitHub has gone through the native path yet.
+  throwaway repositories, and the tests use a fake `gh`. Scratch runs
+  against GitHub on 2026-12-06 and 2026-12-07 (gh-stack v0.3.0) went
+  through the native path: `init`, `add` and `submit --auto --open` worked
+  through `yanf forge open`. Pull requests 4 and 5 of the scratch
+  repository merged in one step, as one merge commit on `main`: merging one
+  stacked pull request also merges the open ones below it. After pull
+  request 9 (the bottom of a stack) merged, GitHub rewrote the dependent's
+  branch on origin from 68e6c3d to 157ed28, a new commit on top of the
+  merge commit, and retargeted pull request 10 to `main`. `gh pr merge`
+  failed on a stacked pull request (GitHub requires its asynchronous merge
+  API). On 2026-12-07 this repository's own pull requests 3, 4 and 5 were
+  opened through the native path, each as a single-branch stack. Still not
+  exercised against GitHub: submit's exit 9, and restack running before
+  GitHub's own restack has landed.
 - **One guarded push.** Every push YANF makes goes through `hostcli.push`:
   the task's own branch only, as `<V>:refs/heads/<b>` for `open` (the verified
   commit, with no upstream set) or `refs/heads/<b>:refs/heads/<b>` for
@@ -607,14 +647,22 @@ preview and GitLab's `glab stack` is experimental. So:
 - **Merging stays with people.** Agents may open and restack pull requests;
   `yanf forge` has no merge command, and the merge commands (`gh stack
   merge`, `gh pr merge`, `glab mr merge`) are denied to agents by hook and
-  permission rules.
+  permission rules. The hook also denies the same merge through the host's
+  API: `gh api` with a path matching `pulls/<n>/merge` (which covers
+  `merge-async`), `gh api graphql` with `mergePullRequest` or
+  `enqueuePullRequest`, and `glab api` with `merge_requests/<n>/merge`. It
+  doesn't cover `curl`, a script file or the web session; the server-side
+  control is the repository's ruleset (§8). A person merges a stacked pull
+  request in GitHub's web or mobile app: `gh pr merge` fails on one, and
+  merging one also merges the open pull requests below it. GitHub then
+  restacks the rest of the stack itself (above).
 
 ## 8. Gates
 
 | Gate | Check | Enforcement |
 |---|---|---|
 | **PRD approval** | `yanf gate check prd/<name>`: approval recorded with a person's identity (tracker label or transition by a non-bot user; for markdown, `yanf gate approve` run by a person) | A `PreToolUse` hook denies agents `yanf gate approve *` and any edit that sets `approved_by`. Stages that consume `prd:approved` refuse to start otherwise. |
-| **Merge** | Pull request approved by a person, on the commit that was verified | Branch protection on `main` is the control: for YANF's own repository, the "Protect Main" ruleset requires a pull request, dismisses stale reviews when new commits are pushed, and blocks force-pushes and deletion. Defense in depth: permission deny rules plus a hook for `gh pr merge`, `gh stack merge`, `glab mr merge`, and a push allowlist (one explicit form, `git [-C <path>]… push [opts] <remote> <src>:<dst>…`, never to `main`, `master`, the base branch or `HEAD`; config that could redirect a push is denied). `in-pr` and `yanf forge open` need the verify report's `commit` at the branch's tip, and `open` pushes that commit. |
+| **Merge** | Pull request approved by a person, on the commit that was verified | Branch protection on `main` is the control: for YANF's own repository, the "Protect Main" ruleset requires a pull request, dismisses stale reviews when new commits are pushed, and blocks force-pushes and deletion. Defense in depth: permission deny rules plus a hook for `gh pr merge`, `gh stack merge`, `glab mr merge` and the same merge through the host's API (`gh api` with `pulls/<n>/merge` or `merge-async`, `gh api graphql` with `mergePullRequest` or `enqueuePullRequest`, `glab api` with `merge_requests/<n>/merge`), and a push allowlist (one explicit form, `git [-C <path>]… push [opts] <remote> <src>:<dst>…`, never to `main`, `master`, the base branch or `HEAD`; config that could redirect a push is denied). `in-pr` and `yanf forge open` need the verify report's `commit` at the branch's tip, and `open` pushes that commit. The merge hook rule reads the command text, so it also denies a command that only mentions a merge command or endpoint (in a commit message, say) and a `gh api` GET of `pulls/<n>/merge`; that false denial is accepted. It doesn't cover `curl`, a script file or the web session: the ruleset is the control. |
 | **Proposals** | Changes to plan, priority or scope are applied only after a person accepts them | A `PreToolUse` hook denies agents `yanf proposal accept *` and `yanf proposal reject *`; the PM loop's allowlist omits them as well |
 | **Risk-based extras** | Extra gates and requirements by risk tier (§8.1) | Same mechanism as PRD approval. Agents and scripts can only raise risk; only a person can lower it |
 | **Task scope** | Edits stay inside the task's `scope` globs | A `PreToolUse` hook on Edit/Write returns `ask` for paths outside scope, so an agent can't wander across the codebase unnoticed |
