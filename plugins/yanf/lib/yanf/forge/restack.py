@@ -16,12 +16,32 @@ Run it for the task whose pull request merged (the parent). It:
    branch), which must be the base branch or the branch of a task the parent
    depends on; anything else is `needs-person` and nothing changes;
 4. moves the parent to `done` (once: a rerun doesn't advance it again);
-5. for each dependent pull request (`in-pr`, with `pr`), depth first: checks
+5. for each dependent pull request (`in-pr`, with `pr`), depth first. One the
+   host says has merged too (the whole stack merged in one step) gets the
+   parent's test from step 3: its own pull request, merged into the base
+   branch or the branch of a task it depends on. It is then moved to `done`
+   (row `status: "done"`; nothing is fetched, merged, pushed or retargeted
+   for it) and its own dependents are restacked onto the same new base as it
+   was, their pull requests based on that new base, on its branch or on the
+   parent's branch. Merged anywhere else, or closed without merging:
+   `needs-person`, and anything stacked on it is `skipped`. Otherwise: checks
    the host still has it open, on its own branch, based where expected; in
    the task's worktree (recreated on the existing branch if missing) fetches
-   origin, fast-forwards a branch that is behind its remote (diverged, or
-   ahead by anything but plain merges of the base, or a person's resolution
-   of a recorded conflict: `needs-person`), merges `origin/<new base>` with
+   origin. A branch the host already rewrote is synced first (GitHub only,
+   whatever stacking was detected: on merge GitHub rewrites each remaining
+   branch of a native stack onto the new base): when the local branch and
+   `origin/<branch>` have diverged, the local tip is a commit origin had (the
+   sha of `refs/remotes/origin/<branch>` recorded before restack's first
+   fetch, or the `commit` of the task's PASS verify report) and the worktree
+   is clean (untracked files count), the branch and worktree are set to
+   `origin/<branch>` (`git reset --hard`; checked, and put back if it didn't
+   land), and the row gains `synced`, `synced_from` and `synced_to`. The
+   steps below then run from that commit; when the host also retargeted,
+   they do nothing and the row is `synced`. Then it
+   fast-forwards a branch that is behind its remote (diverged without that
+   match, or ahead by anything but plain merges of the base, or a person's
+   resolution of a recorded conflict: `needs-person`; the diverged message
+   names the local, recorded and origin shas), merges `origin/<new base>` with
    `git merge` (never a rebase; branch.<b>.mergeOptions cleared, and the
    result checked against `git merge-tree`), pushes through
    `hostcli.push` (never forced) if the branch moved, and retargets the pull
@@ -63,6 +83,9 @@ def run(repo, driver, task):
     if not worktree.is_git_repo(config.root):
         raise YanfFail("restack needs the project's git repository", code="no-git")
     _check_worktrees(repo, task)
+    # What origin had for each dependent's branch as far as this checkout knows, read before anything
+    # here fetches: worktrees share refs/remotes, so the first fetch moves every dependent's ref.
+    recorded = _remote_tracking(repo, task)
 
     stacking = preflight(driver)["stacking"]
     if stacking == "native" and not driver.restack_native_chained:
@@ -94,7 +117,7 @@ def run(repo, driver, task):
         lifecycle.advance(repo, task.ref, "done")
         advanced = True
 
-    run_ = _Restack(repo, driver, task)
+    run_ = _Restack(repo, driver, task, recorded)
     for child in _children(repo, task):
         run_.restack(child, onto=new_base, bases={branch, new_base})
 
@@ -130,11 +153,12 @@ def _refused(task, pr, stacking, err, **extra):
 # -- the walk -------------------------------------------------------------------
 
 class _Restack:
-    def __init__(self, repo, driver, parent):
+    def __init__(self, repo, driver, parent, recorded):
         self.repo = repo
         self.config = repo.config
         self.driver = driver
         self.parent = parent
+        self.recorded = recorded  # {task ref: sha of refs/remotes/origin/<branch> before any fetch, or None}
         self.rows = []
         self.errors = []
         self.seen = set()
@@ -148,7 +172,7 @@ class _Restack:
                "merged": False, "pushed": False, "retargeted": False}
         self.rows.append(row)
         try:
-            self._one(child, onto, bases, row)
+            done = self._one(child, onto, bases, row)
         except YanfFail as e:
             if e.code == "restack-conflict":
                 row["status"] = "conflict"
@@ -159,7 +183,10 @@ class _Restack:
             self._skip_below(child)
             return
         for grandchild in _children(self.repo, child):
-            self.restack(grandchild, onto=branch, bases={branch})
+            if done:  # child's pull request had merged too: what is stacked on it goes onto the same new base
+                self.restack(grandchild, onto=onto, bases={onto, branch, self.parent.meta["branch"]})
+            else:
+                self.restack(grandchild, onto=branch, bases={branch})
 
     def _skip_below(self, task):
         for c in _children(self.repo, task):
@@ -172,13 +199,26 @@ class _Restack:
             self._skip_below(c)
 
     def _one(self, child, onto, bases, row):
+        """Restack one dependent; True when its pull request had already merged and it was moved to `done`
+        instead (nothing is fetched, merged, sent or retargeted for it)."""
         branch = child.meta["branch"]
         pr = child.meta["pr"]
         view = self.driver.view_pr(pr)
+        if view["state"] == "merged":
+            # The test `run` applies to the parent: its own pull request, merged where expected.
+            _check_own_pr(view, child, branch)
+            expected = _expected_bases(self.repo, child)
+            if view.get("base") not in expected:
+                raise YanfFail(f"{child.ref}'s pull request has already merged, into {view.get('base')!r}, which "
+                               f"is neither the base branch nor the branch of a task it depends on "
+                               f"({', '.join(sorted(expected))}); a person decides what happens to its branch and "
+                               "anything stacked on it", code="needs-person", ref=child.ref)
+            lifecycle.advance(self.repo, child.ref, "done")
+            row["status"] = "done"
+            return True
         if view["state"] != "open":
-            how = "was closed without merging" if view["state"] == "closed" else "has already merged"
-            raise YanfFail(f"{child.ref}'s pull request {how}; a person decides what happens to its branch "
-                           f"and anything stacked on it", code="needs-person", ref=child.ref)
+            raise YanfFail(f"{child.ref}'s pull request was closed without merging; a person decides what happens "
+                           f"to its branch and anything stacked on it", code="needs-person", ref=child.ref)
         _check_own_pr(view, child, branch)
         if view.get("base") not in bases:
             raise YanfFail(f"{child.ref}'s pull request is based on {view.get('base')!r}, expected "
@@ -192,7 +232,12 @@ class _Restack:
         if _rev(path, onto_ref) is None:
             raise YanfFail(f"origin has no branch {onto!r} to merge into {branch}", code="needs-person",
                            ref=child.ref)
-        _catch_up(path, child, remote_ref, onto_ref, resolving=_note_path(child).is_file())
+        recorded = self.recorded.get(child.ref)
+        local, remote = _rev(path, "HEAD"), _rev(path, remote_ref)
+        if self._sync(child, path, local, remote, recorded, row):
+            local = remote
+        _catch_up(path, child, remote_ref, onto_ref, local, remote, resolving=_note_path(child).is_file(),
+                  recorded=recorded)
 
         if not _is_ancestor(path, onto_ref, "HEAD"):
             message = f"Merge origin/{onto} into {branch} (yanf forge restack {self.parent.ref})"
@@ -220,9 +265,48 @@ class _Restack:
         note = _note_path(child)
         if note.exists():
             note.unlink()
-        row["status"] = "restacked" if row["pushed"] or row["retargeted"] else "up-to-date"
+        synced = {"synced": True} if row.get("synced") else {}
+        row["status"] = "restacked" if row["pushed"] or row["retargeted"] else "synced" if synced else "up-to-date"
         log.record(self.config, "restack", ref=child.ref, parent=self.parent.ref, onto=onto, result=row["status"],
-                   merged=row["merged"], pushed=row["pushed"], retargeted=row["retargeted"])
+                   merged=row["merged"], pushed=row["pushed"], retargeted=row["retargeted"], **synced)
+        return False
+
+    def _sync(self, child, path, local, remote, recorded, row):
+        """Set the branch and its worktree to origin/<branch> (`remote`) when the host rewrote it under a
+        local tip (`local`, the worktree's HEAD) origin already had; True when it did. GitHub only. All of
+        these must hold, else nothing happens here and `_catch_up` decides: local and origin have
+        diverged (neither is an ancestor of the other); the local tip is `recorded` (the remote-tracking
+        ref before this run's first fetch) or the task's verified commit (what `forge open` sent), so
+        every local commit was on origin; and the worktree is clean, untracked files included, so the
+        reset can discard nothing.
+
+        Afterwards HEAD must be exactly origin's sha and the worktree clean. If not, it is put back to
+        the old tip and checked again; either way that is `needs-person` naming the worktree, and the
+        message says so when it couldn't be put back."""
+        if self.driver.name != "github":
+            return False
+        if local is None or remote is None or local == remote:
+            return False
+        if local not in (recorded, lifecycle.verified_commit(self.repo, child)):
+            return False
+        if _is_ancestor(path, local, remote) or _is_ancestor(path, remote, local):
+            return False
+        if not worktree.is_clean_strict(path):
+            return False
+        branch = child.meta["branch"]
+        r = _reset(path, remote)
+        if r.code == 0 and _level(path, remote):
+            row.update(synced=True, synced_from=local, synced_to=remote)
+            return True
+        what = (f"setting {branch} to origin/{branch} ({remote[:12]}) in {path} "
+                + ("didn't land on it" if r.code == 0 else f"failed: {(r.stderr or r.stdout).strip()[:300]}"))
+        if not _level(path, local):
+            _reset(path, local)
+        if _level(path, local):
+            raise YanfFail(f"{what}; the branch was put back to {local[:12]} and nothing was sent. A person checks "
+                           f"the worktree {path}", code="needs-person", ref=child.ref)
+        raise YanfFail(f"{what}, and the branch couldn't be put back to {local[:12]}, where it was; a person "
+                       f"checks the worktree {path}", code="needs-person", ref=child.ref)
 
     def _worktree(self, child):
         """The task's worktree; recreated on its existing branch (from origin if need be) when missing."""
@@ -285,6 +369,18 @@ def _check_worktrees(repo, task):
         if not worktree.is_clean(path):
             raise YanfFail(f"{t.ref}'s worktree {path} has uncommitted changes; commit or stash them first",
                            code="dirty", ref=t.ref)
+
+
+def _remote_tracking(repo, task):
+    """{task ref: sha of refs/remotes/origin/<branch>, or None when there is no such ref} for every
+    dependent restack may touch, read in the control checkout (linked worktrees share refs/remotes)
+    with one git call."""
+    tasks = list(_descendants(repo, task))
+    if not tasks:
+        return {}
+    out = _git(repo.config.root, "for-each-ref", "--format=%(refname)%00%(objectname)", "refs/remotes/origin").stdout
+    shas = dict(line.split("\0", 1) for line in out.splitlines() if "\0" in line)
+    return {t.ref: shas.get(f"refs/remotes/origin/{t.meta['branch']}") or None for t in tasks}
 
 
 def _check_own_pr(view, task, branch):
@@ -385,17 +481,31 @@ def _undo(path, before):
         raise YanfFail(f"the merge in {path} couldn't be undone; a person checks the worktree", code="needs-person")
 
 
-def _catch_up(path, task, remote_ref, onto_ref, resolving=False):
-    """Bring the local branch level with its remote. Behind: fast-forward.
+def _reset(path, sha):
+    """`git reset --hard <sha>` in a worktree: its branch and files go to that commit."""
+    return hostcli.run(["git", "reset", "-q", "--hard", sha], cwd=str(path))
+
+
+def _level(path, sha):
+    """True when the worktree's HEAD is exactly `sha` and it is clean (untracked files count). False
+    when git can't say."""
+    try:
+        return _rev(path, "HEAD") == sha and worktree.is_clean_strict(path)
+    except YanfFail:
+        return False
+
+
+def _catch_up(path, task, remote_ref, onto_ref, local, remote, resolving=False, recorded=None):
+    """Bring the local branch (at `local`) level with its remote (at `remote`,
+    None when origin has no such branch). Behind: fast-forward.
     Ahead: only by merges of origin/<onto> that a plain merge would give (an
     earlier restack's), or, while a restack conflict is open (`resolving`), by
     a person's resolution of a conflicted one. Anything else, or diverged, is
-    for a person."""
+    for a person. `recorded` (the remote-tracking ref before this run's first
+    fetch) is only named in the diverged message."""
     branch = task.meta["branch"]
-    remote = _rev(path, remote_ref)
     if remote is None:
         raise YanfFail(f"{branch} isn't on origin", code="needs-person", ref=task.ref)
-    local = _rev(path, "HEAD")
     if local == remote:
         return
     if _is_ancestor(path, local, remote):
@@ -409,7 +519,9 @@ def _catch_up(path, task, remote_ref, onto_ref, resolving=False):
                            "branch", code="needs-person", ref=task.ref)
         return
     if not _is_ancestor(path, remote, local):
-        raise YanfFail(f"{branch} has diverged from origin/{branch}; a person reconciles them, then reruns",
+        raise YanfFail(f"{branch} has diverged from origin/{branch}: local is at {local[:12]}, origin/{branch} "
+                       f"was at {recorded[:12] if recorded else 'no commit'} before this fetch and is at "
+                       f"{remote[:12]} now; a person reconciles them, then reruns",
                        code="needs-person", ref=task.ref)
     for commit in _git(path, "rev-list", "HEAD", f"^{remote_ref}", f"^{onto_ref}").stdout.split():
         why = _local_commit_problem(path, commit, onto_ref, resolving)
