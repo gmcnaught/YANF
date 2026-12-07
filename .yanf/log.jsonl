@@ -485,3 +485,15 @@
 {"ts": "2026-12-07T19:55:12Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-043", "frm": "in-verify", "to": "in-pr", "why": null}
 {"ts": "2026-12-07T19:55:12Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-043", "frm": "in-pr", "to": "done", "why": null}
 {"ts": "2026-12-07T19:55:12Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/forge-open-fixes", "frm": "in-progress", "to": "done", "why": "rollup from T-043"}
+{"ts": "2026-12-07T20:16:07Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-011", "frm": "triaged", "to": "rejected", "why": "accepted residual (owner, chat 2026-12-07): cannot put code on main; the Protect Main ruleset is the control"}
+{"ts": "2026-12-07T20:16:07Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-012", "frm": "triaged", "to": "rejected", "why": "accepted residual (owner, chat 2026-12-07): cannot put code on main; the Protect Main ruleset is the control"}
+{"ts": "2026-12-07T20:16:07Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-015", "frm": "triaged", "to": "rejected", "why": "accepted residual (owner, chat 2026-12-07): cannot put code on main; the Protect Main ruleset is the control"}
+{"ts": "2026-12-07T20:16:07Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-016", "frm": "triaged", "to": "rejected", "why": "accepted residual (owner, chat 2026-12-07): cannot put code on main; the Protect Main ruleset is the control"}
+{"ts": "2026-12-07T20:16:07Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-030", "frm": "new", "to": "triaged", "why": "owner, chat 2026-12-07: fix; on the normal path for native stacks"}
+{"ts": "2026-12-07T20:16:07Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-031", "frm": "new", "to": "triaged", "why": "owner, chat 2026-12-07: fix; on the normal path for native stacks"}
+{"ts": "2026-12-07T20:16:07Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-032", "frm": "new", "to": "triaged", "why": "owner, chat 2026-12-07: fix; on the normal path for native stacks"}
+{"ts": "2026-12-07T20:16:11Z", "actor": "Grant McNaught", "event": "new", "ref": "prd/restack-native-merge", "type": "prd"}
+{"ts": "2026-12-07T20:16:11Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-030", "frm": "triaged", "to": "promoted", "why": "prd/restack-native-merge"}
+{"ts": "2026-12-07T20:16:11Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-031", "frm": "triaged", "to": "promoted", "why": "prd/restack-native-merge"}
+{"ts": "2026-12-07T20:16:11Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-032", "frm": "triaged", "to": "promoted", "why": "prd/restack-native-merge"}
+{"ts": "2026-12-07T20:21:04Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/restack-native-merge", "frm": "draft", "to": "in-review", "why": null}
