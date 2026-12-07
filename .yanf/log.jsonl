@@ -425,3 +425,12 @@
 {"ts": "2026-12-07T00:16:14Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-040", "by": "gmcnaught", "via": "chat", "quote": "yanf gate approve"}
 {"ts": "2026-12-07T00:16:15Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-041", "by": "gmcnaught", "via": "chat", "quote": "yanf gate approve"}
 {"ts": "2026-12-07T00:16:16Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-042", "by": "gmcnaught", "via": "chat", "quote": "yanf gate approve"}
+{"ts": "2026-12-07T00:16:22Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-037", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-07T00:16:22Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/forge-open-fixes", "frm": "open", "to": "in-progress", "why": "rollup from T-037"}
+{"ts": "2026-12-07T00:16:22Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-039", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-07T00:16:22Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-040", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-07T00:27:08Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-040", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-07T00:27:44Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-039", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-07T00:34:54Z", "actor": "Grant McNaught", "event": "review", "ref": "T-040", "result": "FAIL"}
+{"ts": "2026-12-07T00:34:54Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-040", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
+{"ts": "2026-12-07T00:35:10Z", "actor": "Grant McNaught", "event": "review", "ref": "T-039", "result": "PASS"}
