@@ -6,11 +6,14 @@ stale. The project is test_forge_open's: A is `in-pr`, B is `in-verify` with a
 PASS report.
 """
 
+import contextlib
+import io
 import json
 from unittest import mock
 
+import helpers  # noqa: F401  (every test module imports it: it installs the subprocess guard)
 from test_forge_open import GH_PR, SENTINEL, OpenProject, gh_pr
-from yanf import hostcli, inbox
+from yanf import cli, hostcli, inbox
 from yanf.errors import YanfFail
 from yanf.forge import open as forge_open
 
@@ -209,11 +212,6 @@ class NextTest(NoteProject):
         self.assertEqual(self.ok("next"), [a for a in before if a["ref"] != self.B])
 
     def test_the_text_output_names_the_waiting_task(self):
-        import contextlib
-        import io
-
-        from yanf import cli
-
         def text():
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
