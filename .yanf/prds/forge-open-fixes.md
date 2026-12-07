@@ -125,7 +125,8 @@ R7. **Restack with native stacking (GitHub).** `yanf forge restack` no
   stacking does (merge, guarded non-forced push, retarget only if the host
   hasn't already), with every existing check; a dependent branch that
   GitHub has rewritten is `needs-person`, as a diverged branch is today.
-  GitLab is unchanged.
+  GitLab is unchanged. Superseded for a branch GitHub has rewritten by
+  prd/restack-native-merge R1.
 R8. **Failure note.** When `open` fails with `needs-person`, `host-error`,
   `push-rejected`, `push-failed` or `unsafe-push`, it writes
   `.yanf/epics/<epic>/updates/T-NNN/open.json` with the code, the message

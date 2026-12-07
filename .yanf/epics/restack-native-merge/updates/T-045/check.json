@@ -1,0 +1,35 @@
+{
+  "suite": "default",
+  "ran_at": "2026-12-07T21:43:48Z",
+  "ok": true,
+  "total_seconds": 98.68,
+  "budget_seconds": 120,
+  "over_budget": false,
+  "checks": [
+    {
+      "name": "validate",
+      "command": "python3 plugins/yanf/bin/yanf validate",
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 0.15
+    },
+    {
+      "name": "components",
+      "command": "python3 plugins/yanf/bin/yanf components",
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 0.08
+    },
+    {
+      "name": "test",
+      "command": "python3 tests/parallel.py",
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 98.45
+    }
+  ],
+  "cwd": "/Users/gmcnaught/projects/YANF/.yanf/worktrees/T-045",
+  "head": "e1c03c9539b8e51a55d12a058f160b5f2de0f70d42160d26cd78cea074a026c5",
+  "branch": "yanf/restack-native-merge/T-045",
+  "clean": true
+}
