@@ -17,6 +17,7 @@ from unittest import mock
 import doubles
 from helpers import ProjectTest, module_template, template_project
 from yanf import hostcli, inbox
+from yanf.errors import YanfFail
 from yanf.forge import restack as restack_mod
 from yanf.forge.base import BaseDriver
 from yanf.forge.github import VIEW_FIELDS, GitHubDriver
@@ -1137,6 +1138,152 @@ class RestackSyncTest(RestackProject):
         self.assertNotIn("synced", self.rows(res)["B"])
         self.assert_not_moved("B", self.old["B"], new)
         self.assertEqual((self.local_sha("C"), self.remote_sha("C")), (self.old["C"], self.old["C"]))
+
+
+class RestackMergedDependentTest(RestackProject):
+    """T-045: a dependent whose pull request merged in the same step as the parent's (B, with A) is moved to
+    `done` by `restack A`, and what is stacked on it (C) is restacked onto the new base."""
+
+    def stack_merged(self):
+        """A and B merged in one step: one merge commit on the remote's main holds B's branch (and so A's)."""
+        clone = self.other_clone()
+        self.rgit(clone, "merge", "-q", "--no-ff", "-m", "Merge the stack", f"origin/{self.branch['B']}")
+        self.rgit(clone, "push", "-q", "origin", "main")
+        self.assertTrue(self.on_remote("B", "main"))
+
+    def row(self, k, **fields):
+        return {"task": self.ref[k], "branch": self.branch[k], "pr": self.pr(k), "onto": "main", "status": "done",
+                "merged": False, "pushed": False, "retargeted": False, **fields}
+
+    def statuses(self):
+        return tuple(self.status(k) for k in "ABC")
+
+    def test_parent_and_dependent_merged_in_one_step_are_both_done(self):
+        self.only_b()
+        self.stack_merged()
+        for base in ("main", "A"):  # B's pull request merged into the base branch, or into its parent's branch
+            with self.subTest(base=base):
+                self.set_meta("B", status="in-pr")  # the second round starts where the first did
+                self.view("B", "merged", base=self.branch.get(base, base))
+                code, res = self.restack()
+                self.assertEqual(code, 0, res)
+                self.assertEqual(res["errors"], [])
+                self.assertEqual((self.status("A"), self.status("B")), ("done", "done"))
+                self.assertEqual(res["data"]["children"], [self.row("B")])
+                # Nothing was fetched, merged, sent or retargeted for it.
+                self.assertEqual(self.git_calls("fetch"), [])
+                self.assertEqual(self.git_calls("merge", "--no-edit"), [])
+                self.assertEqual(self.pushes(), [])
+                self.assertEqual(self.retargets(), [])
+                self.assertEqual(self.remote_sha("B"), self.old["B"])
+        self.assert_no_sentinel()
+
+    def test_a_task_stacked_on_the_merged_dependent_is_restacked_onto_the_new_base(self):
+        self.stack_merged()
+        self.view("B", "merged", base="main")
+        retarget = ["pr", "edit", self.pr("C"), "--base", "main"]
+        with self.subTest(base="B"):  # C's pull request still on the merged dependent's branch
+            code, res = self.restack()
+            self.assertEqual(code, 0, res)
+            self.assertEqual(res["errors"], [])
+            self.assertEqual(self.statuses(), ("done", "done", "in-pr"))
+            self.assertEqual(res["data"]["children"], [
+                self.row("B"), self.row("C", status="restacked", merged=True, pushed=True, retargeted=True)])
+            # origin/main (not B's branch) was merged into C, C sent unforced, and its pull request moved to main.
+            self.assertTrue(self.git_calls("merge", "--no-edit", "refs/remotes/origin/main"))
+            self.assertEqual(self.git_calls("merge", "--no-edit", f"refs/remotes/origin/{self.branch['B']}"), [])
+            spec = f"refs/heads/{self.branch['C']}:refs/heads/{self.branch['C']}"
+            self.assertEqual(self.pushes(), [["-c", "push.pushOption=", "push", "--no-follow-tags",
+                                              "--no-recurse-submodules", "-u", "origin", spec]])
+            self.assertEqual(self.retargets(), [retarget])
+            self.assertTrue(self.on_remote("main", "C"))
+            self.assertTrue(self.on_remote(self.old["C"], "C"))
+            self.assertEqual(self.remote_diff("main", "C"), ["c.txt"])
+            self.assertEqual(self.remote_sha("B"), self.old["B"])
+            self.assertEqual(self.git_calls("rebase"), [])
+        sent = self.remote_sha("C")
+        # The other two bases C's pull request may have, as a call finds them while B is still in review.
+        for base, retargeted in (("main", False), ("A", True)):
+            with self.subTest(base=base):
+                self.set_meta("B", status="in-pr")
+                self.view("C", "open", base=self.branch.get(base, base))
+                n = len(self.retargets())
+                code, res = self.restack()
+                self.assertEqual(code, 0, res)
+                self.assertEqual(self.statuses(), ("done", "done", "in-pr"))
+                self.assertEqual(res["data"]["children"], [
+                    self.row("B"), self.row("C", status="restacked" if retargeted else "up-to-date",
+                                            retargeted=retargeted)])
+                self.assertEqual(self.retargets()[n:], [retarget] if retargeted else [])
+                self.assertEqual(len(self.pushes()), 1)
+                self.assertEqual(self.remote_sha("C"), sent)
+
+    def test_a_dependent_merged_anywhere_else_needs_a_person(self):
+        cases = {"into another branch": {"base": "release"},
+                 "for another branch": {"base": "main", "head": "someone/else"},
+                 "from a fork": {"base": "main", "cross": True}}
+        for how, view in cases.items():
+            with self.subTest(merged=how):
+                self.view("B", "merged", **view)
+                code, res = self.restack()
+                self.assertEqual(code, 1, res)
+                self.assertEqual(self.errors(res), [("needs-person", self.ref["B"])])
+                self.assertEqual({r["task"]: r["status"] for r in res["data"]["children"]},
+                                 {self.ref["B"]: "needs-person", self.ref["C"]: "skipped"})
+                self.assertEqual(self.statuses(), ("done", "in-pr", "in-pr"))
+                self.assertEqual(self.git_calls("fetch"), [])
+                self.assert_untouched()
+                if how == "into another branch":
+                    self.assertIn("'release'", res["errors"][0]["message"])
+
+    def test_each_merged_dependent_gets_its_own_base_test(self):
+        """C merged as well. A's branch is a base C's pull request may have while open, but C doesn't depend on
+        A, so having merged into it is for a person; merged into B's branch (which C depends on) it is done."""
+        self.view("B", "merged", base="main")
+        self.view("C", "merged", base=self.branch["A"])
+        code, res = self.restack()
+        self.assertEqual(code, 1, res)
+        self.assertEqual(self.errors(res), [("needs-person", self.ref["C"])])
+        self.assertEqual([r["status"] for r in res["data"]["children"]], ["done", "needs-person"])
+        self.assertEqual(self.statuses(), ("done", "done", "in-pr"))
+
+        self.set_meta("B", status="in-pr")
+        self.view("C", "merged", base=self.branch["B"])
+        code, res = self.restack()
+        self.assertEqual(code, 0, res)
+        self.assertEqual(res["data"]["children"], [self.row("B"), self.row("C")])
+        self.assertEqual(self.statuses(), ("done", "done", "done"))
+        self.assertEqual(self.git_calls("fetch"), [])
+        self.assertEqual(self.pushes(), [])
+        self.assertEqual(self.retargets(), [])
+
+    def test_a_failed_move_to_done_is_reported_and_a_rerun_finishes(self):
+        self.stack_merged()
+        self.view("B", "merged", base="main")
+        real = restack_mod.lifecycle.advance
+
+        def advance(repo, ref, to, *args, **kwargs):
+            if ref == self.ref["B"]:
+                raise YanfFail("the task file couldn't be written", code="invalid", ref=ref)
+            return real(repo, ref, to, *args, **kwargs)
+
+        with mock.patch.object(restack_mod.lifecycle, "advance", advance):
+            code, res = self.restack()
+        self.assertEqual(code, 1, res)
+        self.assertEqual(self.errors(res), [("invalid", self.ref["B"])])
+        rows = {r["task"]: r for r in res["data"]["children"]}
+        self.assertEqual((rows[self.ref["B"]]["status"], rows[self.ref["B"]]["why"]),
+                         ("failed", "the task file couldn't be written"))
+        self.assertEqual(rows[self.ref["C"]]["status"], "skipped")
+        self.assertEqual(self.statuses(), ("done", "in-pr", "in-pr"))
+        self.assert_untouched()
+
+        code, res = self.restack()
+        self.assertEqual(code, 0, res)
+        self.assertEqual(self.statuses(), ("done", "done", "in-pr"))
+        self.assertEqual([(r["task"], r["status"]) for r in res["data"]["children"]],
+                         [(self.ref["B"], "done"), (self.ref["C"], "restacked")])
+        self.assertEqual(self.remote_diff("main", "C"), ["c.txt"])
 
 
 class RestackMergeOptionsTest(RestackProject):

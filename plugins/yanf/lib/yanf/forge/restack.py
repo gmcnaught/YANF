@@ -16,7 +16,15 @@ Run it for the task whose pull request merged (the parent). It:
    branch), which must be the base branch or the branch of a task the parent
    depends on; anything else is `needs-person` and nothing changes;
 4. moves the parent to `done` (once: a rerun doesn't advance it again);
-5. for each dependent pull request (`in-pr`, with `pr`), depth first: checks
+5. for each dependent pull request (`in-pr`, with `pr`), depth first. One the
+   host says has merged too (the whole stack merged in one step) gets the
+   parent's test from step 3: its own pull request, merged into the base
+   branch or the branch of a task it depends on. It is then moved to `done`
+   (row `status: "done"`; nothing is fetched, merged, pushed or retargeted
+   for it) and its own dependents are restacked onto the same new base as it
+   was, their pull requests based on that new base, on its branch or on the
+   parent's branch. Merged anywhere else, or closed without merging:
+   `needs-person`, and anything stacked on it is `skipped`. Otherwise: checks
    the host still has it open, on its own branch, based where expected; in
    the task's worktree (recreated on the existing branch if missing) fetches
    origin. A branch the host already rewrote is synced first (GitHub only,
@@ -164,7 +172,7 @@ class _Restack:
                "merged": False, "pushed": False, "retargeted": False}
         self.rows.append(row)
         try:
-            self._one(child, onto, bases, row)
+            done = self._one(child, onto, bases, row)
         except YanfFail as e:
             if e.code == "restack-conflict":
                 row["status"] = "conflict"
@@ -175,7 +183,10 @@ class _Restack:
             self._skip_below(child)
             return
         for grandchild in _children(self.repo, child):
-            self.restack(grandchild, onto=branch, bases={branch})
+            if done:  # child's pull request had merged too: what is stacked on it goes onto the same new base
+                self.restack(grandchild, onto=onto, bases={onto, branch, self.parent.meta["branch"]})
+            else:
+                self.restack(grandchild, onto=branch, bases={branch})
 
     def _skip_below(self, task):
         for c in _children(self.repo, task):
@@ -188,13 +199,26 @@ class _Restack:
             self._skip_below(c)
 
     def _one(self, child, onto, bases, row):
+        """Restack one dependent; True when its pull request had already merged and it was moved to `done`
+        instead (nothing is fetched, merged, sent or retargeted for it)."""
         branch = child.meta["branch"]
         pr = child.meta["pr"]
         view = self.driver.view_pr(pr)
+        if view["state"] == "merged":
+            # The test `run` applies to the parent: its own pull request, merged where expected.
+            _check_own_pr(view, child, branch)
+            expected = _expected_bases(self.repo, child)
+            if view.get("base") not in expected:
+                raise YanfFail(f"{child.ref}'s pull request has already merged, into {view.get('base')!r}, which "
+                               f"is neither the base branch nor the branch of a task it depends on "
+                               f"({', '.join(sorted(expected))}); a person decides what happens to its branch and "
+                               "anything stacked on it", code="needs-person", ref=child.ref)
+            lifecycle.advance(self.repo, child.ref, "done")
+            row["status"] = "done"
+            return True
         if view["state"] != "open":
-            how = "was closed without merging" if view["state"] == "closed" else "has already merged"
-            raise YanfFail(f"{child.ref}'s pull request {how}; a person decides what happens to its branch "
-                           f"and anything stacked on it", code="needs-person", ref=child.ref)
+            raise YanfFail(f"{child.ref}'s pull request was closed without merging; a person decides what happens "
+                           f"to its branch and anything stacked on it", code="needs-person", ref=child.ref)
         _check_own_pr(view, child, branch)
         if view.get("base") not in bases:
             raise YanfFail(f"{child.ref}'s pull request is based on {view.get('base')!r}, expected "
@@ -245,6 +269,7 @@ class _Restack:
         row["status"] = "restacked" if row["pushed"] or row["retargeted"] else "synced" if synced else "up-to-date"
         log.record(self.config, "restack", ref=child.ref, parent=self.parent.ref, onto=onto, result=row["status"],
                    merged=row["merged"], pushed=row["pushed"], retargeted=row["retargeted"], **synced)
+        return False
 
     def _sync(self, child, path, local, remote, recorded, row):
         """Set the branch and its worktree to origin/<branch> (`remote`) when the host rewrote it under a
