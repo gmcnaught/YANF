@@ -45,3 +45,18 @@
   were not changed.
 - Open: suite time is at the 120s budget on this machine; this task adds 6
   restack runs (about 6s of worker time across 8 workers).
+
+## 2026-12-06 (after verify FAIL at 0900e8c)
+- Did: the `not-merged` refusal and the unexpected-base `needs-person` in
+  `restack.run` now return a failed `Result` (exit 1, same code, message and
+  `ref`) with `data` = `{task, pr, stacking}`, through a new `_refused`
+  helper that the native refusal also uses. Commit 8bedb90.
+- Did: tests: `test_refusals_after_preflight_say_the_stacking` (GitHub
+  native: open, closed, merged into `release`); the chained
+  `test_not_merged_changes_nothing` and
+  `test_unexpected_new_base_needs_a_person` each gained a `data` assertion.
+- Check: `yanf check --task T-040` PASS on 8bedb90 in 72.01s, with
+  `TMPDIR=/private/tmp/claude-501/s/910107710657/scratchpad/tmp`.
+- Open: `_check_own_pr` on the parent's pull request (wrong head, a fork)
+  also raises after preflight and still carries no `data`; the verdict
+  named only the two paths above, so it is unchanged.
