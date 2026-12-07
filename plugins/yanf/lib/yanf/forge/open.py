@@ -454,7 +454,10 @@ def _join(repo, driver, task, here, ancestors, below, base):
 
 def _in_worktree(repo, driver, task, owner):
     """A driver whose directory is `owner`'s worktree, checked out on `owner`'s branch. A missing
-    worktree is recreated on the existing branch. `needs-person` when that can't be had."""
+    worktree is recreated on the existing branch. `needs-person` when that can't be had: the path is
+    the control checkout, the branch doesn't exist locally, git doesn't list a worktree there, its
+    directory is gone, it is on another branch or detached, or git run inside it finds another
+    repository's top level (a worktree whose `.git` file is gone resolves to the control checkout)."""
     config, branch = repo.config, owner.meta.get("branch")
     path = config.worktree_for(owner.ref)
     whose = "its" if owner.ref == task.ref else f"{owner.ref}'s"
@@ -465,11 +468,14 @@ def _in_worktree(repo, driver, task, owner):
                         f"be had: {why}. No `gh stack init`, `add` or `submit` ran. A person frees the branch or "
                         f"repairs the worktree. {_rerun(task.ref)}", code="needs-person", ref=task.ref)
 
+    key = os.path.realpath(path)
+    if key == os.path.realpath(config.root):  # e.g. a symlink: git would list it, on whatever the root is on
+        raise refuse("that path is the control checkout")
+
     def listed():
         """What `git worktree list` says is checked out at `path`: (is it listed, its branch or None)."""
-        found = {os.path.realpath(p): b for p, b in _worktrees(config.root, task.ref).items()}
-        key = os.path.realpath(path)
-        return key in found and key != os.path.realpath(config.root), found.get(key)
+        found = {os.path.realpath(p): b for p, (b, _) in _worktrees(config.root, task.ref).items()}
+        return key in found, found.get(key)
 
     there, current = listed()
     if not there and not path.exists():
@@ -488,6 +494,14 @@ def _in_worktree(repo, driver, task, owner):
         raise refuse("git lists a worktree there and the directory is gone (`git worktree prune` forgets it)")
     if current != branch:
         raise refuse(f"that worktree is on {current or 'a detached HEAD'}")
+    # Being listed isn't enough: a worktree whose `.git` file is gone is still listed (prunable) on its
+    # branch, and git run in that directory finds the repository above it, the control checkout.
+    top = hostcli.run(["git", "rev-parse", "--show-toplevel"], cwd=str(path))
+    resolved = os.path.realpath(top.stdout.strip()) if top.code == 0 and top.stdout.strip() else None
+    if resolved != key:
+        where = "the control checkout" if resolved == os.path.realpath(config.root) else (resolved or "no repository")
+        raise refuse(f"git lists a worktree there, and git run in that directory finds {where} instead (the "
+                     "worktree's `.git` file is missing or broken)")
     return type(driver)(cwd=str(path), clock=driver.clock)
 
 
@@ -619,29 +633,35 @@ def _git_read(root, ref, *args):
 
 
 def _worktrees(root, ref):
-    """{path: branch} for every worktree of the repository (the control checkout included); the branch
-    is None for a detached HEAD or a bare entry."""
+    """{path: (branch, head sha)} for every worktree of the repository (the control checkout included);
+    the branch is None for a detached HEAD or a bare entry, the sha None when git prints none."""
     out = {}
     for block in _git_read(root, ref, "worktree", "list", "--porcelain").split("\n\n"):
-        path = branch = None
+        path = branch = head = None
         for line in block.splitlines():
             if line.startswith("worktree "):
                 path = line[len("worktree "):]
             elif line.startswith("branch "):
                 branch = line[len("branch "):].removeprefix("refs/heads/")
+            elif line.startswith("HEAD "):
+                head = line[len("HEAD "):]
         if path:
-            out[path] = branch
+            out[path] = (branch, head)
     return out
 
 
 def _local_state(root, ref):
-    """({branch: sha} for every local branch, {worktree path: branch}), read from the control checkout."""
+    """({branch: sha} for every local branch, {worktree path: what is checked out}), read from the
+    control checkout. A worktree's entry is its branch, or `a detached HEAD at <sha>` so that a
+    detached HEAD that moves differs (a branch's own sha is in the first map)."""
     branches = {}
     for line in _git_read(root, ref, "for-each-ref", "--format=%(refname)%00%(objectname)", "refs/heads").splitlines():
         name, _, sha = line.partition("\0")
         if sha:
             branches[name.removeprefix("refs/heads/")] = sha
-    return branches, _worktrees(root, ref)
+    worktrees = {path: branch or (f"a detached HEAD at {head}" if head else None)
+                 for path, (branch, head) in _worktrees(root, ref).items()}
+    return branches, worktrees
 
 
 def _local_changes(before, after):

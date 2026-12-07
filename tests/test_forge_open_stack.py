@@ -9,12 +9,14 @@ task's worktree (never the control checkout), and no push was forced.
 
 import json
 import os
+import shutil
 import unittest
 from unittest import mock
 
 import doubles
 import helpers  # noqa: F401  (every test module imports it: it installs the subprocess guard)
 from test_forge_open import GH_PR, OpenProject, gh_pr, setup_git, stack_json, submitted
+from yanf import forge, lifecycle
 from yanf.errors import YanfFail
 from yanf.forge import open as forge_open
 
@@ -174,15 +176,16 @@ class CreateOrExtendTest(StackProject):
                                                       {"stdout": "submitted\n"}])
         self.assertIn("something broke", self.refused("host-error"))
         self.assertEqual(self.submits(), [self.wt_b])
-        self.assertEqual(self.task(self.B).status, "in-verify")
+        repo = self.repo()  # one load for the three reads: each load runs git, and this test runs two opens
+        self.assertEqual(repo.get(self.B).status, "in-verify")
         first = [p[-1] for p in self.pushes()]
-        va, vb = self.verified(self.A), self.verified(self.B)
+        va, vb = (lifecycle.verified_commit(repo, repo.get(ref)) for ref in (self.A, self.B))
         self.assertEqual(sorted(first), sorted([f"{va}:refs/heads/{self.a_branch}", f"{vb}:refs/heads/{self.branch}"]))
         on_origin = (self.remote_sha(self.a_branch), self.remote_sha(self.branch))
         self.assertEqual(on_origin, (va, vb))
 
         data = self.ok("forge", "open", self.B)
-        self.assertEqual((data["pr"], data["created"]), (GH_PR, True))
+        self.assertEqual((data["pr"], data["created"], data["status"]), (GH_PR, True, "in-pr"))
         self.assertEqual(len(self.recorded("init")), 1)  # the first run's
         self.assertEqual(self.recorded("add"), [])
         self.assertEqual(self.submits(), [self.wt_b, self.wt_b])
@@ -190,7 +193,6 @@ class CreateOrExtendTest(StackProject):
         self.assertTrue(again)
         self.assertLessEqual(set(again), set(first))  # the same verified shas: nothing new
         self.assertEqual((self.remote_sha(self.a_branch), self.remote_sha(self.branch)), on_origin)
-        self.assertEqual(self.task(self.B).status, "in-pr")
 
     def test_three_tasks_none_stacked_init_names_the_chain_bottom_first(self):
         z, z_branch, wt_z = self.bottom_ancestor()
@@ -245,6 +247,32 @@ class RefusedStackTest(StackProject):
         self.assertEqual(self.recorded("init")[0][1], self.wt_b)
         self.assert_not_submitted()
         self.assertEqual(self.remote_sha(self.branch), self.verified(self.B))  # only the verified commit went out
+
+    def test_a_stack_on_another_trunk_after_init(self):
+        self.view_in(self.wt_b, NOT_STACKED, stack_json("develop", self.a_branch, self.branch))
+        msg = self.refused()
+        self.assertIn(f"develop <- {self.a_branch} <- {self.branch}", msg)
+        self.assertIn(f"main <- {self.a_branch} <- {self.branch}", msg)
+        self.assertEqual([cwd for _, cwd in self.recorded("init")], [self.wt_b])
+        self.assert_not_submitted()
+
+    def test_a_stack_with_the_task_under_its_ancestor_after_add(self):
+        self.view_in(self.wt_a, stack_json("main", self.a_branch))
+        self.view_in(self.wt_b, NOT_STACKED, stack_json("main", self.branch, self.a_branch))
+        msg = self.refused()
+        self.assertIn(f"main <- {self.branch} <- {self.a_branch}", msg)
+        self.assertIn(f"main <- {self.a_branch} <- {self.branch}", msg)
+        self.assertEqual([cwd for _, cwd in self.recorded("add")], [self.wt_a])
+        self.assert_not_submitted()
+
+    def test_a_stack_with_the_ancestors_out_of_order_after_init(self):
+        z, z_branch, wt_z = self.bottom_ancestor()
+        self.view_in(self.wt_b, NOT_STACKED, stack_json("main", self.a_branch, z_branch, self.branch))
+        msg = self.refused()
+        self.assertIn(f"main <- {self.a_branch} <- {z_branch} <- {self.branch}", msg)  # found
+        self.assertIn(f"main <- {z_branch} <- {self.a_branch} <- {self.branch}", msg)  # the chain
+        self.assertEqual([cwd for _, cwd in self.recorded("init")], [self.wt_b])
+        self.assert_not_submitted()
 
     def test_a_merged_branch_below_that_isnt_in_the_chain_is_accepted(self):
         self.view_in(self.wt_b, stack_json("main", {"name": "yanf/login/old", "isMerged": True}, self.a_branch,
@@ -398,6 +426,41 @@ class LocalRefGuardTest(StackProject):
             self.assertIn(part, msg)
         self.assert_not_submitted()
 
+    def test_a_local_change_wins_when_the_add_raises(self):
+        # hostcli.run raises `auth` for this output instead of returning an exit code.
+        old, new = self.local_sha(self.a_branch), self.local_sha("main")
+        self.view_in(self.wt_a, stack_json("main", self.a_branch))
+        self.hosts.script("gh", ["stack", "add"], {
+            "sh": f"{REAL_GIT} update-ref refs/heads/{self.a_branch} {new}", "code": 1,
+            "stderr": "HTTP 401: Bad credentials\n"})
+        msg = self.refused("needs-person")
+        self.assertEqual(self.local_sha(self.a_branch), new)  # the side effect did happen
+        self.assertEqual(self.recorded("add"), [(["stack", "add", self.branch], self.wt_a)])
+        for part in (self.a_branch, old, new):
+            self.assertIn(part, msg)
+        self.assert_not_submitted()
+
+    def test_an_add_that_raises_and_changes_nothing_keeps_its_code(self):
+        self.view_in(self.wt_a, stack_json("main", self.a_branch))
+        self.hosts.script("gh", ["stack", "add"], code=1, stderr="HTTP 401: Bad credentials\n")
+        self.refused("auth")
+        self.assertEqual([cwd for _, cwd in self.recorded("add")], [self.wt_a])
+        self.assert_not_submitted()
+
+    def test_an_init_that_moves_a_detached_head(self):
+        self.done_ancestor()
+        setup_git("checkout", "-q", "--detach", cwd=self.wt_a)  # A's worktree: detached before and after
+        old, new = self.local_sha(self.a_branch), self.local_sha("main")
+        self.hosts.script("gh", ["stack", "init"], {
+            "sh": f"{REAL_GIT} -C '{self.wt_a}' checkout -q --detach {new}", "stdout": "ok\n"})
+        msg = self.refused()
+        self.assertEqual(setup_git("rev-parse", "HEAD", cwd=self.wt_a).strip(), new)  # it did move
+        self.assertEqual(setup_git("branch", "--show-current", cwd=self.wt_a).strip(), "")
+        self.assertEqual([cwd for _, cwd in self.recorded("init")], [self.wt_b])
+        for part in (old, new, "detached"):
+            self.assertIn(part, msg)
+        self.assert_not_submitted()
+
     def test_an_init_that_changes_nothing_passes_the_guard(self):
         self.done_ancestor()
         self.view_in(self.wt_b, NOT_STACKED, stack_json("main", self.branch))
@@ -413,7 +476,8 @@ class LocalRefGuardTest(StackProject):
         self.assertEqual(by_path, {self.root: "main", self.wt_a: self.a_branch, self.wt_b: self.branch})
         setup_git("checkout", "-q", "--detach", cwd=self.wt)
         _, worktrees = forge_open._local_state(repo.config.root, self.B)
-        self.assertIsNone({os.path.realpath(p): b for p, b in worktrees.items()}[self.wt_b])
+        detached = {os.path.realpath(p): b for p, b in worktrees.items()}[self.wt_b]
+        self.assertEqual(detached, f"a detached HEAD at {self.local_sha(self.branch)}")  # so a move is seen
 
     def test_local_changes_names_what_moved(self):
         before = ({"a": "1" * 40, "b": "2" * 40, "gone": "3" * 40}, {"/w/a": "a", "/w/b": "b", "/w/c": "a"})
@@ -465,11 +529,86 @@ class WorktreeTest(StackProject):
 
     def test_a_directory_git_doesnt_list_as_a_worktree_needs_a_person(self):
         # A plain directory at the worktree's path would run `gh stack` in the control checkout's repository.
-        with mock.patch.object(forge_open, "_worktrees", return_value={str(self.tmp): self.branch}):
+        with mock.patch.object(forge_open, "_worktrees", return_value={str(self.tmp): (self.branch, None)}):
             msg = self.refused()
         self.assertIn("doesn't list a worktree", msg)
         self.assertEqual(self.stack_calls(), [])
         self.assert_not_submitted()
+
+    # -- review of 8c07eef: what git resolves in the directory, not only what `git worktree list` says
+
+    def in_worktree(self, owner):
+        """`_in_worktree` for `owner`'s worktree, as `forge open B` calls it. For the cases an open can't
+        reach in this project: step 2 (`dirty`) or the ancestor checks refuse first."""
+        repo = self.repo()
+        return forge_open._in_worktree(repo, forge.get_driver(repo.config), repo.get(self.B), repo.get(owner))
+
+    def assert_no_worktree(self, owner, *parts):
+        with self.assertRaises(YanfFail) as cm:
+            self.in_worktree(owner)
+        self.assertEqual(cm.exception.code, "needs-person")
+        for part in parts:
+            self.assertIn(part, cm.exception.message)
+        self.assertEqual(self.stack_calls(), [])
+
+    def stacked_ancestor(self):
+        """A is the top of `main <- A`, so an open that got past A's worktree would run `add` there."""
+        self.view_in(self.wt_a, stack_json("main", self.a_branch))
+
+    def assert_ancestor_worktree_refused(self, *parts):
+        msg = self.refused()
+        for part in (self.A, *parts):
+            self.assertIn(part, msg)
+        self.assertEqual(self.stack_calls(), [(VIEW, self.wt_b)])  # B's view ran; nothing ran for A
+        self.assertEqual(self.recorded("init") + self.recorded("add"), [])
+        self.assert_not_submitted()
+
+    def test_a_worktree_whose_git_file_is_gone_needs_a_person(self):
+        # git still lists it (prunable) on its branch, and git run inside it finds the control checkout.
+        self.stacked_ancestor()
+        os.unlink(os.path.join(self.wt_a, ".git"))
+        listing = setup_git("worktree", "list", "--porcelain", cwd=self.tmp)
+        self.assertIn(f"branch refs/heads/{self.a_branch}", listing)
+        top = setup_git("rev-parse", "--show-toplevel", cwd=self.wt_a).strip()
+        self.assertEqual(os.path.realpath(top), self.root)  # the hazard: `gh stack` there acts on the root
+        self.assert_ancestor_worktree_refused("finds the control checkout")
+
+    def test_the_tasks_own_worktree_whose_git_file_is_gone_needs_a_person(self):
+        os.unlink(os.path.join(self.wt_b, ".git"))
+        self.assertEqual(os.path.realpath(setup_git("rev-parse", "--show-toplevel", cwd=self.wt).strip()), self.root)
+        self.assert_no_worktree(self.B, "finds the control checkout")
+
+    def test_a_worktree_path_that_is_the_control_checkout_needs_a_person(self):
+        # A symlink to the control checkout, which is on the task's branch: git lists the resolved path
+        # (the root) on the right branch, and git inside it resolves to that same path.
+        setup_git("worktree", "remove", str(self.wt), cwd=self.tmp)
+        setup_git("checkout", "-q", self.branch, cwd=self.tmp)
+        os.symlink(self.tmp, self.wt)
+        self.assertEqual(os.path.realpath(self.wt), self.root)
+        self.assertEqual(setup_git("branch", "--show-current", cwd=self.wt).strip(), self.branch)
+        self.assert_no_worktree(self.B, "is the control checkout")
+
+    def test_a_missing_worktree_whose_branch_doesnt_exist_isnt_created(self):
+        setup_git("worktree", "remove", self.wt_a, cwd=self.tmp)
+        setup_git("branch", "-D", self.a_branch, cwd=self.tmp)
+        with mock.patch.object(forge_open.worktree, "create") as create:
+            self.assert_no_worktree(self.A, "doesn't exist locally")
+        create.assert_not_called()
+        self.assertFalse(os.path.exists(self.wt_a))
+        self.assertNotIn(self.a_branch, setup_git("branch", "--list", cwd=self.tmp))  # not made from the base
+
+    def test_a_listed_worktree_whose_directory_is_gone_needs_a_person(self):
+        self.stacked_ancestor()
+        shutil.rmtree(self.wt_a)
+        self.assertIn(f"branch refs/heads/{self.a_branch}", setup_git("worktree", "list", "--porcelain", cwd=self.tmp))
+        self.assert_ancestor_worktree_refused("directory is gone")
+        self.assertFalse(os.path.exists(self.wt_a))
+
+    def test_a_worktree_on_a_detached_head_needs_a_person(self):
+        self.stacked_ancestor()
+        setup_git("checkout", "-q", "--detach", cwd=self.wt_a)
+        self.assertEqual(setup_git("branch", "--show-current", cwd=self.wt_a).strip(), "")
+        self.assert_ancestor_worktree_refused("detached HEAD")
 
     def test_an_ancestors_worktree_on_another_branch_needs_a_person(self):
         setup_git("switch", "-q", "-c", "elsewhere", cwd=self.wt_a)
