@@ -50,11 +50,19 @@ Order, and what each step may run:
 
 A failure after the push leaves the task `in-verify`; a rerun pushes the same
 verified sha again (a no-op) and finds any pull request already opened.
+
+A failure with a code in NOTE_CODES also writes `updates/<T-NNN>/open.json`
+(`run`, the entry point): `yanf inbox` shows it as `open-failed` and `yanf next`
+holds the task's ship action until a successful open deletes the note.
 """
+
+import json
+import os
 
 from .. import hostcli, lifecycle, log, packet, worktree
 from ..errors import YanfFail
 from ..output import Result
+from ..util import now_iso
 from ..validate import _is_url
 from . import preflight
 from .gitlab import MAX_DESCRIPTION_BYTES
@@ -62,7 +70,43 @@ from .gitlab import MAX_DESCRIPTION_BYTES
 BODY_LIMIT = 65_536  # GitHub's limit on a pull request body, in characters
 
 
+# Failures a person has to look at: each leaves a note (`lifecycle.open_note_path`) that puts the
+# task in the inbox (`open-failed`) and holds its ship action in `yanf next`. Any other code (an
+# outage, or a local refusal the message already tells the caller how to clear) leaves no note.
+NOTE_CODES = ("needs-person", "host-error", "push-rejected", "push-failed", "unsafe-push")
+
+
 def run(repo, driver, task):
+    """`_run`, plus the open note: written when it fails with one of NOTE_CODES (then the failure
+    is raised unchanged), deleted when it succeeds (opened, recorded or already open)."""
+    path = lifecycle.open_note_path(task)
+    try:
+        result = _run(repo, driver, task)
+    except YanfFail as e:
+        if e.code in NOTE_CODES:
+            _write_note(path, e, repo, task)
+        raise
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass  # the open succeeded and that is the result; the inbox keeps the item until the file goes
+    return result
+
+
+def _write_note(path, failure, repo, task):
+    """Atomically (temp file, then `os.replace`). The message is redacted: it may quote a remote URL."""
+    note = {"code": failure.code, "message": hostcli.redact(str(failure.message or "")), "at": now_iso(),
+            "branch": task.meta.get("branch"), "commit": lifecycle.verified_commit(repo, task)}
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps(note, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        tmp.unlink(missing_ok=True)  # the open's own failure is what the caller must see
+
+
+def _run(repo, driver, task):
     ref = task.ref
     # 1. Verified: reads .yanf/ only.
     report = repo.verify_for(ref)
