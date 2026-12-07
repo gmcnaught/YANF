@@ -1,0 +1,35 @@
+{
+  "suite": "default",
+  "ran_at": "2026-12-07T03:52:45Z",
+  "ok": true,
+  "total_seconds": 88.4,
+  "budget_seconds": 120,
+  "over_budget": false,
+  "checks": [
+    {
+      "name": "validate",
+      "command": "python3 plugins/yanf/bin/yanf validate",
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 0.14
+    },
+    {
+      "name": "components",
+      "command": "python3 plugins/yanf/bin/yanf components",
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 0.08
+    },
+    {
+      "name": "test",
+      "command": "python3 tests/parallel.py",
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 88.17
+    }
+  ],
+  "cwd": "/Users/gmcnaught/projects/YANF/.yanf/worktrees/T-042",
+  "head": "734a252accdce2e58ca9c94c599cdb3ea5bf0b6d788eb247a9b7e99fd78eb8c1",
+  "branch": "yanf/forge-open-fixes/T-042",
+  "clean": true
+}
