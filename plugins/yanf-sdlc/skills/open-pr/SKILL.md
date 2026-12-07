@@ -11,19 +11,29 @@ Task: `$ARGUMENTS`.
 
 `yanf forge open` does all of it: checks the PASS verify report, the risk
 floors and a clean worktree, pushes the task branch (never forced; with
-native stacking, also the branches of the in-pr tasks below it), opens the pull request against the task's stack base with the
-`yanf packet` body (or records the one already open for the branch), saves
-`pr` and moves the task to `in-pr`. You don't push or call `gh` / `glab`
-yourself: you don't, and must not. The hooks deny merges and force pushes.
+native stacking, also the branches of the in-pr tasks below it), opens the
+pull request against the task's stack base with the `yanf packet` body (or
+records the one already open for the branch), saves `pr` and moves the task
+to `in-pr`. With native stacking on GitHub it also puts the branch into a
+`gh stack` and runs `gh stack submit --auto --open` itself. You never push
+or call `gh` / `glab`, `gh stack` included. The hooks deny merges and force
+pushes.
 
 1. `yanf forge open T-NNN --json`
 2. If `ok` is true, report from `data` and stop:
    - `pr` (the URL), `base`, and `created` (opened) or `reused` (already open)
    - if `truncated`: the description was cut to fit; the full text is
      `yanf packet T-NNN`
+   - if `note` isn't null: say it as is (for example, why a chained pull
+     request was opened instead of a stacked one)
    - the pull request is ready for the person's review; merging is theirs
 3. If `ok` is false, act on `errors[0].code`. Don't retry in a loop; a rerun
    is safe once the cause is fixed (it reuses the branch and any open PR).
+   After `needs-person`, `host-error`, `unsafe-push`, `push-failed` or
+   `push-rejected` the failure is in `yanf inbox` as `open-failed`, and
+   `yanf next` stops offering this task's ship action. The rerun waits for
+   the person: don't run `yanf forge open` again until they say the cause
+   is fixed.
 
 | Code | What to do |
 |---|---|
@@ -32,9 +42,10 @@ yourself: you don't, and must not. The hooks deny merges and force pushes.
 | `auth` | The `gh` / `glab` CLI isn't logged in. Stop; tell the person to run `gh auth login` (or `glab auth login`) in their terminal. |
 | `rate-limited` | YANF already waited and retried. Stop; say to run it again later. |
 | `unreachable` | The code host can't be reached. Stop; say to run it again later. |
-| `needs-person` | Show the person the message as is; it names the command (for example `gh stack sync`, a native stack command that rewrites branches) or the branch to check. Don't run that command. Stop. |
+| `needs-person` | Show the person the message as is; it names what to check or correct (for example a stack that isn't the task's chain, a pull request on the wrong base, a branch out of line with origin, or on GitLab `glab stack sync`). Don't correct it or run a command it names. Say it is in `yanf inbox` as `open-failed`. Stop. |
 | `risk-raised`, `gated` | The diff needs a person's decision. Show the command from the message (`yanf risk set …`, `yanf gate approve …`); don't run it. Stop. |
-| anything else | (`unsafe-push`, `push-failed`, `host-error`, `no-cli`, `bad-state`…) Stop and show the message. |
+| `host-error`, `unsafe-push`, `push-failed`, `push-rejected` | Stop and show the message; say it is in `yanf inbox` as `open-failed`. |
+| anything else | (`no-cli`, `bad-state`, `no-branch`, `git`…) Stop and show the message. |
 
 Report in a few short lines, decision first, for example:
 
