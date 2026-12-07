@@ -533,3 +533,5 @@
 {"ts": "2026-12-07T21:53:32Z", "actor": "Grant McNaught", "event": "review", "ref": "T-047", "result": "PASS"}
 {"ts": "2026-12-07T21:53:58Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-047", "pr": "https://github.com/gmcnaught/YANF/pull/6", "created": true}
 {"ts": "2026-12-07T21:53:59Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-047", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-07T21:55:39Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-045", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-07T21:55:41Z", "actor": "Grant McNaught", "event": "restack", "ref": "T-047", "parent": "T-045", "onto": "main", "result": "synced", "merged": false, "pushed": false, "retargeted": false, "synced": true}
