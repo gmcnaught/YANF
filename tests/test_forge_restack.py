@@ -18,7 +18,9 @@ import doubles
 from helpers import ProjectTest, module_template, template_project
 from yanf import hostcli, inbox
 from yanf.forge import restack as restack_mod
-from yanf.forge.github import VIEW_FIELDS
+from yanf.forge.base import BaseDriver
+from yanf.forge.github import VIEW_FIELDS, GitHubDriver
+from yanf.forge.gitlab import GitLabDriver
 from yanf.artifacts import Repo
 from yanf.config import Config
 
@@ -323,6 +325,14 @@ class RestackProject(ProjectTest):
             self.assertEqual(self.remote_sha(k), self.old[k], k)
             self.assertEqual(self.local_sha(k), self.old[k], k)
 
+    def chain_rows(self):
+        """The result rows of a full restack of the chain after A merged into main: B onto main (merged,
+        pushed, retargeted), C onto B's branch (merged, pushed, base kept)."""
+        return [{"task": self.ref["B"], "branch": self.branch["B"], "pr": self.pr("B"), "onto": "main",
+                 "status": "restacked", "merged": True, "pushed": True, "retargeted": True},
+                {"task": self.ref["C"], "branch": self.branch["C"], "pr": self.pr("C"), "onto": self.branch["B"],
+                 "status": "restacked", "merged": True, "pushed": True, "retargeted": False}]
+
     def codes(self, res):
         return [e["code"] for e in res["errors"]]
 
@@ -370,6 +380,8 @@ class RestackChainTest(RestackProject):
             rows = {r["task"]: r for r in res["data"]["children"]}
             self.assertEqual(rows[self.ref["B"]]["status"], "restacked")
             self.assertEqual(rows[self.ref["C"]]["status"], "restacked")
+            self.assertEqual(res["data"]["children"], self.chain_rows())
+            self.assertEqual(res["data"]["stacking"], "chained")
             # B retargeted to the base branch; C keeps B as its base.
             self.assertEqual(self.retargets(), [["pr", "edit", self.pr("B"), "--base", "main"]])
             # origin/main merged into B, then origin/B (after B's push) into C.
@@ -555,9 +567,10 @@ class RestackRefusalTest(RestackProject):
         self.assert_untouched()
 
     def test_native_stacking_needs_a_person(self):
-        """GitHub and GitLab twins: native stacking rewrites the stack, so restack stops and runs nothing."""
-        reads = {"github": (["stack", "sync"], ["pr", "view"]), "gitlab": (["stack", "sync"], ["mr", "view"])}
-        for host in FORGES:
+        """GitLab: native stacking rewrites the stack, so restack stops and runs nothing. (GitHub with native
+        stacking runs the chained restack: RestackNativeGitHubTest.)"""
+        reads = {"gitlab": (["stack", "sync"], ["mr", "view"])}
+        for host in ("gitlab",):
             with self.subTest(forge=host):
                 if host != self.host:
                     self.use_forge(host)
@@ -573,6 +586,7 @@ class RestackRefusalTest(RestackProject):
                 self.assertEqual(self.git_writes(), [])
                 self.assertEqual(self.status("A"), "in-pr")
                 self.assert_untouched()
+                self.assertEqual(res["data"]["stacking"], "native")
 
     def test_dirty_worktree_refuses_before_any_host_call(self):
         (self.worktree("B") / "b.txt").write_text("edited\n")
@@ -665,6 +679,170 @@ class RestackRefusalTest(RestackProject):
         self.assertTrue(self.on_remote(extra, "B"))
         self.assertTrue(self.on_remote("main", "B"))
         self.assertEqual(sorted(self.remote_diff("main", "B")), ["b.txt", "b2.txt"])
+
+
+class RestackNativeGitHubTest(RestackProject):
+    """T-040: on GitHub with native stacking (`gh stack` from GitHub's own extension), restack runs the chained
+    restack. It never runs a `gh stack` command other than the `--help` preflight probes with."""
+
+    GH_STACK_NEVER = ("sync", "rebase", "modify", "push", "unstack", "link", "merge", "submit", "init", "add", "view")
+
+    def merge_commit_on_main(self):
+        """Replace the template's squash of A on the remote's main with a merge commit of A's branch."""
+        clone = self.other_clone()
+        self.rgit(clone, "reset", "-q", "--hard", "origin/main~1")  # main before the squash
+        self.rgit(clone, "merge", "-q", "--no-ff", "-m", "Merge A", f"origin/{self.branch['A']}")
+        self.rgit(clone, "push", "-q", "--force", "origin", "main")  # test setup, through the real git
+        self.assertEqual(len(self.rgit(self.remote, "rev-list", "--parents", "-n", "1", "main").split()), 3)
+        self.assertTrue(self.on_remote("A", "main"))
+
+    def assert_no_native_commands(self):
+        """Native stacking was detected, and nothing of `gh stack` ran but the probe; no `gh pr merge`."""
+        gh = self.hosts.calls("gh")
+        stack = [a for a in gh if a[:1] == ["stack"]]
+        self.assertTrue(stack, "preflight didn't probe `gh stack --help`")
+        self.assertEqual([a for a in stack if a != ["stack", "--help"]], [])
+        for verb in self.GH_STACK_NEVER:
+            self.assertEqual([a for a in gh if a[:2] == ["stack", verb]], [], verb)
+        self.assertEqual([a for a in gh if a[:2] == ["pr", "merge"]], [])
+        self.assertEqual(self.git_calls("rebase"), [])
+
+    def assert_restacked(self, res):
+        self.assertEqual(res["data"]["stacking"], "native")
+        self.assertNotIn("native", res["data"])
+        self.assertEqual(self.status("A"), "done")
+        self.assertEqual((self.status("B"), self.status("C")), ("in-pr", "in-pr"))
+        self.assertIs(res["data"]["advanced"], True)
+        self.assertEqual(res["data"]["base"], "main")
+        # origin/main merged into B, then origin/B (after B's push) into C.
+        calls = self.hosts.calls("git")
+        merge_b = calls.index(next(a for a in calls if "merge" in a and "refs/remotes/origin/main" in a))
+        push_b = calls.index(next(a for a in calls if "push" in a
+                                  and a[-1].startswith(f"refs/heads/{self.branch['B']}:")))
+        merge_c = calls.index(next(a for a in calls if "merge" in a and "--no-edit" in a
+                                   and f"refs/remotes/origin/{self.branch['B']}" in a))
+        self.assertLess(merge_b, push_b)
+        self.assertLess(push_b, merge_c)
+        self.assertTrue(self.on_remote("main", "B"))
+        self.assertTrue(self.on_remote("B", "C"))
+        # Only merges: the old tips are still on the branches.
+        self.assertTrue(self.on_remote(self.old["B"], "B"))
+        self.assertTrue(self.on_remote(self.old["C"], "C"))
+        # Both branches go through hostcli.push, without force, and never to the base branch.
+        expect = []
+        for k in "BC":
+            spec = f"refs/heads/{self.branch[k]}:refs/heads/{self.branch[k]}"
+            expect.append(["-c", "push.pushOption=", "push", "--no-follow-tags", "--no-recurse-submodules",
+                           "-u", "origin", spec])
+        self.assertEqual(self.pushes(), expect)
+        for argv in self.pushes():
+            self.assertFalse(any(a.startswith("--force") or a.startswith("+") for a in argv), argv)
+            self.assertNotIn("refs/heads/main", argv[-1])
+        self.assertEqual(self.retargets(), [["pr", "edit", self.pr("B"), "--base", "main"]])
+        self.assertEqual(self.remote_diff("main", "B"), ["b.txt"])
+        self.assertEqual(self.remote_diff("B", "C"), ["c.txt"])
+        self.assert_no_native_commands()
+        self.assert_no_sentinel()
+
+    def test_squash_merged_parent_runs_the_chained_restack(self):
+        self.native_stacking()
+        code, res = self.restack()
+        self.assertEqual(code, 0, res)
+        self.assert_restacked(res)
+        # The rows the chained run gives (RestackChainTest.test_restacks_the_chain asserts the same rows).
+        self.assertEqual(res["data"]["children"], self.chain_rows())
+
+    def test_merge_commit_parent_runs_the_chained_restack(self):
+        self.merge_commit_on_main()
+        self.native_stacking()
+        code, res = self.restack()
+        self.assertEqual(code, 0, res)
+        self.assert_restacked(res)
+        self.assertEqual(res["data"]["children"], self.chain_rows())
+        # B's merge is of its old tip and the merge commit on main.
+        self.assertEqual(self.rgit(self.remote, "rev-list", "--parents", "-n", "1", self.branch["B"]).split()[1:],
+                         [self.old["B"], self.remote_sha("main")])
+
+    def test_already_retargeted_by_the_host_makes_no_retarget_call(self):
+        self.native_stacking()
+        self.view("B", "open", base="main")
+        code, res = self.restack()
+        self.assertEqual(code, 0, res)
+        self.assertEqual(self.retargets(), [])
+        self.assertTrue(self.on_remote("main", "B"))
+        self.assertEqual(self.pushed_branches(), [self.branch["B"], self.branch["C"]])
+        self.assert_no_native_commands()
+
+    def test_rewritten_remote_branch_needs_a_person(self):
+        """origin's B rewritten (as a `gh stack` rebase would leave it): the divergence check stops B and C."""
+        self.native_stacking()
+        clone = self.other_clone()
+        self.rgit(clone, "checkout", "-q", "-b", "rewritten", "origin/main")
+        self.commit_file(clone, "b.txt", "b\n", "B (rebased)")
+        self.rgit(clone, "push", "-q", "--force", "origin", f"rewritten:{self.branch['B']}")  # test setup
+        remote_b, local_b = self.remote_sha("B"), self.local_sha("B")
+        self.assertNotEqual(remote_b, self.old["B"])
+        code, res = self.restack()
+        self.assertEqual(code, 1, res)
+        self.assertEqual(self.errors(res), [("needs-person", self.ref["B"])])
+        self.assertIn("diverged", res["errors"][0]["message"])
+        rows = {r["task"]: r["status"] for r in res["data"]["children"]}
+        self.assertEqual(rows, {self.ref["B"]: "needs-person", self.ref["C"]: "skipped"})
+        self.assertEqual(self.pushes(), [])
+        self.assertEqual(self.retargets(), [])
+        self.assertEqual((self.remote_sha("B"), self.local_sha("B")), (remote_b, local_b))
+        self.assertEqual(self.remote_sha("C"), self.old["C"])
+        self.assertEqual(res["data"]["stacking"], "native")
+        self.assert_no_native_commands()
+
+    def test_conflict_writes_the_note_as_chained(self):
+        self.native_stacking()
+        clone = self.other_clone()
+        self.commit_file(clone, "b.txt", "main's b\n", "main also writes b.txt")
+        self.rgit(clone, "push", "-q", "origin", "main")
+        code, res = self.restack()
+        self.assertEqual(code, 1, res)
+        self.assertEqual(self.errors(res), [("restack-conflict", self.ref["B"])])
+        rows = {r["task"]: r for r in res["data"]["children"]}
+        self.assertEqual(rows[self.ref["B"]]["status"], "conflict")
+        self.assertEqual(rows[self.ref["B"]]["files"], ["b.txt"])
+        self.assertEqual(rows[self.ref["C"]]["status"], "skipped")
+        note = json.loads(self.restack_note("B").read_text())
+        self.assertEqual(set(note), {"parent", "base", "files", "at"})
+        self.assertEqual((note["parent"], note["base"], note["files"]), (self.ref["A"], "main", ["b.txt"]))
+        self.assertFalse(self.restack_note("C").exists())
+        self.assertEqual(self.pushes(), [])
+        self.assertEqual(self.retargets(), [])
+        for k in "BC":
+            self.assertEqual(self.remote_sha(k), self.old[k], k)
+            self.assertEqual(self.local_sha(k), self.old[k], k)
+        self.assert_mid_merge_free("B")
+        self.assertIn(("restack-conflict", self.ref["B"]), [(i["kind"], i["ref"]) for i in self.ok("inbox")])
+        self.assertEqual(res["data"]["stacking"], "native")
+        self.assert_no_native_commands()
+        self.assert_no_sentinel()
+
+    def test_the_choice_is_the_drivers_declaration(self):
+        """restack reads `restack_native_chained`, not the host's name: GitHub: yes, GitLab and the default: no."""
+        self.assertIs(GitHubDriver.restack_native_chained, True)
+        self.assertIs(GitLabDriver.restack_native_chained, False)
+        self.assertIs(BaseDriver.restack_native_chained, False)
+        self.assertEqual(GitHubDriver.native_restack.as_dict(),
+                         {"command": "gh stack sync", "argv": ["gh", "stack", "sync"], "rewrites": True})
+        self.assertNotIn("restack_native_chained", str(GitHubDriver().native()))
+        # A driver that declares no: the refusal, with nothing run.
+        self.native_stacking()
+        with mock.patch.object(GitHubDriver, "restack_native_chained", False):
+            code, res = self.restack()
+        self.assertEqual(code, 1, res)
+        self.assertEqual(self.codes(res), ["needs-person"])
+        self.assertIn("gh stack sync", res["errors"][0]["message"])
+        self.assertEqual(res["data"]["native"]["command"], "gh stack sync")
+        self.assertEqual(res["data"]["stacking"], "native")
+        self.assertEqual([a for a in self.hosts.calls("gh") if a[:2] == ["pr", "view"]], [])
+        self.assertEqual(self.git_writes(), [])
+        self.assertEqual(self.status("A"), "in-pr")
+        self.assert_untouched()
 
 
 class RestackMergeOptionsTest(RestackProject):
