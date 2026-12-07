@@ -477,3 +477,4 @@
 {"ts": "2026-12-07T04:28:28Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-043", "frm": "blocked", "to": "in-progress", "why": "M3 PRD body corrected in the control checkout, where lifecycle state lives"}
 {"ts": "2026-12-07T04:30:04Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-043", "frm": "in-progress", "to": "in-verify", "why": null}
 {"ts": "2026-12-07T04:36:25Z", "actor": "Grant McNaught", "event": "review", "ref": "T-043", "result": "PASS"}
+{"ts": "2026-12-07T13:41:57Z", "actor": "Grant McNaught", "event": "risk-set", "ref": "T-043", "before": {"impact": "medium", "likelihood": "medium", "risk": "medium"}, "after": {"impact": "high", "likelihood": "medium", "risk": "high"}, "why": "the task branch is compared against main, so its diff includes the engine files merged by T-037..T-042 (lifecycle.py among them), which carry a high impact floor; T-043's own change is prose in docs and two skills"}
