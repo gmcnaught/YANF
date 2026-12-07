@@ -1,9 +1,9 @@
 ---
 name: forge-open-fixes
 title: "Forge open: create the native stack, failures reach the inbox"
-status: approved
+status: done
 created: 2026-12-06T21:26:13Z
-updated: 2026-12-06T23:51:49Z
+updated: 2026-12-07T22:41:59Z
 approved_by: gmcnaught
 approved_at: 2026-12-06T23:51:49Z
 intake: I-026
