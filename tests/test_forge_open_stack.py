@@ -15,7 +15,7 @@ from unittest import mock
 
 import doubles
 import helpers  # noqa: F401  (every test module imports it: it installs the subprocess guard)
-from test_forge_open import GH_PR, OpenProject, gh_pr, setup_git, stack_json, submitted
+from test_forge_open import GH_PR, PR_A, OpenProject, gh_pr, setup_git, stack_json, submitted
 from yanf import forge, lifecycle
 from yanf.errors import YanfFail
 from yanf.forge import open as forge_open
@@ -42,7 +42,9 @@ class StackProject(OpenProject):
         self.hosts.script("gh", ["stack", "init"], stdout="Initialized the stack\n")
         self.hosts.script("gh", ["stack", "add"], stdout="Adopted existing branch\n")
         # T-042: after submit, open reads the pull request's base (B builds on A) and sets its title and body.
+        # The template's ancestor A is `in-pr` with no `pr` recorded: its pull request is looked up.
         self.pr_view(self.a_branch)
+        self.pr_lookup(self.a_branch, PR_A)
         self.hosts.script("gh", ["pr", "edit"], stdout="")
         self.addCleanup(self.assert_stack_contract)
 
@@ -78,6 +80,8 @@ class StackProject(OpenProject):
         a = self.task(self.A)
         a.meta["depends_on"] = [z]
         a.save()
+        self.pr_lookup(branch, PR_Z)  # Z's pull request is on main, and A's on Z's branch
+        self.pr_view(branch, PR_A)
         repo = self.repo()
         self.assertEqual([t.ref for t in forge_open._stack_ancestors(repo, repo.get(self.B))], [self.A, z])
         return z, branch, os.path.join(self.worktrees, z)
@@ -661,7 +665,7 @@ class RemoteRefTest(StackProject):
         self.assert_not_submitted()
 
 
-PR_A = "https://github.com/acme/app/pull/11"  # the ancestor's pull request
+PR_Z = "https://github.com/acme/app/pull/10"  # a bottom ancestor's pull request
 NOT_ENABLED = {"code": 9, "stderr": "stacked pull requests are not enabled for this repository\n"}
 
 
@@ -726,7 +730,7 @@ class SubmitTest(StackProject):
                                           f"--title={self.B}: B"])
         self.assertEqual(bodies, [self.packet()])
         self.assertEqual(self.pr_calls("edit"), [])  # the create just set the title and body
-        self.assertEqual([c[:3] for c in self.pr_calls("view")], [["pr", "view", GH_PR]])  # its base, read back
+        self.assertEqual([c[2] for c in self.pr_calls("view")], [PR_A, GH_PR])  # the bases, read back
         self.assert_recorded()
         self.assertFalse(self.note().exists())
 
@@ -802,7 +806,7 @@ class SubmitTest(StackProject):
         self.assertEqual((data["pr"], data["created"], data["reused"], data["status"]), (GH_PR, False, True, "in-pr"))
         self.assertEqual(self.submits(), [self.wt_b])  # the first run's: the rerun ran none
         self.assert_edited(bodies, times=2, calls=attempts + 1)
-        self.assertEqual(len(self.pr_calls("view")), 2)  # the base, read in each run
+        self.assertEqual([c[2] for c in self.pr_calls("view")], [PR_A, GH_PR] * 2)  # the bases, read in each run
         self.assert_recorded()
         self.assertFalse(self.note().exists())
         return noted
@@ -868,6 +872,71 @@ class SubmitTest(StackProject):
         self.assertEqual(self.submits(), [])
         self.assertEqual(self.pr_calls("edit"), [])
         self.assert_not_recorded()
+
+    # -- an `in-pr` ancestor with no `pr` recorded (the template's A): its pull request is looked up
+
+    def assert_refused_before_any_edit(self, *parts):
+        msg = self.refused()
+        for part in parts:
+            self.assertIn(part, msg)
+        self.assertEqual(self.pr_calls("edit"), [])
+        self.assert_not_recorded()
+        self.assertEqual(json.loads(self.note().read_text(encoding="utf-8"))["code"], "needs-person")
+        return msg
+
+    def test_an_ancestor_without_a_recorded_pull_request_is_looked_up_and_its_base_read(self):
+        self.assertIsNone(self.task(self.A).meta.get("pr"))
+        self.assert_opened()
+        self.assertEqual(len(self.lookups(self.a_branch)), 1)
+        self.assertEqual([c[2] for c in self.pr_calls("view")], [PR_A, GH_PR])
+        self.assertEqual(len(self.pr_calls("edit")), 1)
+        self.assertIsNone(self.task(self.A).meta.get("pr"))  # read, never written to the ancestor's task
+
+    def test_a_looked_up_ancestor_pull_request_on_another_base_needs_a_person(self):
+        self.pr_view("yanf/login/old", PR_A)
+        self.assert_refused_before_any_edit(PR_A, self.A, "yanf/login/old", "main")
+        self.assertEqual(self.submits(), [self.wt_b])
+        self.assertIsNone(self.task(self.A).meta.get("pr"))
+
+    def test_an_ancestor_with_no_pull_request_after_submit_needs_a_person(self):
+        self.pr_lookup(self.a_branch)  # none: submit opens one for every stack branch, so one is missing
+        self.assert_refused_before_any_edit(self.A, self.a_branch)
+        self.assertEqual(self.submits(), [self.wt_b])
+        self.assertEqual(len(self.lookups(self.a_branch)), 1)
+        self.assertEqual(self.pr_calls("view"), [])  # the ancestor comes first: nothing was read after it
+
+    def test_an_ancestor_with_no_pull_request_on_a_native_rerun_needs_a_person(self):
+        self.pr_list(0)  # the task's own pull request is open from the start
+        self.pr_lookup(self.a_branch)
+        self.assert_refused_before_any_edit(self.A, self.a_branch)
+        self.assertEqual(self.submits(), [])
+
+    def test_submit_exit_9_leaves_an_ancestor_with_no_pull_request_alone_as_the_chained_path_does(self):
+        # The decision for the fallback: gh stack opened nothing, and chained stacking opens a pull
+        # request on an `in-pr` ancestor's branch without asking whether that ancestor has one.
+        self.pr_lookup(self.a_branch)
+        self.hosts.script("gh", ["stack", "submit"], NOT_ENABLED)
+        self.hosts.script("gh", ["pr", "list"], stdout="[]")
+        self.hosts.script("gh", ["pr", "create"], stdout=f"{GH_PR}\n")
+        data = self.ok("forge", "open", self.B)
+        self.assertEqual((data["pr"], data["created"], data["base"]), (GH_PR, True, self.a_branch))
+        self.assertEqual(len(self.lookups(self.a_branch)), 1)
+        self.assertEqual([c[2] for c in self.pr_calls("view")], [GH_PR])  # its own base is still read
+        self.assert_recorded()
+
+    def test_an_ancestor_whose_recorded_pr_isnt_a_pull_request_url_needs_a_person(self):
+        t = self.task(self.A)
+        t.meta["pr"] = "https://example.com/not/a/pull-request"
+        t.save()
+        self.assert_refused_before_any_edit(self.A, "https://example.com/not/a/pull-request", "isn't a pull request URL")
+        self.assertEqual(self.lookups(self.a_branch), [])  # a recorded `pr` is never replaced by a lookup
+        self.assertEqual(self.pr_calls("view"), [])
+
+    def test_a_pull_request_that_isnt_open_after_submit_needs_a_person(self):
+        self.hosts.script("gh", ["pr", "list"], [{"stdout": "[]"}, {"stdout": json.dumps([gh_pr("CLOSED")])}])
+        self.assert_refused_before_any_edit(GH_PR, "closed")
+        self.assertEqual(self.submits(), [self.wt_b])
+        self.assertEqual(self.pr_calls("view") + self.pr_calls("create"), [])
 
     # -- any other exit
 

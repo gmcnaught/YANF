@@ -29,6 +29,7 @@ SENTINEL = doubles.SENTINEL
 GH_PR = "https://github.com/acme/app/pull/12"
 GL_MR = "https://gitlab.com/acme/app/-/merge_requests/12"
 FORK_PR = "https://github.com/acme/app/pull/40"
+PR_A = "https://github.com/acme/app/pull/11"  # the ancestor's pull request
 
 
 def gh_pr(state="OPEN", url=GH_PR, number=12, cross=False, owner="acme"):
@@ -276,6 +277,19 @@ class OpenProject(ProjectTest):
     def pr_view(self, base, url=GH_PR):
         """`gh pr view <url>` answers with an open pull request targeting `base`."""
         self.hosts.script("gh", ["pr", "view", url], stdout=gh_view(base, url))
+
+    def pr_lookup(self, branch, url=None, base="main"):
+        """`gh pr list --head <branch>` answers with the open pull request `url`, which targets `base`
+        (`url` None: with none). For an ancestor's branch: the task's own lookup keeps the shorter
+        `gh pr list` prefix and its own sequence of answers."""
+        found = [gh_pr("OPEN", url=url, number=int(url.rsplit("/", 1)[1]))] if url else []
+        self.hosts.script("gh", ["pr", "list", "--head", branch], stdout=json.dumps(found))
+        if url:
+            self.pr_view(base, url)
+
+    def lookups(self, branch):
+        """The `gh pr list --head <branch>` calls."""
+        return [c for c in self.hosts.calls("gh") if c[:4] == ["pr", "list", "--head", branch]]
 
     def pr_calls(self, verb):
         """The `gh pr <verb>` calls, in order."""
@@ -646,7 +660,9 @@ class NativeGitHubTest(OpenProject):
         # stack (main <- A <- B), so these tests still reach submit; test_forge_open_stack.py has the rest.
         self.hosts.script("gh", ["stack", "view"], stdout=stack_json("main", self.a_branch, self.branch))
         # T-042: after submit, open reads the pull request's base and sets its title and body.
+        # The template's ancestor A is `in-pr` with no `pr` recorded: its pull request is looked up.
         self.pr_view(self.a_branch)
+        self.pr_lookup(self.a_branch, PR_A)
         self.hosts.script("gh", ["pr", "edit"], stdout="")
 
     def bare_git(self, *args):
@@ -744,6 +760,9 @@ class NativeGitHubTest(OpenProject):
         self.assertEqual(self.task(self.B).status, "in-verify")
         self.assertIsNone(self.task(self.B).meta.get("pr"))
         self.assertEqual(self.remote_sha(self.branch), base)  # the effect did move it
+        note = json.loads(lifecycle.open_note_path(self.task(self.B)).read_text(encoding="utf-8"))
+        self.assertEqual(note["code"], "needs-person")  # it reaches the inbox
+        self.assertIn(f"origin refs/heads/{self.branch}", note["message"])
         self.assert_submit_effect_ran(ran, code)
         self.assert_nothing_written_to_the_host()
 
@@ -814,7 +833,7 @@ class NativeGitHubTest(OpenProject):
         self.assertEqual(self.ok("forge", "open", self.B)["reused"], True)
         self.assertFalse(submitted(self.hosts.calls("gh")))
         # T-042: the native rerun reads its base and sets its title and body before recording it.
-        self.assertEqual([c[:3] for c in self.pr_calls("view")], [["pr", "view", GH_PR]])
+        self.assertEqual([c[2] for c in self.pr_calls("view")], [PR_A, GH_PR])  # the ancestor's, looked up
         self.assertEqual([c[:4] for c in self.pr_calls("edit")], [["pr", "edit", GH_PR, f"--title={self.B}: B"]])
         self.assertEqual(self.task(self.B).status, "in-pr")
 

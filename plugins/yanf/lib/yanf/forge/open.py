@@ -79,7 +79,9 @@ Order, and what each step may run:
       Any other code: `host-error` with the code and gh's message; nothing
       is created or edited.
    g. Bases (`_check_bases`): `gh pr view` for the pull request of each
-      `in-pr` ancestor (its `pr` field) and for the task's own. Each must
+      `in-pr` ancestor (its `pr` field; with none recorded, the one found
+      for its branch, and none found is `needs-person` unless submit
+      exited 9 and so opened none) and for the task's own. Each must
       target `lifecycle.stack_base` for its task; any other base is
       `needs-person` naming the pull request, the base found and the base
       expected. Submit sets bases from the local stack record, which can be
@@ -229,7 +231,7 @@ def _run(repo, driver, task):
                        ref=ref)
 
     # 7. Record, submit or create.
-    truncated, note, edit = False, None, rerun
+    truncated, note, edit, chained = False, None, rerun, False
     if existing:
         url, created = existing["url"], False
     elif native:
@@ -242,7 +244,8 @@ def _run(repo, driver, task):
         finally:
             # Runs on failure too: a submit that fails halfway may have pushed already, and `gh stack
             # init`/`add` are declared not to push. A moved ref wins over the failure that got here.
-            moved = _moved(before, _remote_refs(cwd, ref))
+            after = _remote_refs(cwd, ref)
+            moved = _moved(before, after)
             if moved:
                 raise YanfFail(f"refs changed on a remote while YANF ran `gh stack` for {ref}, and YANF didn't "
                                f"push them: {', '.join(moved)}. "
@@ -251,11 +254,17 @@ def _run(repo, driver, task):
         if submit.code not in (0, _NOT_ENABLED):
             raise YanfFail(f"`{command}` exited {submit.code}: {_said(submit)}. YANF created and edited no pull "
                            f"request and recorded nothing. {_rerun(ref)}", code="host-error", ref=ref)
-        if _remote_refs(cwd, ref).get(("origin", f"refs/heads/{branch}")) != sha:
+        if after.get(("origin", f"refs/heads/{branch}")) != sha:  # the listing made after submit, just above
             raise YanfFail(f"{branch} on origin is no longer at {sha[:12]}, the verified commit just pushed; a "
                            "person checks it", code="needs-person", ref=ref)
         found = _ours(drv.find_pr(branch))
+        if found and found["state"] != "open":
+            raise YanfFail(f"after `{command}` (exit {submit.code}), {branch}'s pull request {found['url']} is "
+                           f"{found['state']}, not open; YANF records only an open one. Nothing was edited or "
+                           "recorded. A person decides: reopen it, or record or open another",
+                           code="needs-person", ref=ref)
         created, edit = True, True
+        chained = submit.code == _NOT_ENABLED  # gh stack opened no pull request for the ancestors either
         if submit.code == _NOT_ENABLED:
             note = (f"stacked pull requests aren't enabled on the repository (`{command}` exited "
                     f"{_NOT_ENABLED}), so ")
@@ -281,7 +290,7 @@ def _run(repo, driver, task):
     if native or rerun:
         # Before anything is recorded: every stack pull request is where YANF expects it, and then
         # the task's own (no other) gets its title and body, unless `gh pr create` just set them.
-        _check_bases(repo, drv, task, url)
+        _check_bases(repo, drv, task, url, chained=chained)
         if edit:
             title, body, truncated = _title_body(repo, task, drv)
             drv.edit_pr(url, title, body)
@@ -361,17 +370,31 @@ def _ours(pr):
 _NOT_ENABLED = 9
 
 
-def _check_bases(repo, drv, task, url):
-    """After submit, and on a native rerun: the pull request of each `in-pr` ancestor (its `pr` field,
-    bottom first) and the task's own (`url`) must target `lifecycle.stack_base` for its task. `gh stack
-    submit` sets the bases of existing pull requests from the local stack record, which can be stale
-    after a restack; a retarget moves no ref, so the remote-ref comparison can't see it. Any other base
-    is `needs-person`, raised before anything is edited or recorded. An ancestor with no `pr` recorded
-    has nothing to read and is skipped."""
+def _check_bases(repo, drv, task, url, chained=False):
+    """After submit, and on a native rerun: the pull request of each `in-pr` ancestor (bottom first) and
+    the task's own (`url`) must target `lifecycle.stack_base` for its task. `gh stack submit` sets the
+    bases of existing pull requests from the local stack record, which can be stale after a restack; a
+    retarget moves no ref, so the remote-ref comparison can't see it. Any other base is `needs-person`,
+    raised before anything is edited or recorded.
+
+    An ancestor's pull request is its `pr` field, or, with none recorded, the one found for its branch
+    (`_ours(find_pr)`; the URL found is read, never written to the ancestor's task). None found is
+    `needs-person`: submit opens a pull request for every branch of the stack, so one is missing.
+    Except with `chained` (submit exited 9 and opened none): then an ancestor with no pull request is
+    left alone, as the chained path leaves it when it opens a pull request on that ancestor's branch."""
     ref = task.ref
     for owner, pr in [*((a, a.meta.get("pr")) for a in reversed(_stack_ancestors(repo, task))), (task, url)]:
         if not pr:
-            continue
+            looked_up = _ours(drv.find_pr(owner.meta.get("branch")))
+            if looked_up is None:
+                if chained:
+                    continue
+                raise YanfFail(f"{owner.ref} is in-pr with no pull request recorded, and none exists for its "
+                               f"branch {owner.meta.get('branch')}, so its base can't be checked; YANF edited no "
+                               f"pull request and recorded nothing for {ref}, which stays in-verify. A person "
+                               f"opens or records {owner.ref}'s pull request, then reruns `yanf forge open {ref}`",
+                               code="needs-person", ref=ref)
+            pr = looked_up["url"]
         expected = lifecycle.stack_base(owner, repo)
         whose = "its pull request" if owner.ref == ref else f"{owner.ref}'s pull request"
         try:
