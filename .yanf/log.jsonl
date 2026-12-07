@@ -547,3 +547,8 @@
 {"ts": "2026-12-07T23:09:37Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-028", "frm": "triaged", "to": "promoted", "why": "prd/m3-followups"}
 {"ts": "2026-12-07T23:09:37Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-033", "frm": "triaged", "to": "promoted", "why": "prd/m3-followups"}
 {"ts": "2026-12-07T23:12:10Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/m3-followups", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-07T23:45:32Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/m3-followups", "by": "gmcnaught", "via": "chat", "quote": "approve prd/m3-followups"}
+{"ts": "2026-12-07T23:46:55Z", "actor": "Grant McNaught", "event": "new", "ref": "epic/m3-followups", "type": "epic"}
+{"ts": "2026-12-07T23:47:51Z", "actor": "Grant McNaught", "event": "new", "ref": "T-048", "type": "task"}
+{"ts": "2026-12-07T23:47:51Z", "actor": "Grant McNaught", "event": "new", "ref": "T-049", "type": "task"}
+{"ts": "2026-12-07T23:47:51Z", "actor": "Grant McNaught", "event": "new", "ref": "T-050", "type": "task"}

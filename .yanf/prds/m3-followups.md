@@ -1,12 +1,14 @@
 ---
 name: m3-followups
 title: "M3 follow-ups: tests pass under macOS TMPDIR, API merge rule matches any id, preflight reports base-branch protection"
-status: in-review
+status: approved
 created: 2026-12-07T23:09:37Z
-updated: 2026-12-07T23:12:10Z
-approved_by:
-approved_at:
+updated: 2026-12-07T23:45:32Z
+approved_by: gmcnaught
+approved_at: 2026-12-07T23:45:32Z
 intake: I-028
+approved_via: chat
+approved_quote: approve prd/m3-followups
 ---
 
 # PRD: M3 follow-ups: tests pass under macOS TMPDIR, API merge rule matches any id, preflight reports base-branch protection
