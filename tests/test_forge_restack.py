@@ -848,7 +848,10 @@ class RestackNativeGitHubTest(RestackProject):
         self.assertIs(GitLabDriver.restack_native_chained, False)
         self.assertIs(BaseDriver.restack_native_chained, False)
         self.assertEqual(GitHubDriver.native_restack.as_dict(),
-                         {"command": "gh stack sync", "argv": ["gh", "stack", "sync"], "rewrites": True})
+                         {"command": "gh stack sync", "argv": ["gh", "stack", "sync"], "rewrites": True,
+                          "pushes": True,
+                          "note": "Never run by YANF: it rebases the stack and force-pushes. `yanf forge restack` "
+                                  "merges and pushes unforced instead."})
         self.assertNotIn("restack_native_chained", str(GitHubDriver().native()))
         # A driver that declares no: the refusal, with nothing run.
         self.native_stacking()

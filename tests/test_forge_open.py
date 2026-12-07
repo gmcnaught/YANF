@@ -47,6 +47,14 @@ class RecordingClock:
         self.sleeps.append(seconds)
 
 
+def submitted(calls):
+    """Did `gh stack submit` run? `calls` is `hosts.calls("gh")`.
+
+    By prefix, never by exact argv: with an exact match, a changed flag would make every
+    "submit didn't run" assertion pass whether or not it ran."""
+    return any(c[:2] == ["stack", "submit"] for c in calls)
+
+
 def run_git(*args, cwd):
     return subprocess.run(["git", "-c", "user.name=T", "-c", "user.email=t@example.com", *args],
                           cwd=cwd, check=True, capture_output=True, text=True).stdout
@@ -634,10 +642,13 @@ class NativeGitHubTest(OpenProject):
         data = self.ok("forge", "open", self.B)
         self.assertEqual((data["pr"], data["created"], data["stacking"]), (GH_PR, True, "native"))
         gh = self.hosts.calls("gh")
-        self.assertIn(["stack", "submit"], gh)
+        self.assertTrue(submitted(gh))
+        # The one place the whole argv is pinned, and with it every `gh stack` command an open runs.
+        self.assertEqual([c for c in gh if c[0] == "stack" and c != ["stack", "--help"]],
+                         [["stack", "submit", "--auto", "--open"]])
         self.assertFalse([c for c in gh if c[:2] == ["pr", "create"]])
         seq = self.all_calls()
-        submit_at = seq.index(["gh", "stack", "submit"])
+        submit_at = next(i for i, c in enumerate(seq) if c[0] == "gh" and submitted([c[1:]]))
         self.assertLess(self.push_index(self.branch), submit_at)
         self.assertLess(self.push_index(self.a_branch), submit_at)  # the unpushed ancestor, through hostcli.push
         self.assertEqual(self.remote_sha(self.a_branch), self.local_sha(self.a_branch))
@@ -655,7 +666,7 @@ class NativeGitHubTest(OpenProject):
         msg = res["errors"][0]["message"]
         self.assertIn(self.a_branch, msg)
         self.assertIn("did not run", msg)
-        self.assertNotIn(["stack", "submit"], self.hosts.calls("gh"))
+        self.assertFalse(submitted(self.hosts.calls("gh")))
         self.assertEqual(self.remote_sha(self.a_branch), other)  # nothing forced
         self.assertEqual(self.task(self.B).status, "in-verify")
 
@@ -665,7 +676,7 @@ class NativeGitHubTest(OpenProject):
         t.save()
         res = self.fails("forge", "open", self.B, code=1, error="needs-person")
         self.assertIn("main", res["errors"][0]["message"])
-        self.assertNotIn(["stack", "submit"], self.hosts.calls("gh"))
+        self.assertFalse(submitted(self.hosts.calls("gh")))
 
     def test_remote_sha_changed_by_submit_needs_a_person(self):
         base = self.local_sha("main")
@@ -729,7 +740,7 @@ class NativeGitHubTest(OpenProject):
     def test_existing_pr_skips_submit(self):
         self.hosts.script("gh", ["pr", "list"], stdout=json.dumps([gh_pr("OPEN")]))
         self.assertEqual(self.ok("forge", "open", self.B)["reused"], True)
-        self.assertNotIn(["stack", "submit"], self.hosts.calls("gh"))
+        self.assertFalse(submitted(self.hosts.calls("gh")))
 
 
     # -- T-021: the task's sha, and each ancestor verified or already on origin
@@ -780,7 +791,7 @@ class NativeGitHubTest(OpenProject):
         msg = res["errors"][0]["message"]
         for part in (self.A, self.a_branch, *shas):
             self.assertIn(part, msg)
-        self.assertNotIn(["stack", "submit"], self.hosts.calls("gh"))
+        self.assertFalse(submitted(self.hosts.calls("gh")))
         self.assertEqual(self.pushes(), [])  # checked before any push: the task's own branch isn't sent either
         self.assertIsNone(self.remote_sha(self.branch))
         self.assertIsNone(self.task(self.B).meta.get("pr"))
@@ -808,7 +819,7 @@ class NativeGitHubTest(OpenProject):
         self.bare_fetch(la, self.a_branch)
         data = self.ok("forge", "open", self.B)
         self.assertEqual(data["pr"], GH_PR)
-        self.assertIn(["stack", "submit"], self.hosts.calls("gh"))
+        self.assertTrue(submitted(self.hosts.calls("gh")))
         self.assertEqual(self.ancestor_pushes(), [])
         self.assertEqual(self.remote_sha(self.a_branch), la)
         self.assertEqual(self.task(self.B).status, "in-pr")
@@ -858,7 +869,7 @@ class NativeGitHubTest(OpenProject):
         msg = res["errors"][0]["message"]
         self.assertIn(self.A, msg)
         self.assertIn(self.a_branch, msg)
-        self.assertNotIn(["stack", "submit"], self.hosts.calls("gh"))
+        self.assertFalse(submitted(self.hosts.calls("gh")))
         self.assertEqual(self.pushes(), [])
         self.assertIsNone(self.remote_sha(self.a_branch))
         self.assertEqual(self.task(self.B).status, "in-verify")
@@ -872,7 +883,7 @@ class NativeGitHubTest(OpenProject):
         msg = res["errors"][0]["message"]
         self.assertIn(self.A, msg)
         self.assertIn(self.a_branch, msg)
-        self.assertNotIn(["stack", "submit"], self.hosts.calls("gh"))
+        self.assertFalse(submitted(self.hosts.calls("gh")))
         self.assertIsNone(self.remote_sha(self.a_branch))
         self.assertEqual(self.task(self.B).status, "in-verify")
 
