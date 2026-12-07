@@ -69,10 +69,33 @@ Order, and what each step may run:
       `isMerged` is `true`. Otherwise `needs-person` naming the stack and
       the chain, and any `done` task's branch the record still lists as
       unmerged (a stale record). Exit 0 at c never leads to `init` or `add`.
-   f. Submit, in the task's worktree; the comparison from a; origin's
-      branch must still be at V; the pull request is looked up.
+   f. Submit, in the task's worktree (`stack_submit`, which returns the exit
+      code); the comparison from a, whatever that code; then the code. 0:
+      origin's branch must still be at V, and the pull request is looked up
+      (none: `host-error`). 9 (stacked pull requests aren't enabled on the
+      repository): the same check of origin, and if the branch has no pull
+      request of its own, `gh pr create` on the stack base with the title and
+      packet body, as chained stacking does; the result's `note` says why.
+      Any other code: `host-error` with the code and gh's message; nothing
+      is created or edited.
+   g. Bases (`_check_bases`): `gh pr view` for the pull request of each
+      `in-pr` ancestor (its `pr` field) and for the task's own. Each must
+      target `lifecycle.stack_base` for its task; any other base is
+      `needs-person` naming the pull request, the base found and the base
+      expected. Submit sets bases from the local stack record, which can be
+      stale, and a retarget moves no ref, so a cannot see it.
+   h. Title and body: `gh pr edit` sets the task's own pull request to
+      `<T-NNN>: <title>` and the packet body (cut with `fit`), unless
+      `gh pr create` at f just did. No other pull request is edited. A
+      failed edit keeps its code, and `pr` isn't saved.
    Nothing in b to e pushes: a failure there leaves only V (and the
    ancestors' commits) on origin, and a rerun starts again at c.
+   A native rerun: when stacking is native (and the native submit doesn't
+   rewrite), the task is `in-verify` and step 4 found the branch's own open
+   pull request, a to f are skipped: no `gh stack` command runs. g and h
+   run, then step 8. That is how an edit or a base check that failed is
+   retried. Chained stacking and GitLab record an existing pull request
+   without g or h.
 8. Write `pr` and save, then `lifecycle.advance(..., "in-pr")`. `pr` is saved
    first, so a refused advance still leaves the pull request recorded. If the
    branch moved during the run, that advance refuses `not-verified`: only V
@@ -179,6 +202,11 @@ def _run(repo, driver, task):
                        "YANF records only an open one. A person decides: reopen it, or record or open another",
                        code="needs-person", ref=ref)
     native = existing is None and check["stacking"] == "native"
+    # A native rerun: the branch's own pull request is open already (an earlier run's submit opened it,
+    # and the base check or the edit then failed). No submit; the bases are read and the title and body
+    # set before it is recorded. A host whose native submit rewrites (GitLab) keeps the plain record.
+    rerun = (existing is not None and check["stacking"] == "native" and not drv.native_submit.rewrites
+             and task.status == "in-verify")
 
     # 5. Never run a native command that rewrites branches.
     if native and drv.native_submit.rewrites:
@@ -201,15 +229,16 @@ def _run(repo, driver, task):
                        ref=ref)
 
     # 7. Record, submit or create.
-    truncated = False
+    truncated, note, edit = False, None, rerun
     if existing:
         url, created = existing["url"], False
     elif native:
-        _send_ancestors(repo, task, cwd, drv.native_submit.command, plan)
+        command = drv.native_submit.command
+        _send_ancestors(repo, task, cwd, command, plan)
         before = _remote_refs(cwd, ref)
         try:
             stacked = _stack(repo, drv, task)  # the driver in the task's worktree, its branch in the stack
-            stacked.run_native(stacked.native_submit)
+            submit = stacked.stack_submit()  # the exit code is read below, after the remote refs
         finally:
             # Runs on failure too: a submit that fails halfway may have pushed already, and `gh stack
             # init`/`add` are declared not to push. A moved ref wins over the failure that got here.
@@ -219,25 +248,45 @@ def _run(repo, driver, task):
                                f"push them: {', '.join(moved)}. "
                                f"YANF pushes only through its own guarded push, so a person checks these refs "
                                f"before {ref} goes further", code="needs-person", ref=ref)
+        if submit.code not in (0, _NOT_ENABLED):
+            raise YanfFail(f"`{command}` exited {submit.code}: {_said(submit)}. YANF created and edited no pull "
+                           f"request and recorded nothing. {_rerun(ref)}", code="host-error", ref=ref)
         if _remote_refs(cwd, ref).get(("origin", f"refs/heads/{branch}")) != sha:
             raise YanfFail(f"{branch} on origin is no longer at {sha[:12]}, the verified commit just pushed; a "
                            "person checks it", code="needs-person", ref=ref)
         found = _ours(drv.find_pr(branch))
-        if not found:
-            raise YanfFail(f"`{drv.native_submit.command}` ran but no pull request exists for {branch}",
-                           code="host-error", ref=ref)
-        url, created = found["url"], True
+        created, edit = True, True
+        if submit.code == _NOT_ENABLED:
+            note = (f"stacked pull requests aren't enabled on the repository (`{command}` exited "
+                    f"{_NOT_ENABLED}), so ")
+            if found:
+                note += "the pull request it had opened is kept as a chained pull request"
+            else:
+                title, body, truncated = _title_body(repo, task, drv)
+                url, edit = drv.create_pr(base, branch, title, body), False  # created with its title and body
+                note += f"a chained pull request was opened with `gh pr create` on {base}"
+        elif not found:
+            raise YanfFail(f"`{command}` ran but no pull request exists for {branch}", code="host-error", ref=ref)
+        if found:
+            url = found["url"]
     else:
-        body, truncated = fit(packet.pr_body(repo, task), ref, BODY_LIMIT,
-                              max_bytes=MAX_DESCRIPTION_BYTES if drv.name == "gitlab" else None)
-        url = drv.create_pr(base, branch, f"{ref}: {task.meta.get('title')}", body)
+        title, body, truncated = _title_body(repo, task, drv)
+        url = drv.create_pr(base, branch, title, body)
         created = True
 
-    # 8. Record, then advance.
     url = hostcli.strip_url_credentials(str(url or ""))
     if not _is_url(url):
         raise YanfFail(f"the host gave {hostcli.redact(url)!r} as the pull request URL, which isn't one; "
                        "nothing was recorded", code="host-error", ref=ref)
+    if native or rerun:
+        # Before anything is recorded: every stack pull request is where YANF expects it, and then
+        # the task's own (no other) gets its title and body, unless `gh pr create` just set them.
+        _check_bases(repo, drv, task, url)
+        if edit:
+            title, body, truncated = _title_body(repo, task, drv)
+            drv.edit_pr(url, title, body)
+
+    # 8. Record, then advance.
     task = repo.get(ref)
     task.meta["pr"] = url
     task.save()
@@ -246,8 +295,7 @@ def _run(repo, driver, task):
     side = []
     if task.status != "in-pr":
         task, side = lifecycle.advance(repo, ref, "in-pr")
-    note = None
-    if existing and existing.get("base") and existing["base"] != base:
+    if note is None and existing and existing.get("base") and existing["base"] != base:
         note = f"the existing pull request targets {existing['base']}, not {base}"
     return _result(task, url, created=created, base=base, stacking=check["stacking"], truncated=truncated,
                    note=note, side=side)
@@ -255,7 +303,8 @@ def _run(repo, driver, task):
 
 def _result(task, url, created, base, stacking, truncated, note=None, side=()):
     data = {"task": task.ref, "pr": url, "created": created, "reused": not created, "base": base,
-            "stacking": stacking, "status": task.status, "truncated": truncated, "side_effects": list(side)}
+            "stacking": stacking, "status": task.status, "truncated": truncated, "note": note,
+            "side_effects": list(side)}
 
     def render(r):
         verb = "opened" if created else "recorded"
@@ -295,9 +344,52 @@ def fit(body, ref, max_chars, max_bytes=None):
     return out.rstrip("\n") + note, True
 
 
+def _title_body(repo, task, drv):
+    """`(title, body, cut)` for the task's pull request, for create and for edit: `<T-NNN>: <title>` and
+    the packet body, cut with `fit` to the host's limit."""
+    body, cut = fit(packet.pr_body(repo, task), task.ref, BODY_LIMIT,
+                    max_bytes=MAX_DESCRIPTION_BYTES if drv.name == "gitlab" else None)
+    return f"{task.ref}: {task.meta.get('title')}", body, cut
+
+
 def _ours(pr):
     """A found pull request, if its head is known to be in this repository; else None."""
     return pr if pr and pr.get("cross_repo") is False else None
+
+
+# `gh stack submit` exit code (gh-stack v0.3.0): stacked pull requests aren't enabled on the repository.
+_NOT_ENABLED = 9
+
+
+def _check_bases(repo, drv, task, url):
+    """After submit, and on a native rerun: the pull request of each `in-pr` ancestor (its `pr` field,
+    bottom first) and the task's own (`url`) must target `lifecycle.stack_base` for its task. `gh stack
+    submit` sets the bases of existing pull requests from the local stack record, which can be stale
+    after a restack; a retarget moves no ref, so the remote-ref comparison can't see it. Any other base
+    is `needs-person`, raised before anything is edited or recorded. An ancestor with no `pr` recorded
+    has nothing to read and is skipped."""
+    ref = task.ref
+    for owner, pr in [*((a, a.meta.get("pr")) for a in reversed(_stack_ancestors(repo, task))), (task, url)]:
+        if not pr:
+            continue
+        expected = lifecycle.stack_base(owner, repo)
+        whose = "its pull request" if owner.ref == ref else f"{owner.ref}'s pull request"
+        try:
+            found = drv.view_pr(pr).get("base")
+        except YanfFail as e:
+            if e.code != "bad-pr":
+                raise
+            raise YanfFail(f"{whose}, recorded as {hostcli.redact(str(pr))!r}, isn't a pull request URL, so its "
+                           f"base can't be read; nothing was edited or recorded for {ref}. A person corrects "
+                           f"{owner.ref}'s `pr`", code="needs-person", ref=ref) from e
+        if found != expected:
+            raise YanfFail(f"{whose}, {hostcli.redact(str(pr))}, targets {found or 'no branch YANF could read'}, and "
+                           f"YANF expected {expected} ({owner.ref}'s stack base). `gh stack submit` sets pull "
+                           "request bases from the local stack record, which may be stale. YANF edited no pull "
+                           f"request and recorded nothing; {ref} stays in-verify. A person retargets the pull "
+                           f"request to {expected} (or corrects the tasks), then reruns `yanf forge open {ref}`: "
+                           "with the task's pull request open, the rerun doesn't submit again",
+                           code="needs-person", ref=ref)
 
 
 def _stack_ancestors(repo, task):
