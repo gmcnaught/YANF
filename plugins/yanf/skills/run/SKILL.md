@@ -52,24 +52,35 @@ which can unblock builds. With a ref argument, check only that ref; with
    - `restack-conflict`: the conflicted files, the branch, and the inbox
      item's action (resolve the merge on the branch, commit, then
      `yanf forge restack <parent>`).
-   - `needs-person`: the message as is. It names the command (for example
-     `gh stack sync`, which rewrites branches) or what to check. Don't run
-     it yourself.
+   - `needs-person`: the message as is. It names what to check (for example
+     a dependent's branch that has diverged from origin, or a pull request
+     on an unexpected base) or, on GitLab with native stacking, the command
+     `glab stack sync`. Don't run it yourself.
    - anything else (`not-merged`, `dirty`, `push-rejected`, `git`…): the
      message.
-4. `restack-conflict` items already in `yanf inbox` wait on the person the
-   same way; show their action, don't restack for them.
+4. `restack-conflict` and `open-failed` items already in `yanf inbox` wait
+   on the person the same way; show their action, and don't run
+   `yanf forge restack` or `yanf forge open` for them. While a task has an
+   `open-failed` item, `yanf next` offers no ship action for it; rerun
+   `yanf forge open <ref>` only when the person says the cause is fixed.
+
+On GitHub, restack runs the same way with or without native stacking; it
+never runs `gh stack sync`.
 
 **Push reach.** Your `Bash(yanf *)` permission lets these run without a
 prompt:
 - `yanf forge restack` pushes merge commits to other tasks' branches (the
   dependents of the merged task), retargets their pull requests, and moves
   the merged task to `done`.
-- `yanf forge open` pushes the task's branch. With native stacking it also
-  pushes the branches of the in-pr tasks below it in the stack, then runs
-  `gh stack submit`, which can push from inside `gh`. YANF only detects such
-  a push afterwards (by comparing the remote's refs, as `needs-person`); it
-  can't prevent it.
+- `yanf forge open` pushes the task's branch. With native stacking on
+  GitHub it also pushes the branches of the in-pr tasks below it in the
+  stack, puts the branch into a `gh stack`, then runs
+  `gh stack submit --auto --open`. Submit pushes every branch of the stack
+  with `--force-with-lease` from inside `gh`; YANF has already pushed the
+  same commits, so that push changes nothing, and YANF compares the remote's
+  refs afterwards (`needs-person` if any moved). It detects such a change;
+  it can't prevent it. `--open` also marks every pull request in the stack
+  ready for review, an ancestor's draft included.
 
 YANF's own pushes are never forced and never go to the base branch, and
 restack only merges, aborting without pushing on a conflict. Run restack only
@@ -133,8 +144,8 @@ Print the packet as it is. Then tell the user the exact command to run in
 their own terminal (`yanf gate approve <ref>`), or that the PR is ready to
 merge (the next run restacks after it merges).
 
-**Restack conflicts and `needs-person`.** No packet: say what stopped, where,
-and the person's command, in two or three lines. For example:
+**Restack conflicts, failed opens and `needs-person`.** No packet: say what
+stopped, where, and the person's command, in two or three lines. For example:
 
 ```
 T-012 needs you: restack conflict in src/a.py
