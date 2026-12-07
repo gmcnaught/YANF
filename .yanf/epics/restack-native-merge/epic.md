@@ -2,9 +2,9 @@
 name: restack-native-merge
 title: Restack after a native stack merges; merge by API is gated
 prd: restack-native-merge
-status: open
+status: in-progress
 created: 2026-12-07T20:26:03Z
-updated: 2026-12-07T20:26:03Z
+updated: 2026-12-07T20:31:34Z
 tracker_ref:
 ---
 
