@@ -1,12 +1,14 @@
 ---
 name: restack-native-merge
 title: Restack after a native stack merges; merge by API is gated
-status: in-review
+status: approved
 created: 2026-12-07T20:16:11Z
-updated: 2026-12-07T20:21:04Z
-approved_by:
-approved_at:
+updated: 2026-12-07T20:24:39Z
+approved_by: gmcnaught
+approved_at: 2026-12-07T20:24:39Z
 intake: I-030
+approved_via: chat
+approved_quote: "approved, plan the epic"
 ---
 
 # PRD: Restack after a native stack merges; merge by API is gated

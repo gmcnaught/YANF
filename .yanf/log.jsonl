@@ -497,3 +497,9 @@
 {"ts": "2026-12-07T20:16:11Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-031", "frm": "triaged", "to": "promoted", "why": "prd/restack-native-merge"}
 {"ts": "2026-12-07T20:16:11Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-032", "frm": "triaged", "to": "promoted", "why": "prd/restack-native-merge"}
 {"ts": "2026-12-07T20:21:04Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/restack-native-merge", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-07T20:24:39Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/restack-native-merge", "by": "gmcnaught", "via": "chat", "quote": "approved, plan the epic"}
+{"ts": "2026-12-07T20:26:03Z", "actor": "Grant McNaught", "event": "new", "ref": "epic/restack-native-merge", "type": "epic"}
+{"ts": "2026-12-07T20:26:11Z", "actor": "Grant McNaught", "event": "new", "ref": "T-044", "type": "task"}
+{"ts": "2026-12-07T20:26:15Z", "actor": "Grant McNaught", "event": "new", "ref": "T-045", "type": "task"}
+{"ts": "2026-12-07T20:26:15Z", "actor": "Grant McNaught", "event": "new", "ref": "T-046", "type": "task"}
+{"ts": "2026-12-07T20:26:19Z", "actor": "Grant McNaught", "event": "new", "ref": "T-047", "type": "task"}
