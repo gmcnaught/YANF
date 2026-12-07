@@ -402,3 +402,113 @@
 {"ts": "2026-12-04T04:23:16Z", "actor": "Claude", "event": "advance", "ref": "T-032", "frm": "in-pr", "to": "done", "why": "merged; serial suite 694 OK in 80.6s, yanf check through the runner PASS in 24.5s"}
 {"ts": "2026-12-04T04:23:16Z", "actor": "Claude", "event": "advance", "ref": "epic/test-suite-speed", "frm": "in-progress", "to": "done", "why": "rollup from T-032"}
 {"ts": "2026-12-04T04:23:25Z", "actor": "Claude", "event": "advance", "ref": "prd/test-suite-speed", "frm": "approved", "to": "done", "why": "epic test-suite-speed done: yanf check 24-34s through the runner (R1 <=60s), serial 80.6s (<=80s on this machine), ledger 0 findings, CI green"}
+{"ts": "2026-12-04T16:10:19Z", "actor": "Claude", "event": "advance", "ref": "prd/release-ci", "frm": "approved", "to": "done", "why": "first run on main (47372030097) published v0.3.0 on merge commit 24afe8b2 with notes matching the changelog; manual re-run (47372841701) skipped test and publish; owner confirmation in chat (\"rerun release\")"}
+{"ts": "2026-12-06T21:23:43Z", "actor": "Claude", "event": "new", "ref": "I-026", "type": "intake"}
+{"ts": "2026-12-06T21:23:43Z", "actor": "Claude", "event": "new", "ref": "I-027", "type": "intake"}
+{"ts": "2026-12-06T21:26:13Z", "actor": "Claude", "event": "advance", "ref": "I-026", "frm": "new", "to": "triaged", "why": "M3 owner check found it; owner: fix I-026 I-027"}
+{"ts": "2026-12-06T21:26:13Z", "actor": "Claude", "event": "advance", "ref": "I-027", "frm": "new", "to": "triaged", "why": "M3 owner check found it; owner: fix I-026 I-027"}
+{"ts": "2026-12-06T21:26:13Z", "actor": "Claude", "event": "new", "ref": "prd/forge-open-fixes", "type": "prd"}
+{"ts": "2026-12-06T21:26:45Z", "actor": "Claude", "event": "advance", "ref": "prd/forge-open-fixes", "frm": "draft", "to": "in-review", "why": "drafted from I-026 and I-027 after the M3 owner check"}
+{"ts": "2026-12-06T21:26:46Z", "actor": "Claude", "event": "advance", "ref": "I-027", "frm": "triaged", "to": "promoted", "why": "covered by prd/forge-open-fixes (R5-R7)"}
+{"ts": "2026-12-06T21:26:49Z", "actor": "Claude", "event": "advance", "ref": "I-026", "frm": "triaged", "to": "promoted", "why": "covered by prd/forge-open-fixes (R1-R4)"}
+{"ts": "2026-12-06T23:51:49Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/forge-open-fixes", "by": "gmcnaught", "via": "chat", "quote": "yanf gate approve"}
+{"ts": "2026-12-06T23:56:19Z", "actor": "Grant McNaught", "event": "new", "ref": "epic/forge-open-fixes", "type": "epic"}
+{"ts": "2026-12-07T00:00:03Z", "actor": "Grant McNaught", "event": "new", "ref": "T-037", "type": "task"}
+{"ts": "2026-12-07T00:00:04Z", "actor": "Grant McNaught", "event": "new", "ref": "T-038", "type": "task"}
+{"ts": "2026-12-07T00:00:04Z", "actor": "Grant McNaught", "event": "new", "ref": "T-039", "type": "task"}
+{"ts": "2026-12-07T00:00:04Z", "actor": "Grant McNaught", "event": "new", "ref": "T-040", "type": "task"}
+{"ts": "2026-12-07T00:00:10Z", "actor": "Grant McNaught", "event": "new", "ref": "T-041", "type": "task"}
+{"ts": "2026-12-07T00:00:10Z", "actor": "Grant McNaught", "event": "new", "ref": "T-042", "type": "task"}
+{"ts": "2026-12-07T00:00:11Z", "actor": "Grant McNaught", "event": "new", "ref": "T-043", "type": "task"}
+{"ts": "2026-12-07T00:16:10Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-038", "by": "gmcnaught", "via": "chat", "quote": "yanf gate approve"}
+{"ts": "2026-12-07T00:16:13Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-039", "by": "gmcnaught", "via": "chat", "quote": "yanf gate approve"}
+{"ts": "2026-12-07T00:16:14Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-040", "by": "gmcnaught", "via": "chat", "quote": "yanf gate approve"}
+{"ts": "2026-12-07T00:16:15Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-041", "by": "gmcnaught", "via": "chat", "quote": "yanf gate approve"}
+{"ts": "2026-12-07T00:16:16Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-042", "by": "gmcnaught", "via": "chat", "quote": "yanf gate approve"}
+{"ts": "2026-12-07T00:16:22Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-037", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-07T00:16:22Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/forge-open-fixes", "frm": "open", "to": "in-progress", "why": "rollup from T-037"}
+{"ts": "2026-12-07T00:16:22Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-039", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-07T00:16:22Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-040", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-07T00:27:08Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-040", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-07T00:27:44Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-039", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-07T00:34:54Z", "actor": "Grant McNaught", "event": "review", "ref": "T-040", "result": "FAIL"}
+{"ts": "2026-12-07T00:34:54Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-040", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
+{"ts": "2026-12-07T00:35:10Z", "actor": "Grant McNaught", "event": "review", "ref": "T-039", "result": "PASS"}
+{"ts": "2026-12-07T00:37:50Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-040", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-07T00:40:45Z", "actor": "Grant McNaught", "event": "review", "ref": "T-040", "result": "PASS"}
+{"ts": "2026-12-07T00:43:21Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-037", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-07T00:50:43Z", "actor": "Grant McNaught", "event": "review", "ref": "T-037", "result": "PASS"}
+{"ts": "2026-12-07T00:51:10Z", "actor": "Grant McNaught", "event": "new", "ref": "I-028", "type": "intake"}
+{"ts": "2026-12-07T00:51:10Z", "actor": "Grant McNaught", "event": "new", "ref": "I-029", "type": "intake"}
+{"ts": "2026-12-07T01:06:27Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-037", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-07T01:06:32Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-037", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-07T01:06:33Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-039", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-07T01:06:33Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-039", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-07T01:06:34Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-040", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-07T01:06:34Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-040", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-07T01:06:50Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-038", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-07T01:15:19Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-038", "frm": "in-progress", "to": "blocked", "why": "Check fails on one assertion outside scope: tests/test_forge_restack.py:850 (added by T-040) asserts GitHubDriver.native_restack.as_dict() is exactly {command, argv, rewrites}; T-038 requires pushes and note in as_dict. Need tests/test_forge_restack.py added to scope to update that expected dict (2 lines). Everything else is built and committed (168301c, e9bbda3); see updates/T-038/progress.md"}
+{"ts": "2026-12-07T01:15:40Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-038", "frm": "blocked", "to": "in-progress", "why": "scope widened by one assertion in tests/test_forge_restack.py"}
+{"ts": "2026-12-07T01:17:01Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-038", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-07T01:25:01Z", "actor": "Grant McNaught", "event": "review", "ref": "T-038", "result": "FAIL"}
+{"ts": "2026-12-07T01:25:01Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-038", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
+{"ts": "2026-12-07T01:26:52Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-038", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-07T01:29:11Z", "actor": "Grant McNaught", "event": "review", "ref": "T-038", "result": "PASS"}
+{"ts": "2026-12-07T01:45:37Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-038", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-07T01:45:40Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-038", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-07T01:45:45Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-041", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-07T02:10:38Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-041", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-07T02:18:50Z", "actor": "Grant McNaught", "event": "review", "ref": "T-041", "result": "FAIL"}
+{"ts": "2026-12-07T02:18:50Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-041", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
+{"ts": "2026-12-07T02:27:53Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-041", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-07T02:32:36Z", "actor": "Grant McNaught", "event": "review", "ref": "T-041", "result": "PASS"}
+{"ts": "2026-12-07T03:39:31Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-041", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-07T03:39:31Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-041", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-07T03:39:35Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-042", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-07T03:50:59Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-042", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-07T04:04:46Z", "actor": "Grant McNaught", "event": "review", "ref": "T-042", "result": "FAIL"}
+{"ts": "2026-12-07T04:04:46Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-042", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
+{"ts": "2026-12-07T04:11:43Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-042", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-07T04:19:49Z", "actor": "Grant McNaught", "event": "review", "ref": "T-042", "result": "PASS"}
+{"ts": "2026-12-07T04:21:41Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-042", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-07T04:21:41Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-042", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-07T04:21:46Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-043", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-07T04:27:45Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-043", "frm": "in-progress", "to": "blocked", "why": "A hook denies edits to .yanf/prds/m3-trackers-forges.md in the task worktree (\"This worktree's .yanf/ is a stale copy\"), so item 3 and acceptance criterion 4 (the M3 PRD wording, R12) are not done. The other four scope files are committed at a48fda4 and yanf check passes. The PRD body has to be edited in the control checkout by a person or by a route the hook allows."}
+{"ts": "2026-12-07T04:28:28Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-043", "frm": "blocked", "to": "in-progress", "why": "M3 PRD body corrected in the control checkout, where lifecycle state lives"}
+{"ts": "2026-12-07T04:30:04Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-043", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-07T04:36:25Z", "actor": "Grant McNaught", "event": "review", "ref": "T-043", "result": "PASS"}
+{"ts": "2026-12-07T13:41:57Z", "actor": "Grant McNaught", "event": "risk-set", "ref": "T-043", "before": {"impact": "medium", "likelihood": "medium", "risk": "medium"}, "after": {"impact": "high", "likelihood": "medium", "risk": "high"}, "why": "the task branch is compared against main, so its diff includes the engine files merged by T-037..T-042 (lifecycle.py among them), which carry a high impact floor; T-043's own change is prose in docs and two skills"}
+{"ts": "2026-12-07T14:15:36Z", "actor": "Grant McNaught", "event": "new", "ref": "I-030", "type": "intake"}
+{"ts": "2026-12-07T14:15:36Z", "actor": "Grant McNaught", "event": "new", "ref": "I-031", "type": "intake"}
+{"ts": "2026-12-07T14:15:36Z", "actor": "Grant McNaught", "event": "new", "ref": "I-032", "type": "intake"}
+{"ts": "2026-12-07T19:55:09Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-043", "by": "gmcnaught", "via": "chat", "quote": "yanf gate approve T-043"}
+{"ts": "2026-12-07T19:55:12Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-043", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-07T19:55:12Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-043", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-07T19:55:12Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/forge-open-fixes", "frm": "in-progress", "to": "done", "why": "rollup from T-043"}
+{"ts": "2026-12-07T20:16:07Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-011", "frm": "triaged", "to": "rejected", "why": "accepted residual (owner, chat 2026-12-07): cannot put code on main; the Protect Main ruleset is the control"}
+{"ts": "2026-12-07T20:16:07Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-012", "frm": "triaged", "to": "rejected", "why": "accepted residual (owner, chat 2026-12-07): cannot put code on main; the Protect Main ruleset is the control"}
+{"ts": "2026-12-07T20:16:07Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-015", "frm": "triaged", "to": "rejected", "why": "accepted residual (owner, chat 2026-12-07): cannot put code on main; the Protect Main ruleset is the control"}
+{"ts": "2026-12-07T20:16:07Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-016", "frm": "triaged", "to": "rejected", "why": "accepted residual (owner, chat 2026-12-07): cannot put code on main; the Protect Main ruleset is the control"}
+{"ts": "2026-12-07T20:16:07Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-030", "frm": "new", "to": "triaged", "why": "owner, chat 2026-12-07: fix; on the normal path for native stacks"}
+{"ts": "2026-12-07T20:16:07Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-031", "frm": "new", "to": "triaged", "why": "owner, chat 2026-12-07: fix; on the normal path for native stacks"}
+{"ts": "2026-12-07T20:16:07Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-032", "frm": "new", "to": "triaged", "why": "owner, chat 2026-12-07: fix; on the normal path for native stacks"}
+{"ts": "2026-12-07T20:16:11Z", "actor": "Grant McNaught", "event": "new", "ref": "prd/restack-native-merge", "type": "prd"}
+{"ts": "2026-12-07T20:16:11Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-030", "frm": "triaged", "to": "promoted", "why": "prd/restack-native-merge"}
+{"ts": "2026-12-07T20:16:11Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-031", "frm": "triaged", "to": "promoted", "why": "prd/restack-native-merge"}
+{"ts": "2026-12-07T20:16:11Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-032", "frm": "triaged", "to": "promoted", "why": "prd/restack-native-merge"}
+{"ts": "2026-12-07T20:21:04Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/restack-native-merge", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-07T20:24:39Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/restack-native-merge", "by": "gmcnaught", "via": "chat", "quote": "approved, plan the epic"}
+{"ts": "2026-12-07T20:26:03Z", "actor": "Grant McNaught", "event": "new", "ref": "epic/restack-native-merge", "type": "epic"}
+{"ts": "2026-12-07T20:26:11Z", "actor": "Grant McNaught", "event": "new", "ref": "T-044", "type": "task"}
+{"ts": "2026-12-07T20:26:15Z", "actor": "Grant McNaught", "event": "new", "ref": "T-045", "type": "task"}
+{"ts": "2026-12-07T20:26:15Z", "actor": "Grant McNaught", "event": "new", "ref": "T-046", "type": "task"}
+{"ts": "2026-12-07T20:26:19Z", "actor": "Grant McNaught", "event": "new", "ref": "T-047", "type": "task"}
+{"ts": "2026-12-07T20:31:34Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-046", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-07T20:31:34Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/restack-native-merge", "frm": "open", "to": "in-progress", "why": "rollup from T-046"}
+{"ts": "2026-12-07T20:39:01Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-046", "frm": "in-progress", "to": "blocked", "why": "Code and tests done (commit 54dab24; 4 hook test modules pass, 73 tests). yanf check fails only on I-028: 4 tests in tests/test_e2e_fixture.py and tests/test_helpers_templates.py compare /var/folders with /private/var/folders; they fail on the unmodified base too and are outside this task's scope. Needs I-028 fixed or a check run where TMPDIR is not a symlink."}
+{"ts": "2026-12-07T20:40:21Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-046", "frm": "blocked", "to": "in-progress", "why": "check passes with a symlink-free TMPDIR; the failures were I-028, outside this task"}
+{"ts": "2026-12-07T20:41:21Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-046", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-07T20:44:51Z", "actor": "Grant McNaught", "event": "review", "ref": "T-046", "result": "PASS"}
+{"ts": "2026-12-07T20:45:17Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-046", "pr": "https://github.com/gmcnaught/YANF/pull/3", "created": true}
+{"ts": "2026-12-07T20:45:17Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-046", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-07T20:45:20Z", "actor": "Grant McNaught", "event": "new", "ref": "I-033", "type": "intake"}

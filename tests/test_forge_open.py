@@ -29,11 +29,19 @@ SENTINEL = doubles.SENTINEL
 GH_PR = "https://github.com/acme/app/pull/12"
 GL_MR = "https://gitlab.com/acme/app/-/merge_requests/12"
 FORK_PR = "https://github.com/acme/app/pull/40"
+PR_A = "https://github.com/acme/app/pull/11"  # the ancestor's pull request
 
 
 def gh_pr(state="OPEN", url=GH_PR, number=12, cross=False, owner="acme"):
     return {"url": url, "number": number, "state": state, "isCrossRepository": cross,
             "headRepositoryOwner": {"login": owner}, "headRepository": {"name": "app"}}
+
+
+def gh_view(base, url=GH_PR, state="OPEN"):
+    """What `gh pr view <url> --json …` prints for a pull request of this repository targeting `base`."""
+    return json.dumps({"url": url, "state": state, "baseRefName": base, "reviewDecision": "",
+                       "statusCheckRollup": [], "mergedAt": None, "isCrossRepository": False,
+                       "headRepositoryOwner": {"login": "acme"}, "headRepository": {"name": "app"}})
 
 
 READ_ONLY_GIT = {"diff", "status", "rev-parse", "symbolic-ref", "merge-base", "ls-files"}
@@ -45,6 +53,27 @@ class RecordingClock:
 
     def sleep(self, seconds):
         self.sleeps.append(seconds)
+
+
+def submitted(calls):
+    """Did `gh stack submit` run? `calls` is `hosts.calls("gh")`.
+
+    By prefix, never by exact argv: with an exact match, a changed flag would make every
+    "submit didn't run" assertion pass whether or not it ran."""
+    return any(c[:2] == ["stack", "submit"] for c in calls)
+
+
+def stack_json(trunk, *branches):
+    """What `gh stack view --json` prints (gh-stack v0.3.0) for a stack on `trunk`, bottom first.
+
+    A branch is a name, or a dict with `name` and any field to set or leave out (`isMerged`)."""
+    out, below = [], trunk
+    for b in branches:
+        entry = {"name": b, "isMerged": False} if isinstance(b, str) else dict(b)
+        entry = {"base": below, "isCurrent": False, "isQueued": False, "needsRebase": False, **entry}
+        out.append(entry)
+        below = entry["name"]
+    return json.dumps({"trunk": trunk, "currentBranch": below, "branches": out})
 
 
 def run_git(*args, cwd):
@@ -245,13 +274,34 @@ class OpenProject(ProjectTest):
         self.hosts.script("gh", ["pr", "list"], stdout="[]")
         self.hosts.script("gh", ["pr", "create"], stdout=f"Creating pull request\n{GH_PR}\n")
 
-    def capture_body(self):
-        """Read the --body-file gh gets, before the driver deletes it."""
+    def pr_view(self, base, url=GH_PR):
+        """`gh pr view <url>` answers with an open pull request targeting `base`."""
+        self.hosts.script("gh", ["pr", "view", url], stdout=gh_view(base, url))
+
+    def pr_lookup(self, branch, url=None, base="main"):
+        """`gh pr list --head <branch>` answers with the open pull request `url`, which targets `base`
+        (`url` None: with none). For an ancestor's branch: the task's own lookup keeps the shorter
+        `gh pr list` prefix and its own sequence of answers."""
+        found = [gh_pr("OPEN", url=url, number=int(url.rsplit("/", 1)[1]))] if url else []
+        self.hosts.script("gh", ["pr", "list", "--head", branch], stdout=json.dumps(found))
+        if url:
+            self.pr_view(base, url)
+
+    def lookups(self, branch):
+        """The `gh pr list --head <branch>` calls."""
+        return [c for c in self.hosts.calls("gh") if c[:4] == ["pr", "list", "--head", branch]]
+
+    def pr_calls(self, verb):
+        """The `gh pr <verb>` calls, in order."""
+        return [c for c in self.hosts.calls("gh") if c[:2] == ["pr", verb]]
+
+    def capture_body(self, verb="create"):
+        """Read the --body-file `gh pr <verb>` gets, before the driver deletes it."""
         seen = []
         real = hostcli.run
 
         def spy(argv, cwd=None, clock=None):
-            if list(argv[:3]) == ["gh", "pr", "create"]:
+            if list(argv[:3]) == ["gh", "pr", verb]:
                 seen.append(Path(argv[argv.index("--body-file") + 1]).read_text(encoding="utf-8"))
             return real(argv, cwd=cwd, clock=clock)
 
@@ -606,22 +656,43 @@ class NativeGitHubTest(OpenProject):
         self.hosts.script("gh", ["pr", "list"], [
             {"stdout": "[]"}, {"stdout": json.dumps([gh_pr("OPEN")])}])
         self.hosts.script("gh", ["stack", "submit"], stdout="submitted\n")
+        # T-041: open reads the stack before it submits. Here the branch is already in the expected
+        # stack (main <- A <- B), so these tests still reach submit; test_forge_open_stack.py has the rest.
+        self.hosts.script("gh", ["stack", "view"], stdout=stack_json("main", self.a_branch, self.branch))
+        # T-042: after submit, open reads the pull request's base and sets its title and body.
+        # The template's ancestor A is `in-pr` with no `pr` recorded: its pull request is looked up.
+        self.pr_view(self.a_branch)
+        self.pr_lookup(self.a_branch, PR_A)
+        self.hosts.script("gh", ["pr", "edit"], stdout="")
 
     def bare_git(self, *args):
         return subprocess.run(["git", "-c", "user.name=T", "-c", "user.email=t@example.com", *args],
                               cwd=self.bare, check=True, capture_output=True, text=True).stdout.strip()
 
     def with_submit(self, effect):
-        """Run `effect()` inside the native submit (after the doubles answer it)."""
-        real = GitHubDriver.run_native
+        """Run `effect(r)` inside the native submit (after the doubles answer it). Returns a list that
+        gets submit's exit code each time the effect ran: a test asserts on it, so an effect that never
+        fired (submit moved to another driver method) fails the test instead of passing it."""
+        real, ran = GitHubDriver.stack_submit, []
 
-        def run_native(drv, command):
-            r = real(drv, command)
+        def stack_submit(drv):
+            r = real(drv)
+            ran.append(r.code)
             return effect(r)
 
-        p = mock.patch.object(GitHubDriver, "run_native", run_native)
+        p = mock.patch.object(GitHubDriver, "stack_submit", stack_submit)
         p.start()
         self.addCleanup(p.stop)
+        return ran
+
+    def assert_submit_effect_ran(self, ran, code=0):
+        self.assertEqual(ran, [code])  # the effect ran, once, inside the one submit
+        self.assertEqual(len([c for c in self.hosts.calls("gh") if submitted([c])]), 1)
+
+    def assert_nothing_written_to_the_host(self):
+        self.assertEqual(self.pr_calls("create") + self.pr_calls("edit"), [])
+        self.assertIsNone(self.task(self.B).meta.get("pr"))
+        self.assertEqual(self.task(self.B).status, "in-verify")
 
     def push_index(self, branch):
         ref = f"refs/heads/{branch}"
@@ -634,10 +705,13 @@ class NativeGitHubTest(OpenProject):
         data = self.ok("forge", "open", self.B)
         self.assertEqual((data["pr"], data["created"], data["stacking"]), (GH_PR, True, "native"))
         gh = self.hosts.calls("gh")
-        self.assertIn(["stack", "submit"], gh)
+        self.assertTrue(submitted(gh))
+        # The one place the whole argv is pinned, and with it every `gh stack` command an open runs.
+        self.assertEqual([c for c in gh if c[0] == "stack" and c != ["stack", "--help"]],
+                         [["stack", "view", "--json"], ["stack", "submit", "--auto", "--open"]])
         self.assertFalse([c for c in gh if c[:2] == ["pr", "create"]])
         seq = self.all_calls()
-        submit_at = seq.index(["gh", "stack", "submit"])
+        submit_at = next(i for i, c in enumerate(seq) if c[0] == "gh" and submitted([c[1:]]))
         self.assertLess(self.push_index(self.branch), submit_at)
         self.assertLess(self.push_index(self.a_branch), submit_at)  # the unpushed ancestor, through hostcli.push
         self.assertEqual(self.remote_sha(self.a_branch), self.local_sha(self.a_branch))
@@ -655,7 +729,7 @@ class NativeGitHubTest(OpenProject):
         msg = res["errors"][0]["message"]
         self.assertIn(self.a_branch, msg)
         self.assertIn("did not run", msg)
-        self.assertNotIn(["stack", "submit"], self.hosts.calls("gh"))
+        self.assertFalse(submitted(self.hosts.calls("gh")))
         self.assertEqual(self.remote_sha(self.a_branch), other)  # nothing forced
         self.assertEqual(self.task(self.B).status, "in-verify")
 
@@ -665,21 +739,41 @@ class NativeGitHubTest(OpenProject):
         t.save()
         res = self.fails("forge", "open", self.B, code=1, error="needs-person")
         self.assertIn("main", res["errors"][0]["message"])
-        self.assertNotIn(["stack", "submit"], self.hosts.calls("gh"))
+        self.assertFalse(submitted(self.hosts.calls("gh")))
 
-    def test_remote_sha_changed_by_submit_needs_a_person(self):
+    def remote_sha_changed_by_submit(self, code):
+        """Submit resets the task's branch on origin, then exits `code`: the moved ref wins, whatever the
+        exit code, before any `gh pr create` or `gh pr edit`."""
         base = self.local_sha("main")
+        if code:
+            self.hosts.script("gh", ["stack", "submit"], code=code, stderr=f"gh stack: exit {code}\n")
+        self.hosts.script("gh", ["pr", "create"], stdout=f"{GH_PR}\n")  # so a create that ran would show
 
         def effect(r):
             subprocess.run(["git", "update-ref", f"refs/heads/{self.branch}", base], cwd=self.bare, check=True)
             return r
 
-        self.with_submit(effect)
+        ran = self.with_submit(effect)
         res = self.fails("forge", "open", self.B, code=1, error="needs-person")
         self.assertIn(f"origin refs/heads/{self.branch}", res["errors"][0]["message"])
         self.assertNotIn("declaration", res["errors"][0]["message"])
         self.assertEqual(self.task(self.B).status, "in-verify")
         self.assertIsNone(self.task(self.B).meta.get("pr"))
+        self.assertEqual(self.remote_sha(self.branch), base)  # the effect did move it
+        note = json.loads(lifecycle.open_note_path(self.task(self.B)).read_text(encoding="utf-8"))
+        self.assertEqual(note["code"], "needs-person")  # it reaches the inbox
+        self.assertIn(f"origin refs/heads/{self.branch}", note["message"])
+        self.assert_submit_effect_ran(ran, code)
+        self.assert_nothing_written_to_the_host()
+
+    def test_remote_sha_changed_by_submit_needs_a_person(self):
+        self.remote_sha_changed_by_submit(0)
+
+    def test_remote_sha_changed_by_submit_exiting_9_needs_a_person(self):
+        self.remote_sha_changed_by_submit(9)
+
+    def test_remote_sha_changed_by_submit_exiting_4_needs_a_person(self):
+        self.remote_sha_changed_by_submit(4)
 
     def test_other_ref_moved_by_submit_needs_a_person(self):
         sha = self.local_sha(self.branch)
@@ -689,10 +783,12 @@ class NativeGitHubTest(OpenProject):
             subprocess.run(["git", "update-ref", "refs/tags/v9", sha], cwd=self.bare, check=True)
             return r
 
-        self.with_submit(effect)
+        ran = self.with_submit(effect)
         msg = self.fails("forge", "open", self.B, code=1, error="needs-person")["errors"][0]["message"]
         self.assertIn("origin refs/heads/main", msg)
         self.assertIn("origin refs/tags/v9", msg)
+        self.assert_submit_effect_ran(ran)
+        self.assert_nothing_written_to_the_host()
 
     def test_submit_that_fails_after_a_partial_push(self):
         def effect(r):
@@ -700,16 +796,20 @@ class NativeGitHubTest(OpenProject):
                            cwd=self.bare, check=True)
             raise YanfFail("`gh stack submit` failed: half done", code="host-error")
 
-        self.with_submit(effect)
+        ran = self.with_submit(effect)
         msg = self.fails("forge", "open", self.B, code=1, error="needs-person")["errors"][0]["message"]
         self.assertIn("origin refs/heads/yanf/login/stray", msg)
         self.assertIsNone(self.task(self.B).meta.get("pr"))
+        self.assert_submit_effect_ran(ran)
+        self.assert_nothing_written_to_the_host()
 
     def test_submit_that_fails_cleanly_reports_its_error(self):
         self.hosts.script("gh", ["stack", "submit"], code=1, stderr="stack broke\n")
         res = self.fails("forge", "open", self.B, code=1, error="host-error")
         self.assertIn("stack broke", res["errors"][0]["message"])
+        self.assertIn("exited 1", res["errors"][0]["message"])
         self.assertEqual(self.task(self.B).status, "in-verify")
+        self.assert_nothing_written_to_the_host()
 
     def test_every_remote_is_watched(self):
         other = self.tmp.parent / (self.tmp.name + "-mirror.git")
@@ -722,14 +822,20 @@ class NativeGitHubTest(OpenProject):
                            check=True)
             return r
 
-        self.with_submit(effect)
+        ran = self.with_submit(effect)
         msg = self.fails("forge", "open", self.B, code=1, error="needs-person")["errors"][0]["message"]
         self.assertIn("mirror refs/heads/main", msg)
+        self.assert_submit_effect_ran(ran)
+        self.assert_nothing_written_to_the_host()
 
     def test_existing_pr_skips_submit(self):
         self.hosts.script("gh", ["pr", "list"], stdout=json.dumps([gh_pr("OPEN")]))
         self.assertEqual(self.ok("forge", "open", self.B)["reused"], True)
-        self.assertNotIn(["stack", "submit"], self.hosts.calls("gh"))
+        self.assertFalse(submitted(self.hosts.calls("gh")))
+        # T-042: the native rerun reads its base and sets its title and body before recording it.
+        self.assertEqual([c[2] for c in self.pr_calls("view")], [PR_A, GH_PR])  # the ancestor's, looked up
+        self.assertEqual([c[:4] for c in self.pr_calls("edit")], [["pr", "edit", GH_PR, f"--title={self.B}: B"]])
+        self.assertEqual(self.task(self.B).status, "in-pr")
 
 
     # -- T-021: the task's sha, and each ancestor verified or already on origin
@@ -754,12 +860,14 @@ class NativeGitHubTest(OpenProject):
             moved.append(self.commit_in_worktree())
             return r
 
-        self.with_submit(effect)
+        ran = self.with_submit(effect)
         res = self.fails("forge", "open", self.B, code=1, error="not-verified")  # the final advance refuses
         self.assertIn(moved[0], res["errors"][0]["message"])
         self.assertEqual(self.remote_sha(self.branch), v)
         task = self.task(self.B)
         self.assertEqual((task.meta.get("pr"), task.status), (GH_PR, "in-verify"))
+        self.assertEqual(len(moved), 1)
+        self.assert_submit_effect_ran(ran)
 
     def test_origin_moved_off_the_verified_sha_outside_submit_needs_a_person(self):
         real = forge_open._send_ancestors
@@ -780,7 +888,7 @@ class NativeGitHubTest(OpenProject):
         msg = res["errors"][0]["message"]
         for part in (self.A, self.a_branch, *shas):
             self.assertIn(part, msg)
-        self.assertNotIn(["stack", "submit"], self.hosts.calls("gh"))
+        self.assertFalse(submitted(self.hosts.calls("gh")))
         self.assertEqual(self.pushes(), [])  # checked before any push: the task's own branch isn't sent either
         self.assertIsNone(self.remote_sha(self.branch))
         self.assertIsNone(self.task(self.B).meta.get("pr"))
@@ -808,7 +916,7 @@ class NativeGitHubTest(OpenProject):
         self.bare_fetch(la, self.a_branch)
         data = self.ok("forge", "open", self.B)
         self.assertEqual(data["pr"], GH_PR)
-        self.assertIn(["stack", "submit"], self.hosts.calls("gh"))
+        self.assertTrue(submitted(self.hosts.calls("gh")))
         self.assertEqual(self.ancestor_pushes(), [])
         self.assertEqual(self.remote_sha(self.a_branch), la)
         self.assertEqual(self.task(self.B).status, "in-pr")
@@ -858,7 +966,7 @@ class NativeGitHubTest(OpenProject):
         msg = res["errors"][0]["message"]
         self.assertIn(self.A, msg)
         self.assertIn(self.a_branch, msg)
-        self.assertNotIn(["stack", "submit"], self.hosts.calls("gh"))
+        self.assertFalse(submitted(self.hosts.calls("gh")))
         self.assertEqual(self.pushes(), [])
         self.assertIsNone(self.remote_sha(self.a_branch))
         self.assertEqual(self.task(self.B).status, "in-verify")
@@ -872,7 +980,7 @@ class NativeGitHubTest(OpenProject):
         msg = res["errors"][0]["message"]
         self.assertIn(self.A, msg)
         self.assertIn(self.a_branch, msg)
-        self.assertNotIn(["stack", "submit"], self.hosts.calls("gh"))
+        self.assertFalse(submitted(self.hosts.calls("gh")))
         self.assertIsNone(self.remote_sha(self.a_branch))
         self.assertEqual(self.task(self.B).status, "in-verify")
 

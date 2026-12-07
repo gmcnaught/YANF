@@ -7,7 +7,9 @@ project's stacked tasks are A <- B <- C; B has a pull request.
 import ast
 import json
 import os
+import shutil
 import sys
+import tempfile
 import types
 import unittest
 from pathlib import Path
@@ -250,20 +252,42 @@ class PreflightTest(ForgeProject):
                     self.assertNotIn(["extension", "list"], self.hosts.calls("glab"))
 
     def test_preflight_declares_native_commands(self):
+        def entry(*argv, rewrites, pushes):
+            return {"command": " ".join(argv), "argv": list(argv), "rewrites": rewrites, "pushes": pushes}
+
         declared = {
             "github": {
-                "submit": {"command": "gh stack submit", "argv": ["gh", "stack", "submit"], "rewrites": False},
-                "restack": {"command": "gh stack sync", "argv": ["gh", "stack", "sync"], "rewrites": True},
+                "submit": entry("gh", "stack", "submit", "--auto", "--open", rewrites=False, pushes=True),
+                "restack": entry("gh", "stack", "sync", rewrites=True, pushes=True),
+                "view": entry("gh", "stack", "view", "--json", rewrites=False, pushes=False),
+                "init": entry("gh", "stack", "init", rewrites=False, pushes=False),
+                "add": entry("gh", "stack", "add", rewrites=False, pushes=False),
             },
             "gitlab": {
-                "submit": {"command": "glab stack sync", "argv": ["glab", "stack", "sync"], "rewrites": True},
-                "restack": {"command": "glab stack sync", "argv": ["glab", "stack", "sync"], "rewrites": True},
+                "submit": entry("glab", "stack", "sync", rewrites=True, pushes=True),
+                "restack": entry("glab", "stack", "sync", rewrites=True, pushes=True),
             },
         }
         for host in FORGES:
             with self.subTest(forge=host):
                 self.use_forge(host)
-                self.assertEqual(self.ok("forge", "preflight")["native"], declared[host])
+                native = self.ok("forge", "preflight")["native"]
+                notes = {name: e.pop("note") for name, e in native.items()}
+                self.assertEqual(native, declared[host])
+                self.assertEqual(list(native), list(declared[host]))
+                for name, note in notes.items():
+                    self.assertIsInstance(note, str)
+                    self.assertTrue(note.strip(), name)
+                if host == "github":
+                    for part in ("--force-with-lease", "--auto", "--open", "guarded push", "remote ref",
+                                 "skips the editor", "drafts unless --open", "new and existing pull requests",
+                                 "no ref check can see that"):
+                        self.assertIn(part, notes["submit"])
+                    self.assertNotIn("without a terminal", notes["submit"])
+                    for name in ("init", "add"):
+                        for part in ("moves no branch", "creates", "switches the current checkout",
+                                     "another worktree", "pushes nothing"):
+                            self.assertIn(part, " ".join(notes[name].split()), name)
 
     def test_every_call_rechecks(self):
         for host in FORGES:
@@ -600,13 +624,34 @@ class DriverTest(unittest.TestCase):
     # -- declarations
 
     def test_native_commands_are_pinned(self):
-        self.assertEqual(GitHubDriver.native_submit, base.NativeCommand(("gh", "stack", "submit"), rewrites=False))
-        self.assertEqual(GitHubDriver.native_restack, base.NativeCommand(("gh", "stack", "sync"), rewrites=True))
-        self.assertEqual(GitLabDriver.native_submit, base.NativeCommand(("glab", "stack", "sync"), rewrites=True))
-        self.assertEqual(GitLabDriver.native_restack, base.NativeCommand(("glab", "stack", "sync"), rewrites=True))
-        self.assertEqual(GitHubDriver.native_submit.command, "gh stack submit")
+        def pinned(cmd):
+            return (cmd.argv, cmd.rewrites, cmd.pushes)
+
+        self.assertEqual(pinned(GitHubDriver.native_submit),
+                         (("gh", "stack", "submit", "--auto", "--open"), False, True))
+        self.assertEqual(pinned(GitHubDriver.native_restack), (("gh", "stack", "sync"), True, True))
+        self.assertEqual(pinned(GitHubDriver.native_view), (("gh", "stack", "view", "--json"), False, False))
+        self.assertEqual(pinned(GitHubDriver.native_init), (("gh", "stack", "init"), False, False))
+        self.assertEqual(pinned(GitHubDriver.native_add), (("gh", "stack", "add"), False, False))
+        self.assertEqual(pinned(GitLabDriver.native_submit), (("glab", "stack", "sync"), True, True))
+        self.assertEqual(pinned(GitLabDriver.native_restack), (("glab", "stack", "sync"), True, True))
+        self.assertEqual(GitHubDriver.native_submit.command, "gh stack submit --auto --open")
+        self.assertEqual(GitHubDriver.native_names, ("submit", "restack", "view", "init", "add"))
+        self.assertEqual(GitLabDriver.native_names, ("submit", "restack"))
+        self.assertEqual(base.BaseDriver.native_names, ("submit", "restack"))
+        for name in ("view", "init", "add"):
+            self.assertFalse(hasattr(GitLabDriver, f"native_{name}"), name)
+            self.assertFalse(hasattr(GitLabDriver, f"stack_{name}"), name)
         self.assertEqual((GitHubDriver.name, GitHubDriver.cli), ("github", "gh"))
         self.assertEqual((GitLabDriver.name, GitLabDriver.cli), ("gitlab", "glab"))
+
+    def test_a_native_command_says_whether_it_pushes(self):
+        with self.assertRaises(TypeError):
+            base.NativeCommand(("gh", "stack", "x"), rewrites=False)
+        cmd = base.NativeCommand(("gh", "stack", "x"), rewrites=False, pushes=True, note="why")
+        self.assertEqual(cmd.as_dict(), {"command": "gh stack x", "argv": ["gh", "stack", "x"], "rewrites": False,
+                                         "pushes": True, "note": "why"})
+        self.assertEqual(base.NativeCommand(("gh",), rewrites=True, pushes=False).as_dict()["note"], "")
 
     def test_get_driver(self):
         cfg = mock.Mock(forge="github", root=Path("/x"))
@@ -893,7 +938,7 @@ class DriverTest(unittest.TestCase):
         self.hosts.script("gh", ["stack", "submit"], stdout="submitted\n")
         r = self.gh.run_native(self.gh.native_submit)
         self.assertEqual(r.stdout, "submitted\n")
-        self.assertEqual(self.hosts.calls("gh")[-1], ["stack", "submit"])
+        self.assertEqual(self.hosts.calls("gh"), [["stack", "submit", "--auto", "--open"]])
 
     def test_run_native_rewriting_needs_a_person(self):
         for drv, cmd in ((self.gh, self.gh.native_restack), (self.gl, self.gl.native_submit),
@@ -907,17 +952,196 @@ class DriverTest(unittest.TestCase):
 
     def test_run_native_only_runs_declared_commands(self):
         with self.assertRaises(YanfError) as cm:
-            self.gh.run_native(base.NativeCommand(("gh", "pr", "close", "1"), rewrites=False))
-        self.assertEqual(cm.exception.code, "usage")
+            self.gh.run_native(base.NativeCommand(("gh", "pr", "close", "1"), rewrites=False, pushes=False))
+        self.assertEqual((cm.exception.code, cm.exception.exit_code), ("usage", 2))
         with self.assertRaises(YanfError):
             self.gh.run_native(self.gl.native_submit)
         self.assertEqual(self.hosts.calls("gh"), [])
+
+    def test_run_native_matches_a_declaration_by_identity(self):
+        """An equal copy of a declared command isn't the declaration: nothing a caller builds can run."""
+        self.hosts.script("gh", ["stack"], stdout="ran\n")
+        for name in GitHubDriver.native_names:
+            declared = getattr(self.gh, f"native_{name}")
+            copy = base.NativeCommand(*declared)
+            self.assertEqual(copy, declared)
+            self.assertIsNot(copy, declared)
+            with self.subTest(name=name), self.assertRaises(YanfError) as cm:
+                self.gh.run_native(copy)
+            self.assertEqual((cm.exception.code, cm.exception.exit_code), ("usage", 2))
+        self.assertEqual(self.hosts.calls("gh"), [])
+
+    def test_run_native_runs_the_declared_argv_only(self):
+        """`run_native` takes no arguments for the command: a non-zero exit is a host-error, as before."""
+        self.hosts.script("gh", ["stack"], stdout="ran\n")
+        self.gh.run_native(self.gh.native_view)
+        self.assertEqual(self.hosts.calls("gh"), [["stack", "view", "--json"]])
+        with self.assertRaises(TypeError):
+            self.gh.run_native(self.gh.native_add, "--force")
+        self.assertEqual(self.hosts.calls("gh"), [["stack", "view", "--json"]])
 
     def test_run_native_failure(self):
         self.hosts.script("gh", ["stack", "submit"], code=1, stderr="stack broke\n")
         with self.assertRaises(YanfFail) as cm:
             self.gh.run_native(self.gh.native_submit)
         self.assertEqual(cm.exception.code, "host-error")
+        self.assertIn("`gh stack submit` failed: stack broke", cm.exception.message)
+        self.assertEqual(self.hosts.calls("gh"), [["stack", "submit", "--auto", "--open"]])
+
+    # -- the gh stack methods (GitHub only)
+
+    STACK_CALLS = {
+        "view": (lambda d: d.stack_view(), ["stack", "view", "--json"]),
+        "init": (lambda d: d.stack_init("main", ["a", "b"]), ["stack", "init", "--base", "main", "a", "b"]),
+        "add": (lambda d: d.stack_add("b"), ["stack", "add", "b"]),
+        "submit": (lambda d: d.stack_submit(), ["stack", "submit", "--auto", "--open"]),
+    }
+
+    def gh_in(self, name="repo"):
+        """A GitHub driver whose `cwd` is a fresh directory, and that directory as the doubles record it."""
+        where = tempfile.mkdtemp(prefix=f"yanf-{name}-")
+        self.addCleanup(shutil.rmtree, where, True)
+        return GitHubDriver(cwd=where, clock=self.clock), os.path.realpath(where)
+
+    def test_stack_methods_run_their_argv_in_the_drivers_cwd(self):
+        drv, where = self.gh_in()
+        _, elsewhere = self.gh_in("elsewhere")
+        self.hosts.script("gh", ["stack"], stdout="here\n", cwd=where)
+        self.hosts.script("gh", ["stack"], stdout="elsewhere\n", code=1)
+        for name, (call, argv) in self.STACK_CALLS.items():
+            with self.subTest(name=name):
+                r = call(drv)
+                self.assertIsInstance(r, hostcli.Completed)
+                self.assertEqual((r.code, r.stdout), (0, "here\n"))
+                self.assertEqual(self.hosts.calls_with_cwd("gh")[-1], (argv, where))
+        self.assertEqual(self.hosts.calls_with_cwd("gh"), [(argv, where) for _, argv in self.STACK_CALLS.values()])
+        self.assertNotEqual(where, elsewhere)
+        self.assertFalse([c for c in self.hosts.calls_with_cwd("gh") if c[1] != where])
+
+    def test_stack_init_names_the_chain_bottom_first(self):
+        self.hosts.script("gh", ["stack", "init"], stdout="ok\n")
+        self.gh.stack_init("main", ("yanf/login/T-001", "yanf/login/T-002", "yanf/login/T-003"))
+        self.gh.stack_init("release/1.x", ["only"])
+        self.assertEqual(self.hosts.calls("gh"), [
+            ["stack", "init", "--base", "main", "yanf/login/T-001", "yanf/login/T-002", "yanf/login/T-003"],
+            ["stack", "init", "--base", "release/1.x", "only"]])
+
+    def test_stack_methods_return_the_exit_code(self):
+        for name, (call, argv) in self.STACK_CALLS.items():
+            for code in (2, 5, 8, 9, 1, 4):
+                with self.subTest(name=name, code=code):
+                    self.hosts.script("gh", argv[:2], code=code, stdout="out\n", stderr=f"gh says {code}\n")
+                    r = call(self.gh)
+                    self.assertEqual(r, hostcli.Completed(code, "out\n", f"gh says {code}\n"))
+        self.assertEqual(len(self.hosts.calls("gh")), 4 * 6)
+
+    def test_stack_methods_still_raise_auth_unreachable_and_rate_limits(self):
+        failures = (("HTTP 401: Bad credentials\n", "auth"), ("Could not resolve host: api.github.com\n", "unreachable"),
+                    ("API rate limit exceeded\n", "rate-limited"))
+        for name, (call, argv) in self.STACK_CALLS.items():
+            for stderr, code in failures:
+                with self.subTest(name=name, code=code):
+                    self.hosts.script("gh", argv[:2], code=1, stderr=stderr)
+                    with self.assertRaises(YanfFail) as cm:
+                        call(self.gh)
+                    self.assertEqual(cm.exception.code, code)
+                    self.assertEqual(self.hosts.calls("gh")[-1], argv)
+
+    def test_stack_branch_arguments_are_checked_before_any_call(self):
+        self.hosts.script("gh", ["stack"], stdout="ran\n")
+        bad = ("-x", "--force", "", " ", "a b", "a\tb", "a\nb", None, 7)
+        calls = [lambda v: self.gh.stack_add(v),
+                 lambda v: self.gh.stack_init(v, ["a", "b"]),
+                 lambda v: self.gh.stack_init("main", [v]),
+                 lambda v: self.gh.stack_init("main", ["a", v]),
+                 lambda v: self.gh.stack_init("main", [v, "b"])]
+        for i, call in enumerate(calls):
+            for value in bad:
+                with self.subTest(call=i, value=value), self.assertRaises(YanfFail) as cm:
+                    call(value)
+                self.assertEqual(cm.exception.code, "bad-branch")
+        # No branch at all, or one string where the list goes (it would be split into letters).
+        for branches in ([], (), "ab", None):
+            with self.subTest(branches=branches), self.assertRaises(YanfFail) as cm:
+                self.gh.stack_init("main", branches)
+            self.assertEqual(cm.exception.code, "bad-branch")
+        self.assertEqual(self.hosts.calls("gh"), [])
+        self.gh.stack_add("a")  # the double does answer: the empty log above isn't a dead double
+        self.assertEqual(self.hosts.calls("gh"), [["stack", "add", "a"]])
+
+    def test_stack_methods_refuse_a_rewriting_declaration(self):
+        self.hosts.script("gh", ["stack"], stdout="ran\n")
+        for name, (call, argv) in self.STACK_CALLS.items():
+            attr = f"native_{name}"
+            rewriting = getattr(GitHubDriver, attr)._replace(rewrites=True)
+            with self.subTest(name=name):
+                with mock.patch.object(GitHubDriver, attr, rewriting):
+                    with self.assertRaises(YanfFail) as cm:
+                        call(self.gh)
+                self.assertEqual(cm.exception.code, "needs-person")
+                self.assertIn(rewriting.command, cm.exception.message)
+                self.assertEqual(self.hosts.calls("gh"), [])
+        for name, (call, argv) in self.STACK_CALLS.items():  # unpatched, each one does run
+            call(self.gh)
+        self.assertEqual(self.hosts.calls("gh"), [argv for _, argv in self.STACK_CALLS.values()])
+
+    def test_stack_methods_refuse_an_undeclared_command(self):
+        self.hosts.script("gh", ["stack"], stdout="ran\n")
+        for name, (call, argv) in self.STACK_CALLS.items():
+            rest = tuple(n for n in GitHubDriver.native_names if n != name)
+            with self.subTest(name=name):
+                with mock.patch.object(GitHubDriver, "native_names", rest):
+                    self.assertNotIn(name, self.gh.native())
+                    with self.assertRaises(YanfError) as cm:
+                        call(self.gh)
+                self.assertEqual((cm.exception.code, cm.exception.exit_code), ("usage", 2))
+                self.assertEqual(self.hosts.calls("gh"), [])
+        for name, (call, argv) in self.STACK_CALLS.items():
+            call(self.gh)
+        self.assertEqual(self.hosts.calls("gh"), [argv for _, argv in self.STACK_CALLS.values()])
+
+    # -- edit (GitHub only)
+
+    def test_edit_pr(self):
+        seen = {}
+        real_run = hostcli.run
+
+        def spy(argv, cwd=None, clock=None):
+            path = Path(argv[argv.index("--body-file") + 1])
+            seen["path"], seen["cwd"] = path, cwd
+            seen["body"] = path.read_text(encoding="utf-8")
+            return real_run(argv, cwd=cwd, clock=clock)
+
+        drv, where = self.gh_in()
+        self.hosts.script("gh", ["pr", "edit"], stdout=f"{GH_PR}\n")
+        with mock.patch.object(hostcli, "run", spy):
+            self.assertIsNone(drv.edit_pr(GH_PR, "-T-002: B", "# Body\n\nwith ünïcode\n"))
+        self.assertEqual(seen["body"], "# Body\n\nwith ünïcode\n")
+        self.assertFalse(seen["path"].exists(), "the body file is removed afterwards")
+        self.assertEqual(self.hosts.calls_with_cwd("gh"), [
+            (["pr", "edit", GH_PR, "--title=-T-002: B", "--body-file", str(seen["path"])], where)])
+        self.assertFalse(hasattr(self.gl, "edit_pr"))
+
+    def test_edit_pr_failure_removes_the_body_file(self):
+        self.hosts.script("gh", ["pr", "edit"], code=1, stderr="could not edit\n")
+        with self.assertRaises(YanfFail) as cm:
+            self.gh.edit_pr(GH_PR, "t", "body")
+        self.assertEqual(cm.exception.code, "host-error")
+        self.assertIn("could not edit", cm.exception.message)
+        argv = self.hosts.calls("gh")[-1]
+        self.assertEqual(argv[:5], ["pr", "edit", GH_PR, "--title=t", "--body-file"])
+        self.assertEqual(len(argv), 6)
+        self.assertFalse(Path(argv[5]).exists(), "the body file is removed when gh fails too")
+
+    def test_edit_pr_reference_is_checked(self):
+        self.hosts.script("gh", ["pr", "edit"], stdout=f"{GH_PR}\n")
+        before = set(Path(tempfile.gettempdir()).glob("yanf-pr-body-*"))
+        for bad in ("--repo=evil/x", "", "-12", "12; rm", "https://gitlab.com/acme/app/-/merge_requests/12"):
+            with self.subTest(bad=bad), self.assertRaises(YanfFail) as cm:
+                self.gh.edit_pr(bad, "t", "body")
+            self.assertEqual(cm.exception.code, "bad-pr")
+        self.assertEqual(self.hosts.calls("gh"), [])
+        self.assertEqual(set(Path(tempfile.gettempdir()).glob("yanf-pr-body-*")), before)
 
     def test_rate_limit_through_a_driver(self):
         self.hosts.script("glab", ["mr", "list"], code=1, stderr="429 Too Many Requests\n")

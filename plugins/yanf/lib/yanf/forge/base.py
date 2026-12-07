@@ -11,18 +11,28 @@ A driver is thin: one method per host call, every call through
 A driver has no merge method and no push method: merging is for people,
 and YANF's own pushes go through `hostcli.push`.
 
-Each driver declares its native stack commands exactly, with whether each
-rewrites branches. `run_native` runs only a declared command that doesn't
-rewrite; one that does is handed to a person (`needs-person`), because
-running it would force-push.
+Each driver declares its native stack commands exactly: the argv, whether
+the command rewrites branches, whether it pushes, and a note saying what it
+does. `native_names` lists them; `native_<name>` holds each one, and
+`forge preflight` reports them all. One guard (`BaseDriver._native`) stands
+in front of every native command: it runs only a command that is one of the
+driver's own declarations (the same object, not an equal one) and doesn't
+rewrite; one that rewrites is handed to a person (`needs-person`), because
+running it would force-push. `run_native` goes through the guard and raises
+`host-error` on a non-zero exit. A driver method that needs arguments or the
+exit code (GitHub's `stack_*`) goes through the same guard and returns the
+`hostcli.Completed`.
 
-One exception to "pushes go through hostcli.push": `gh stack submit` (the
-only native command `run_native` will run) may push from inside `gh`, where
-neither `hostcli.push` nor Claude Code's hooks see it. A caller that runs it
-(T-007) must first push every branch submit may touch through
-`hostcli.push`, so submit has nothing left to push, and afterwards check
-that each of those branches' remote SHA is unchanged. If one moved, the
-declaration in github.py is wrong and becomes `rewrites: True`.
+One exception to "pushes go through hostcli.push": `gh stack submit
+--auto --open`, the only declared command that both pushes and is run
+(`pushes: True`, `rewrites: False`). It pushes every branch of the stack with
+`--force-with-lease` from inside `gh`, where neither `hostcli.push` nor
+Claude Code's hooks see it. A caller that runs it must first send every
+branch of the stack through `hostcli.push`, so submit's own push changes
+nothing, and afterwards compare every remote ref with what it was before. If
+one moved, the declaration in github.py is wrong and becomes
+`rewrites: True`. The other commands the guard will run (`gh stack view`,
+`init` and `add`) don't push.
 """
 
 import json
@@ -49,24 +59,32 @@ _URL = re.compile(r"https?://\S+")
 
 
 class NativeCommand(NamedTuple):
-    """A host CLI's own stack command, and whether running it rewrites branches."""
+    """A host CLI's own stack command: whether running it rewrites branches, whether it
+    pushes, and a note for the person reading `forge preflight`.
+
+    `pushes` has no default: a declaration has to say."""
 
     argv: tuple
     rewrites: bool
+    pushes: bool
+    note: str = ""
 
     @property
     def command(self):
         return " ".join(self.argv)
 
     def as_dict(self):
-        return {"command": self.command, "argv": list(self.argv), "rewrites": self.rewrites}
+        return {"command": self.command, "argv": list(self.argv), "rewrites": self.rewrites,
+                "pushes": self.pushes, "note": self.note}
 
 
 class Driver(Protocol):
     name: str  # the `forge` value in yanf.toml
     cli: str  # the program it runs
+    native_names: tuple  # the native commands it declares; `native_<name>` holds each
     native_submit: NativeCommand
     native_restack: NativeCommand
+    restack_native_chained: bool  # with native stacking, `forge restack` runs the chained restack
 
     def auth(self) -> dict: ...
 
@@ -115,8 +133,15 @@ class BaseDriver:
 
     name = ""
     cli = ""
+    # The native commands this driver declares: `native_<name>` for each name here.
+    native_names = ("submit", "restack")
     native_submit: NativeCommand
     native_restack: NativeCommand
+    # With native stacking available, does `forge restack` run the chained
+    # restack (merges, unforced pushes through hostcli.push)? No: it runs
+    # nothing and hands `native_restack` to a person. Either way
+    # `native_restack` itself is never run.
+    restack_native_chained = False
 
     def __init__(self, cwd=None, clock=None):
         self.cwd = cwd
@@ -156,16 +181,32 @@ class BaseDriver:
             raise
         return {"authenticated": True}
 
-    def native(self):
-        return {"submit": self.native_submit.as_dict(), "restack": self.native_restack.as_dict()}
+    def _declared(self):
+        """Every native command this driver declares, by name, in `native_names` order."""
+        return {name: getattr(self, f"native_{name}") for name in self.native_names}
 
-    def run_native(self, command):
-        if command not in (self.native_submit, self.native_restack):
+    def native(self):
+        return {name: command.as_dict() for name, command in self._declared().items()}
+
+    def _native(self, command, *extra):
+        """The guard in front of every native command: run `command` (with `extra` arguments
+        after its declared argv) only if it is one of this driver's declarations and doesn't
+        rewrite. Returns the `Completed` whatever the exit code.
+
+        Declared means the same object, not an equal one: a `NativeCommand` a caller builds
+        never runs, whatever it says."""
+        if not any(command is declared for declared in self._declared().values()):
             raise YanfError(f"`{command.command}` is not one of {self.name}'s native stack commands", code="usage")
         if command.rewrites:
             raise YanfFail(f"`{command.command}` rewrites branches, so YANF doesn't run it; "
                            f"a person runs `{command.command}`", code="needs-person")
-        return self._ok(*command.argv[1:])
+        return self._run(*command.argv[1:], *extra)
+
+    def run_native(self, command):
+        r = self._native(command)
+        if r.code != 0:
+            raise host_error(f"`{self.cli} {' '.join(command.argv[1:3])}` failed: {_reason(r)}")
+        return r
 
 
 def _reason(r):

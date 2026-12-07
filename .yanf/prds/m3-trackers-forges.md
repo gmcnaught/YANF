@@ -83,6 +83,7 @@ phone.
      - first looks for an existing pull request for the branch, and records it
        instead of opening a second one
      - with native stacking, submits through `gh stack submit` / `glab stack`
+       after putting the branch into a stack
      - writes the URL to a new task field, `pr` (added to `schemas.py`), and
        moves the task to `in-pr`
    - `yanf forge status <task>`: the pull request's state, review decision and
@@ -95,11 +96,14 @@ phone.
      - for each child pull request: retargets it to the new base, merges the
        new base into its branch (`git merge`, never a rebase), and pushes
        normally
-   - **No force pushes, ever.** YANF never rewrites a pushed branch, so the
-     hook rule against force pushes stays exactly as it is. If the native
-     stack tool would rewrite branches (such as `glab stack sync` squashing a
-     diff), YANF doesn't run it. It reports `needs-person` with the exact
-     command for a person.
+   - **YANF's own pushes are never forced.** `gh stack submit` pushes with
+     `--force-with-lease`; YANF sends the same commits first and checks every
+     remote ref afterwards, so it changes nothing. YANF never rewrites a
+     pushed branch, so the hook rule against force pushes stays exactly as
+     it is. If the native stack tool would rewrite branches (such as
+     `glab stack sync` squashing a diff), YANF doesn't run it. On GitHub,
+     restack merges and pushes without the native tool; on GitLab it reports
+     `needs-person` with the exact command for a person.
 5. The `open-pr` skill uses `yanf forge open`, and the conductor runs
    `yanf forge restack` when `yanf forge status` shows a merged parent.
 6. Merging stays with people. The existing hook and permission denials for
@@ -135,7 +139,7 @@ Tests use recording doubles for `gh` and `glab`, and local bare repositories as 
 - [ ] `yanf forge open` makes no calls and exits 1 with `not-verified` without a PASS report. Run again after a pull request already exists, it records that one and doesn't create another.
 - [ ] A packet body over 65,536 characters is cut, with a note to see the packet.
 - [ ] `yanf forge status T-002` returns `state`, `review_decision` and `ci` from the doubles, on both hosts.
-- [ ] `yanf forge preflight` reports `stacking: native` when `gh stack --help` succeeds, and `stacking: chained` otherwise. With native stacking, `forge open` submits through `gh stack submit`.
+- [ ] `yanf forge preflight` reports `stacking: native` when `gh stack --help` succeeds, and `stacking: chained` otherwise. With native stacking, `forge open` submits through `gh stack submit` after putting the branch into a stack.
 
 **Restack, for a chain T-001 ← T-002 ← T-003**
 - [ ] With T-001 squash-merged, `yanf forge restack T-001`:
@@ -147,7 +151,7 @@ Tests use recording doubles for `gh` and `glab`, and local bare repositories as 
 - [ ] On a merge conflict in T-002:
   - [ ] it aborts the merge, pushes nothing for T-002 or T-003, and leaves both at their old SHAs
   - [ ] it exits 1 with `restack-conflict` and the files, and `yanf inbox` shows a `restack-conflict` item for T-002
-- [ ] When the native tool would rewrite branches, restack exits 1 with `needs-person` and the command, and runs nothing.
+- [ ] On GitHub with native stacking, restack merges and pushes without the native tool. On GitLab, where the native tool would rewrite branches, restack exits 1 with `needs-person` and the command, and runs nothing.
 
 **Guardrails**
 - [ ] The hook tests are unchanged and pass: merges and force pushes are denied.
@@ -171,8 +175,9 @@ Tests use recording doubles for `gh` and `glab`, and local bare repositories as 
   files. The task stays `in-pr` with a `restack_conflict` note, which
   `yanf inbox` shows until a person resolves it and reruns restack.
 - **Parent not merged:** `not-merged`, nothing pushed.
-- **The native stack tool would rewrite branches:** `needs-person` with the
-  command, so YANF never force-pushes.
+- **The native stack tool would rewrite branches:** on GitHub, restack
+  merges and pushes without the native tool. On GitLab, `needs-person` with
+  the command. YANF's own pushes are never forced.
 - **Native stacking disappears between runs:** every `forge` command checks
   again, and uses chained branches.
 - **Jira operations performed but not recorded:** the next sync's
@@ -201,8 +206,16 @@ Tests use recording doubles for `gh` and `glab`, and local bare repositories as 
 - Approvals given in the tracker (a label added by a person). That's a
   verifiable alternative to chat approvals, for a later PRD.
 - Merging, auto-merge, and the watch stage (CI on main, deploys), which is M4.
-- Rebasing or force-pushing any branch, including through native stack
-  tools. Those steps are handed to a person.
+- Rebasing any branch, or force-pushing one with YANF's own push, including
+  through native stack tools that rewrite branches (`gh stack sync`,
+  `glab stack sync`). Those steps are handed to a person. The
+  `--force-with-lease` push inside `gh stack submit` is the one exception,
+  described in requirement 4.
+
+## Corrections
+Corrected 2026-12-07 (prd/forge-open-fixes, R12): the force-push wording,
+"after putting the branch into a stack", and restack on GitHub with native
+stacking.
 
 ## Open Questions
 None.

@@ -328,6 +328,7 @@ schemas defined in the engine:
 | contract | `.yanf/contracts/<name>.md` | edge tests (end-to-end, load) and the commands that run them; outlives rewrites |
 | verify report | `.yanf/epics/<name>/updates/T-NNN/verify.md` | result PASS/FAIL, `yanf check` output, contract results, evidence links |
 | restack conflict note | `.yanf/epics/<name>/updates/T-NNN/restack.json` | `{parent, base, files, at}`: written by `yanf forge restack` when merging the new base into the task's branch conflicts, deleted when a later restack of it succeeds. While it exists, `yanf inbox` shows a `restack-conflict` item. A JSON file, like `check.json`, not frontmatter |
+| open failure note | `.yanf/epics/<name>/updates/T-NNN/open.json` | `{code, message, at, branch, commit}`: written by `yanf forge open` when it fails with `needs-person`, `host-error`, `push-rejected`, `push-failed` or `unsafe-push` (the message redacted; `commit` is the verified commit it was opening), deleted by the next `yanf forge open` of the task that succeeds. While it exists and `commit` is still the task's verified commit, `yanf inbox` shows an `open-failed` item and `yanf next` offers no ship action for the task (§7) |
 | learning | `.yanf/learnings/<slug>.md` | applies_to (stage or path glob), rule, created, last_fired, fire_count |
 | proposal | `.yanf/proposals/P-NNN.md` (or a labelled tracker comment) | kind (reprioritize/split/close/scope/learning), target refs, rationale, evidence, status (open/accepted/rejected), decided_by |
 | report | `.yanf/reports/YYYY-MM-DD.md` (markdown-only projects) | the digest for that day |
@@ -511,8 +512,10 @@ per host call, all through `hostcli`:
 | view (state, review, CI, base) | `gh pr view --json …` (check runs and commit statuses) | `glab mr view -F json` (head pipeline) and the approvals API |
 | create | `gh pr create --base --head --title --body-file` | `glab mr create --target-branch --source-branch --description` |
 | retarget | `gh pr edit --base` | `glab mr update --target-branch` |
-| native submit | `gh stack submit`: declared non-rewriting, so YANF runs it | `glab stack sync`: force-pushes, so never run (`needs-person`) |
-| native restack | `gh stack sync`: rewrites, never run (`needs-person`) | `glab stack sync`: rewrites, never run (`needs-person`) |
+| edit title and body | `gh pr edit --title --body-file` (native stacking only: after submit, or on a rerun that finds the pull request open) | none |
+| native stack membership | `gh stack view --json`, then `gh stack init --base <base> <branches…>` or `gh stack add <branch>` for a branch in no stack; none of them pushes | none |
+| native submit | `gh stack submit --auto --open`: pushes every branch of the stack with `--force-with-lease`. YANF runs it only after its own guarded push of the same commits, so that push changes nothing, and checks every remote ref afterwards | `glab stack sync`: force-pushes, so never run (`needs-person`) |
+| native restack | `gh stack sync`: rewrites, never run. With native stacking, `yanf forge restack` runs the chained restack instead | `glab stack sync`: rewrites, never run (`needs-person`) |
 | `deploy_status(sha, env)` | Planned for the watch stage (M4, §9.2) | Planned for the watch stage (M4, §9.2) |
 
 A driver has no merge method and no push method.
@@ -535,12 +538,49 @@ preview and GitLab's `glab stack` is experimental. So:
   conflict it aborts the merge, pushes nothing for that branch or anything
   stacked on it, and writes the `restack.json` note (§5), which `yanf inbox`
   shows until a person resolves the merge and reruns restack.
-- **YANF never force-pushes** (decided for M3). Restack merges rather than
-  rebases, so the hook's force-push denial needs no exception. Native stack
-  steps that would rewrite branches are handed to a person as a command
-  (`needs-person`). That includes everything native on GitLab (`glab stack
-  sync` force-pushes) and, on GitHub, `gh stack sync`: with native stacking,
-  restack runs nothing and returns `needs-person`.
+- **YANF's own pushes are never forced** (decided for M3; wording corrected
+  by prd/forge-open-fixes). Restack merges rather than rebases, so the
+  hook's force-push denial needs no exception. One command YANF runs does
+  push with `--force-with-lease`: `gh stack submit` (see "The one push YANF
+  doesn't make itself"). Native commands that rewrite branches are never
+  run: everything native on GitLab (`glab stack sync` force-pushes; with
+  native stacking there, `open` and `restack` return `needs-person` with
+  the command) and, on GitHub, `gh stack sync`.
+- **Restack on GitHub with native stacking** is the chained restack: merge,
+  guarded unforced push, retarget. It runs no `gh stack` command, so gh's
+  local stack record isn't updated and may still list a merged branch; the
+  checks `open` makes before and after submit exist for that.
+- **Native open (GitHub).** After the guarded pushes, `yanf forge open`
+  reads the stack with `gh stack view --json`; for a branch in no stack it
+  runs `gh stack init` (in the task's worktree) or `gh stack add` (in the
+  nearest ancestor's worktree, when that ancestor tops its own stack);
+  checks that the stack is exactly the task's chain on the base branch; and
+  runs `gh stack submit --auto --open`. Exit 9 from submit (stacked pull
+  requests not enabled on the repository) falls back to a chained
+  `gh pr create`; any other failure is `host-error`. It then reads the base
+  of every pull request in the stack (submit sets bases from the local
+  record, which can be stale) and sets the task's own title and body. The
+  steps and codes are in `docs/cli.md`.
+- **The `gh stack` commands.** YANF runs `gh stack --help` (detection),
+  `view --json`, `init --base`, `add` and `submit --auto --open`, the last
+  four only in a task's worktree on that task's branch, never in the control
+  checkout. It never runs `sync`, `rebase`, `modify`, `merge`, `push`,
+  `unstack` or `link`. A driver runs only the commands it declares, and none
+  that is declared as rewriting.
+- **What `gh stack` does beyond the pull request.** `init` and `add` write
+  a local stack record, which YANF doesn't undo when it refuses afterwards;
+  around each, YANF compares every local branch and every worktree's branch
+  and stops (`needs-person`) on any difference. gh-stack's README says
+  `init` may turn on `git rerere`; v0.3.0 did not when tried. YANF doesn't
+  police git config, but restack refuses a merge that git resolved on its
+  own. `--open` marks every pull request in the stack ready for review, an
+  ancestor's draft included: a host write that no ref check can see.
+- **Failed opens reach a person.** A failed `open` that a person has to look
+  at writes the `open.json` note (§5): `yanf inbox` shows `open-failed`, and
+  `yanf next` stops offering that task's ship action until an open succeeds.
+- **Evidence so far.** gh-stack's exit codes and JSON come from v0.3.0 in
+  throwaway repositories, and the tests use a fake `gh`; no run against
+  GitHub has gone through the native path yet.
 - **One guarded push.** Every push YANF makes goes through `hostcli.push`:
   the task's own branch only, as `<V>:refs/heads/<b>` for `open` (the verified
   commit, with no upstream set) or `refs/heads/<b>:refs/heads/<b>` for
@@ -549,11 +589,16 @@ preview and GitLab's `glab stack` is experimental. So:
   submodules or push options, and only when `origin` has exactly one fetch
   URL and one push URL, the same one. These pushes run inside `yanf`, so Claude Code's hooks
   don't see them; the guard enforces the same limits the hooks do.
-- **The one push YANF can't guard.** With native stacking on GitHub,
-  `yanf forge open` pushes the stack's branches through the guard first and
-  then runs `gh stack submit`, which can still push from inside `gh`. YANF
-  detects that only afterwards, by comparing every remote's branches and tags
-  with before, and stops with `needs-person`.
+- **The one push YANF doesn't make itself.** With native stacking on GitHub,
+  `yanf forge open` sends the verified commit of the task and of each
+  ancestor through the guard first and then runs
+  `gh stack submit --auto --open`, which pushes every branch of the stack
+  with `--force-with-lease` from inside `gh`, where neither the guard nor
+  the hooks see it. Because the same commits are already on origin, that
+  push has nothing to change. YANF can't prevent it doing more; it compares
+  the heads and tags of every remote from before the first `gh stack`
+  command with after submit (and after any failure in between), and stops
+  with `needs-person` naming any ref that moved.
 - **Push reach (declared).** Any agent allowed `Bash(yanf *)`, including the
   conductor, can push task branches through `yanf forge` without a prompt:
   its own branch on `open`, and dependents' branches (merge commits only) on
@@ -980,7 +1025,7 @@ request.
 | M1 ✅ | Engine core: artifacts, schemas, `status/next/validate/new/advance`, lifecycle loader, `components`, `check`, `inbox`, `readiness`; markdown adapter; unit tests | `yanf` runs a full lifecycle by hand with no Claude; `readiness` scores a sample repo |
 | M2 ✅ | Conductor + `yanf-sdlc` default skills and roles (ported from ccpm); gate, scope and done-means-checked hooks; approval packets; PR review guide; `yanf role new`; first release tag | `/yanf:run` takes a fixture from idea to pull request with both gates, touching you only through `yanf inbox` |
 | M2.5 ✅ | **Dogfooding:** YANF's own `yanf.toml` and `.yanf/`, committing lifecycle state (§13.10), safety impact rules, `skill-author` and `harness-engineer` roles; remaining milestones entered as PRDs | M3 is planned and built through YANF, using the released M2 version |
-| M3 | Built: the `github` tracker adapter (`yanf tracker preflight/sync/record`, `[tracker]` table, `yanf-ref` labels); `yanf forge preflight/status/open/restack` for `github` and `gitlab`, with native stacking where it doesn't rewrite branches and the chained fallback; the task's `pr` field and the `restack.json` conflict note; one guarded push path (`hostcli`); `open-pr` and the conductor use `yanf forge`. **Deferred by the owner:** the `jira` (MCP) adapter (`tracker = "jira"` exits `not-implemented`). `jira-rest` is a later PRD | The `tests/e2e` fixture with `tracker = "github"` syncs its issues and reaches pull requests through `yanf forge open`; the owner's check against a scratch GitHub repository opens a two-task stack and restacks it after the bottom pull request merges |
+| M3 | Built: the `github` tracker adapter (`yanf tracker preflight/sync/record`, `[tracker]` table, `yanf-ref` labels); `yanf forge preflight/status/open/restack` for `github` and `gitlab`, with native stacking where it doesn't rewrite branches (corrected by prd/forge-open-fixes: `gh stack submit` pushes with `--force-with-lease` after YANF's own push of the same commits, §7) and the chained fallback; the task's `pr` field and the `restack.json` conflict note; one guarded push path (`hostcli`); `open-pr` and the conductor use `yanf forge`. **Deferred by the owner:** the `jira` (MCP) adapter (`tracker = "jira"` exits `not-implemented`). `jira-rest` is a later PRD | The `tests/e2e` fixture with `tracker = "github"` syncs its issues and reaches pull requests through `yanf forge open`; the owner's check against a scratch GitHub repository opens a two-task stack and restacks it after the bottom pull request merges |
 | M4 | Scheduled PM loop (§9.1): digest, triage, proposals, `pm commit`; `maintenance` profile; `watch` stage | A daily digest arrives without anyone at the terminal; the loop raises a proposal and can't apply it; a low-risk bug goes to a pull request unprompted |
 | M5 | Fixture comparisons, variants + decisions, contracts, learnings, `tune`, `[[extend]]`, `discovery` profile, role overlays (`yanf roles build`), role proposals | Two PRD writers can be compared on fixtures; a new role can be added with config alone; a stale rule is flagged and removed; the PM loop proposes a role from a cluster of findings |
 

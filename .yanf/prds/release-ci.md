@@ -1,9 +1,9 @@
 ---
 name: release-ci
 title: Release from CI
-status: approved
+status: done
 created: 2026-12-03T22:14:03Z
-updated: 2026-12-04T03:03:05Z
+updated: 2026-12-04T16:10:19Z
 approved_by: gmcnaught
 approved_at: 2026-12-04T03:03:05Z
 approved_via: chat

@@ -154,6 +154,43 @@ def verified_commit(repo, task):
     return commit if isinstance(commit, str) and commit else None
 
 
+def open_note_path(task):
+    """Written by `yanf forge open` when it failed in a way a person has to look at; deleted by
+    the next successful open. `{"code", "message", "at", "branch", "commit"}`."""
+    return task.path.parent / "updates" / task.ref / "open.json"
+
+
+def open_failure(repo, task):
+    """The task's open note while it still holds the task back, else None.
+
+    Returns `{"note": <the note>}`, or `{"note": None}` for a note that can't be read (not JSON,
+    or not an object): that one can't be compared with anything, so it counts as current.
+    None when there is no note, when the task is done or discarded or its epic is archived,
+    or when the note is stale: its `commit` isn't the commit on the task's PASS verify report
+    now (or there is no PASS report), so it describes an open of an older verification.
+    `yanf inbox` shows an `open-failed` item, and `yanf next` holds the ship action, exactly
+    when this returns a value.
+    """
+    path = open_note_path(task)
+    if not path.is_file() or task.status in ("done", "discarded"):
+        return None
+    epic = repo.find(f"epic/{task.meta.get('epic')}")
+    if epic is not None and epic.status == "archived":
+        return None
+    try:
+        note = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        note = None
+    if not isinstance(note, dict):
+        return {"note": None}
+    report = repo.verify_for(task.ref)
+    if report is None or report.meta.get("result") != "PASS":
+        return None
+    if note.get("commit") != verified_commit(repo, task):
+        return None
+    return {"note": note}
+
+
 def origin_tip(config, branch, cwd=None):
     """The sha of `refs/heads/<branch>` on `origin`, or None when origin has no such branch
     or there is no `origin` remote (checked locally first: no host call then).
@@ -352,6 +389,20 @@ def _action(config, stage, ref, why, **extra):
     return a
 
 
+def held_ships(repo):
+    """Refs of the verified tasks whose ship action `next_actions` holds back: `yanf forge open`
+    failed for them and left a note (`open_failure`), so they wait in the inbox for a person."""
+    if "ship" not in repo.config.stages:
+        return []
+    return [t.ref for t in repo.all("task") if t.status == "in-verify" and _verified(repo, t)
+            and open_failure(repo, t) is not None]
+
+
+def _verified(repo, task):
+    report = repo.verify_for(task.ref)
+    return report is not None and report.meta.get("result") == "PASS"
+
+
 def next_actions(repo):
     """Everything a component could do now, in lifecycle order."""
     cfg = repo.config
@@ -407,9 +458,9 @@ def next_actions(repo):
                 act["component"] = {**act["component"], "role": slot, "agent": cfg.resolve_role(slot)}
             acts.append(act)
         elif st == "in-verify":
-            report = repo.verify_for(t.ref)
-            if report is not None and report.meta.get("result") == "PASS":
-                if on("ship"):
+            if _verified(repo, t):
+                # A failed open waits in the inbox (`open-failed`); offering it again would only repeat it.
+                if on("ship") and open_failure(repo, t) is None:
                     acts.append(_action(cfg, "ship", t.ref, "verified; open the pull request",
                                         base=stack_base(t, repo)))
             elif on("verify"):

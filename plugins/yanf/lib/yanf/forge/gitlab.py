@@ -4,8 +4,10 @@ GitLab has no stack submit that leaves branches alone: `glab stack sync`
 force-pushes. Both native commands are therefore declared as rewriting, and
 YANF hands them to a person (`needs-person`) instead of running them.
 
-    submit   glab stack sync   rewrites: true
-    restack  glab stack sync   rewrites: true
+    submit   glab stack sync   rewrites: true   pushes: true
+    restack  glab stack sync   rewrites: true   pushes: true
+
+GitLab declares no view, init or add command.
 
 Merge requests are addressed by iid, read from the `pr` URL
 (`…/-/merge_requests/<iid>`).
@@ -25,6 +27,8 @@ _STATES = {"opened": "open", "locked": "open", "merged": "merged", "closed": "cl
 _PIPELINE = {"success": "success", "failed": "failure", "canceled": "failure", "skipped": "none"}
 # Below Linux's 131,072-byte limit on a single argument, with room for the flag.
 MAX_DESCRIPTION_BYTES = 120_000
+_SYNC_NOTE = ("Never run by YANF: it rebases the stack and force-pushes every branch. A person runs it, "
+              "or turns native stacking off.")
 _IID = re.compile(r"^(\d+)$|^https?://\S+?/-/merge_requests/(\d+)(?:[/?#]\S*)?$")
 
 
@@ -37,8 +41,9 @@ def _head(mr):
 class GitLabDriver(BaseDriver):
     name = "gitlab"
     cli = "glab"
-    native_submit = NativeCommand(("glab", "stack", "sync"), rewrites=True)
-    native_restack = NativeCommand(("glab", "stack", "sync"), rewrites=True)
+    native_submit = NativeCommand(("glab", "stack", "sync"), rewrites=True, pushes=True, note=_SYNC_NOTE)
+    native_restack = NativeCommand(("glab", "stack", "sync"), rewrites=True, pushes=True, note=_SYNC_NOTE)
+    restack_native_chained = False  # restack with native stacking stays with a person
 
     def stacking(self):
         r = self._run("stack", "--help")

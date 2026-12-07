@@ -7,11 +7,39 @@ such extension is installed, or the one installed is `<owner>/gh-stack`
 from github.com (or with no host shown) with owner `github` or `cli`,
 GitHub's own organisations.
 
-    submit   gh stack submit   rewrites: false  (it may push from inside gh: the
-                                                 caller pushes through hostcli.push
-                                                 first and checks remote SHAs after;
-                                                 see base.py)
-    restack  gh stack sync     rewrites: true   (never run by YANF)
+The native commands declared here, and the method that runs each:
+
+    name     command                        rewrites  pushes  run by
+    submit   gh stack submit --auto --open  false     true    stack_submit(), run_native
+    restack  gh stack sync                  true      true    nothing (never run by YANF)
+    view     gh stack view --json           false     false   stack_view()
+    init     gh stack init                  false     false   stack_init(base, branches)
+    add      gh stack add                   false     false   stack_add(branch)
+
+`submit` pushes every branch of the stack with `--force-with-lease` from
+inside gh: the caller sends the same commits through `hostcli.push` first, so
+that push changes nothing, and checks every remote ref afterwards (see
+base.py). `--auto` skips the editor and uses generated titles, said
+explicitly rather than relying on gh detecting a non-interactive terminal.
+With `--auto`, new pull requests are drafts unless `--open` is passed.
+`--open` marks new and existing pull requests in the stack ready for review,
+including an ancestor's that a person set to draft; that is a host write, so
+no ref check can see it.
+
+`init` and `add` record an existing branch without moving it. Each also
+creates the branch when the name doesn't exist, and switches the current
+checkout to the top branch unless that branch is checked out in another
+worktree (observed with gh-stack v0.3.0). Neither pushes.
+
+The `stack_*` methods go through the declaration guard (`BaseDriver._native`),
+check every branch name, and return the `hostcli.Completed` whatever the exit
+code: gh-stack's codes (2 not in a stack, 5 invalid, 8 stack file locked,
+9 stacked pull requests not enabled) are the caller's to read. `auth`,
+`unreachable` and `rate-limited` still raise from `hostcli.run`.
+
+`restack_native_chained`: with native stacking, `yanf forge restack` runs
+the chained restack (merges, unforced pushes through hostcli.push) instead
+of refusing; it still never runs `gh stack sync`.
 """
 
 import os
@@ -93,8 +121,59 @@ def _pr_ref(pr):
 class GitHubDriver(BaseDriver):
     name = "github"
     cli = "gh"
-    native_submit = NativeCommand(("gh", "stack", "submit"), rewrites=False)
-    native_restack = NativeCommand(("gh", "stack", "sync"), rewrites=True)
+    native_names = ("submit", "restack", "view", "init", "add")
+    native_submit = NativeCommand(
+        ("gh", "stack", "submit", "--auto", "--open"), rewrites=False, pushes=True,
+        note="Pushes every branch of the stack with --force-with-lease, from inside gh. YANF runs it only after "
+             "sending the same commits through its own guarded push, so that push changes nothing, and it checks "
+             "every remote ref afterwards. --auto skips the editor and uses generated titles, said explicitly "
+             "rather than relying on gh detecting a non-interactive terminal. With --auto, new pull requests are "
+             "drafts unless --open is passed. --open marks new and existing pull requests in the stack ready for "
+             "review, including an ancestor's that a person set to draft; no ref check can see that.")
+    native_restack = NativeCommand(
+        ("gh", "stack", "sync"), rewrites=True, pushes=True,
+        note="Never run by YANF: it rebases the stack and force-pushes. `yanf forge restack` merges and pushes "
+             "unforced instead.")
+    native_view = NativeCommand(
+        ("gh", "stack", "view", "--json"), rewrites=False, pushes=False,
+        note="Reads the local stack record: the trunk and the stack's branches, bottom first. Exit 2: the branch "
+             "checked out is in no stack.")
+    native_init = NativeCommand(
+        ("gh", "stack", "init"), rewrites=False, pushes=False,
+        note="Run as `gh stack init --base <base> <branches…>`, bottom first: records a stack of existing branches "
+             "in the local stack record and moves no branch. It creates a branch whose name doesn't exist, and "
+             "switches the current checkout to the top branch unless that branch is checked out in another "
+             "worktree (observed with gh-stack v0.3.0). It pushes nothing.")
+    native_add = NativeCommand(
+        ("gh", "stack", "add"), rewrites=False, pushes=False,
+        note="Run as `gh stack add <branch>`: records an existing branch on top of the stack the checked-out "
+             "branch is in and moves no branch. It creates the branch if the name doesn't exist, and switches "
+             "the current checkout to it unless it is checked out in another worktree (observed with gh-stack "
+             "v0.3.0). It pushes nothing.")
+    restack_native_chained = True  # restack merges and pushes unforced; `gh stack sync` stays unrun
+
+    # -- gh stack, one method per declared command. None of them raises on a non-zero exit.
+
+    def stack_view(self):
+        """`gh stack view --json` in the driver's directory."""
+        return self._native(self.native_view)
+
+    def stack_init(self, base, branches):
+        """`gh stack init --base <base> <b1> … <bn>`: `branches` bottom first, at least one."""
+        if isinstance(branches, str) or not isinstance(branches, (list, tuple)) or not branches:
+            raise YanfFail("`gh stack init` needs a list of at least one branch", code="bad-branch")
+        check_branch(base)
+        for b in branches:
+            check_branch(b)
+        return self._native(self.native_init, "--base", base, *branches)
+
+    def stack_add(self, branch):
+        """`gh stack add <branch>` in the driver's directory."""
+        return self._native(self.native_add, check_branch(branch))
+
+    def stack_submit(self):
+        """`gh stack submit --auto --open`. The caller pushes first and checks the remote refs after."""
+        return self._native(self.native_submit)
 
     def stacking(self):
         r = self._run("stack", "--help")
@@ -142,6 +221,17 @@ class GitHubDriver(BaseDriver):
 
     def retarget(self, pr, base):
         self._ok("pr", "edit", _pr_ref(pr), "--base", check_branch(base))
+
+    def edit_pr(self, pr, title, body):
+        """Set a pull request's title and body. The body goes through a file, as in `create_pr`."""
+        pr = _pr_ref(pr)
+        fd, path = tempfile.mkstemp(prefix="yanf-pr-body-", suffix=".md")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(body)
+            self._ok("pr", "edit", pr, f"--title={title}", "--body-file", path)
+        finally:
+            os.unlink(path)
 
     @staticmethod
     def _state(state):

@@ -6,7 +6,7 @@ If something isn't in the inbox, it doesn't need you yet. CLI only for now;
 
 import json
 
-from . import gates
+from . import gates, hostcli, lifecycle
 from . import risk as risk_mod
 from .util import age_days
 
@@ -15,6 +15,7 @@ PRIORITY = {
     "approve-prd": 0,
     "approve-plan": 1,
     "restack-conflict": 2,
+    "open-failed": 2,
     "review-pr": 3,
     "blocked": 4,
     "verify-failing": 5,
@@ -58,6 +59,9 @@ def items(repo):
         elif st == "blocked":
             out.append(_item("blocked", t, t.meta.get("blocked_reason") or "blocked",
                              f"resolve, then yanf advance {t.ref} in-progress"))
+        failure = lifecycle.open_failure(repo, t)
+        if failure is not None:
+            out.append(_open_failed_item(t, failure["note"]))
         if st in ("in-progress", "in-verify"):
             fails = _verify_failures(t)
             report = repo.verify_for(t.ref)
@@ -103,6 +107,22 @@ def _restack_item(task):
     action = f"resolve the merge on {branch or 'the task branch'} and commit it, then rerun {rerun}"
     return _item("restack-conflict", task, why, action, since=at, branch=branch, files=files, parent=parent,
                  base=base)
+
+
+def _open_failed_item(task, note):
+    """`note` is the task's open.json (`lifecycle.open_failure`), or None when it can't be read."""
+    text = lambda key: note.get(key) if note and isinstance(note.get(key), str) else None  # noqa: E731
+    code, message, at = text("code"), text("message"), text("at")
+    branch = text("branch") or task.meta.get("branch")
+    if note is None:
+        why = "`yanf forge open` failed (open.json can't be read)"
+        action = f"rerun `yanf forge open {task.ref}` and fix what it reports"
+    else:
+        why = f"`yanf forge open` failed ({code or 'no code recorded'})"
+        if message:
+            why += f": {hostcli.redact(message)}"
+        action = f"fix what the message names, then rerun `yanf forge open {task.ref}`"
+    return _item("open-failed", task, why, action, since=at, code=code, branch=branch)
 
 
 def _verify_failures(task):

@@ -67,7 +67,7 @@ Transitions are checked against the contract:
 | `yanf show <ref>` | Print an artifact (`--json`: meta and sections) |
 | `yanf validate [ref...]` | Check artifacts against their contracts; detect dependency cycles |
 | `yanf status` | Counts, epic progress, blocked tasks, inbox size |
-| `yanf next [--stage S] [--limit N]` | What can run now, and which skill/role/script is bound to it; `base` is the branch to build on (stacking) |
+| `yanf next [--stage S] [--limit N]` | What can run now, and which skill/role/script is bound to it; `base` is the branch to build on (stacking). A verified task whose `yanf forge open` failed and left a note gets no ship action; `next` is then `yanf inbox` ([below](#when-open-fails-openjson)) |
 | `yanf advance <ref> <status> [--why ..] [--allow-unchecked]` | Change status; enforces transitions and contracts; logs. `in-pr` needs the verified commit at the branch's local tip and on origin ([below](#verify-is-bound-to-a-commit)). `--allow-unchecked` (**human only**, logged) enters `in-verify` without passing checks |
 | `yanf start <task> [--base B]` | Create the task's worktree (`.yanf/worktrees/T-001`) and branch, stacked on a prerequisite still in review or on the base branch; mark it `in-progress` |
 | `yanf gate check <ref>` | Is the PRD (or high-risk task plan) approved? Exit 1 if not |
@@ -89,8 +89,8 @@ Transitions are checked against the contract:
 | `yanf tracker record <ref> <key> [--replace]` | Save a tracker key (an issue number) on an epic or task by hand; `--replace` changes one already recorded |
 | `yanf forge preflight` | Is the code host's CLI (`gh`/`glab`) logged in, and is native stacking available? See [Code hosts](#code-hosts-yanf-forge) |
 | `yanf forge status <task>` | The task's pull request: `state`, `review_decision`, `ci`, `base` |
-| `yanf forge open <task>` | Push a verified task's verified commit to its branch, open its pull request against its stack base with the `yanf packet` body (or record the one already open), save `pr`, move it to `in-pr` |
-| `yanf forge restack <task>` | After the task's pull request merged: move it to `done`, merge the new base into each dependent's branch (never a rebase), push them, retarget their pull requests |
+| `yanf forge open <task>` | Push a verified task's verified commit to its branch, open its pull request against its stack base with the `yanf packet` body (or record the one already open), save `pr`, move it to `in-pr`. With native stacking on GitHub it puts the branch into a `gh stack` and submits it |
+| `yanf forge restack <task>` | After the task's pull request merged: move it to `done`, merge the new base into each dependent's branch (never a rebase), push them, retarget their pull requests. The same with native stacking on GitHub; with native stacking on GitLab, `needs-person` |
 | `yanf log [--limit N]` | Recent audit log entries |
 
 ## A lifecycle by hand
@@ -283,7 +283,7 @@ about it is cached. There is no merge command: merging is for people.
 
 **`preflight`** reports `authenticated` and `stacking`: `native` or
 `chained`, with `stacking_reason`, and the host's native stack commands with
-whether each rewrites branches. GitHub stacks natively when `gh stack --help`
+whether each rewrites branches and whether it pushes. GitHub stacks natively when `gh stack --help`
 succeeds and no third-party `gh` extension provides `stack` (GitHub's own
 `github/gh-stack` or `cli/gh-stack` count). GitLab stacks natively when
 `glab stack --help` succeeds. A failed check is `ok: false` with `auth`,
@@ -299,7 +299,8 @@ reads.
 **`open <task>`**, in this order, stopping at the first refusal:
 
 1. A PASS verify report, or `not-verified`, before any host call. A task
-   already `in-pr` with `pr` returns it.
+   already `in-pr` with `pr` returns it after preflight (`note`: "already
+   open"), with no push and no write to the host.
 2. The task is `in-verify` (`bad-state`); its branch is one YANF may push
    (`unsafe-push`); its worktree is clean (`dirty`).
 3. The `in-pr` precondition: the checks on the branch's actual diff
@@ -308,35 +309,171 @@ reads.
    `rate-limited`; see [Verify is bound to a commit](#verify-is-bound-to-a-commit)).
    A stale local tip is refused before any host call.
 4. Preflight, then a lookup of a pull request already open from this
-   repository for the branch. One is recorded instead of opening another; a
-   closed or merged one is `needs-person`.
+   repository for the branch. One is recorded instead of opening another
+   (with native stacking on GitHub, see "A native rerun" below); a closed or
+   merged one is `needs-person`.
 5. With native stacking whose submit rewrites branches (always on GitLab:
    `glab stack sync` force-pushes): `needs-person`, before any push. With
    native stacking on GitHub, every `in-pr` task below it in the stack is
-   checked before anything is pushed (see below).
-6. Push V to the task's branch (see below).
-7. Chained: open the pull request against the stack base (`base`, the branch
-   of an `in-pr` prerequisite, else the base branch), titled `T-NNN: <title>`,
-   with the `yanf packet` body. A body over 65,536 characters is cut at a line
-   with a note to see `yanf packet T-NNN` (`truncated: true`). Native (GitHub):
-   push the checked branches of the tasks below it, run `gh stack submit`,
-   then compare every remote's branches and tags with before; if anything
-   moved, or origin's branch is no longer at V, `needs-person`.
+   checked before anything is pushed
+   ([below](#what-yanf-forge-pushes)). No `gh stack` command has run yet.
+6. Push V to the task's branch ([below](#what-yanf-forge-pushes)).
+7. Chained: open the pull request with `gh pr create` (`glab mr create`)
+   against the stack base (`base`, the branch of an `in-pr` prerequisite,
+   else the base branch), titled `T-NNN: <title>`, with the `yanf packet`
+   body. A body over 65,536 characters is cut at a line with a note to see
+   `yanf packet T-NNN` (`truncated: true`). Native (GitHub): the steps in
+   [Native open on GitHub](#native-open-on-github).
 8. Save `pr`, then move the task to `in-pr`. `next` is `yanf commit`. If the
    branch moved during the run, that move refuses `not-verified`: only V was
    pushed, and the task stays `in-verify` with `pr` saved.
 
+`data` is `{task, pr, created, reused, base, stacking, status, truncated,
+note, side_effects}`. `note` is always present: `null`, or one sentence (the
+pull request was already open, an existing pull request targets another base,
+or why a native open fell back to a chained pull request).
+
 A failure after the push leaves the task `in-verify`; rerunning is safe (it
 pushes the same V, a no-op, and an open pull request is found and recorded).
+
+#### Native open on GitHub
+
+With `stacking: native` on GitHub and no pull request yet for the branch,
+step 7 is the following, in order. Every `gh stack` command runs in a task's
+worktree checked out on that task's branch, never in the control checkout
+(there, `init` and `add` would switch the checked-out branch). "Push
+directory" below is the task's worktree, or the control checkout when the
+worktree is gone; no `gh stack` command runs there.
+
+| # | What runs | Where | Result |
+|---|---|---|---|
+| a | The commits of the `in-pr` tasks below, checked at step 5, go through the guarded push | push directory | a refused push: `needs-person`; no `gh stack` command runs |
+| b | `git ls-remote --heads --tags` for every remote, kept for step h | push directory | failure: `host-error` |
+| c | The task's worktree must exist on the task's branch; a missing one is recreated on the existing branch | control checkout | can't be had (on another branch, detached, directory or `.git` file gone, the path is the control checkout): `needs-person` |
+| d | `gh stack view --json` | task's worktree | exit 0: go to f. Exit 2 (the branch is in no stack): e. Any other exit, or output that isn't a stack: `host-error` |
+| e | `gh stack init --base <base branch> <chain>` or `gh stack add <branch>` (below) | task's worktree (`init`); the nearest ancestor's worktree (`add`) | exit 8 (stack file locked): `host-error`. Any other non-zero exit: `needs-person`. Then `gh stack view --json` again; still exit 2: `needs-person` |
+| f | Check the stack the view shows (below) | none | not the task's chain: `needs-person`; submit doesn't run |
+| g | `gh stack submit --auto --open` | task's worktree | read at i, after h |
+| h | `git ls-remote` again, compared with b; also after any failure in c to g | push directory | any head or tag created, moved or deleted on any remote: `needs-person` naming the refs, whatever else failed |
+| i | Submit's exit code | none | 0: origin's branch must still be at V (`needs-person`) and the branch's pull request must exist (`host-error` if none, `needs-person` if it isn't open). 9: the chained fallback (below). Any other: `host-error` with the code and gh's message; no pull request is created or edited |
+| j | `gh pr view` of the pull request of every `in-pr` task below and of the task's own (below) | push directory | a base other than the one expected, or a pull request missing: `needs-person` |
+| k | `gh pr edit --title --body-file` on the task's own pull request | push directory | a failure keeps its code; `pr` isn't saved |
+
+- **e, `init` or `add`.** The chain is the branches of the task's `in-pr`
+  ancestors, bottom first, then the task's branch; the stack's base is the
+  project's base branch. No ancestor, or `gh stack view --json` exits 2 in
+  every ancestor's worktree: `gh stack init --base <base> <chain>` in the
+  task's worktree. The nearest ancestor is the top of a stack that passes
+  check f for it: `gh stack add <branch>` in that ancestor's worktree.
+  Anything else (the nearest ancestor is in a stack that isn't its chain, or
+  a lower ancestor is stacked and the nearest isn't): `needs-person`. Around
+  each `init` or `add`, YANF reads every local branch's sha and every
+  worktree's checked-out branch before and after; any difference is
+  `needs-person` naming it (a commit made meanwhile in another task's
+  worktree trips this too). `init` and `add` write gh's local stack record.
+  YANF doesn't roll that record back when it refuses afterwards: the rerun
+  reads it at d and goes to f.
+- **f, the stack check.** The view's `trunk` is the base branch, the task's
+  branch is the last of `branches`, and the branches under it that aren't
+  merged (`isMerged` is `true` only) are exactly the chain's ancestors, in
+  order. Otherwise `needs-person` naming the stack found and the chain
+  expected, and any `done` task's branch the record still lists as unmerged.
+- **g, submit.** `gh stack submit` pushes every branch of the stack with
+  `--force-with-lease` and opens the stack's pull requests.
+  `--auto` skips the editor and uses generated titles; with it, new pull
+  requests are drafts unless `--open` is passed. `--open` marks new and
+  existing pull requests in the stack ready for review, including an
+  ancestor's that a person had set to draft.
+- **i, exit 9** (stacked pull requests aren't enabled on the repository).
+  Not an error. Origin's branch must still be at V, as after exit 0. If the
+  branch has no pull request, YANF opens one with
+  `gh pr create` on the stack base, with the title and packet body, as
+  chained stacking does; if submit had opened one, it is kept. `data.note`
+  says which and why.
+- **j, the base check.** `gh stack submit` sets pull request bases from the
+  local stack record, which can be stale (after a restack it may still list
+  a merged branch), and a retarget moves no ref, so h can't see it. So YANF
+  reads the base of the pull request of each `in-pr` ancestor (its `pr`; with
+  none recorded, the one found for its branch) and of the task's own. Each
+  must target its task's stack base. A wrong base, an ancestor's `pr` that
+  isn't a pull request URL, or an ancestor with no pull request at all, is
+  `needs-person`; nothing is edited or recorded. After exit 9, an ancestor
+  with no pull request is left alone (submit opened none).
+- **k, title and body.** Submit generates titles, so YANF sets the task's
+  own pull request to `T-NNN: <title>` and the packet body. No other pull
+  request is edited. Skipped when `gh pr create` at i just set them.
+
+**A native rerun.** When stacking is native on GitHub, the task is
+`in-verify` and step 4 found an open pull request for its branch, steps a to
+i are skipped: no `gh stack` command runs and nothing is submitted. j and k
+run, then step 8. That is how a failed base check or a failed edit is
+retried. It also means a native open overwrites the title and body of any
+open pull request on the task's branch, one a person opened by hand
+included. Chained stacking and GitLab record an existing pull request
+without j or k.
+
+What a person does for each failure:
+
+| Code | From | A person |
+|---|---|---|
+| `needs-person` | a, or step 5 | brings the named ancestor's branch in line with origin (its local tip must be its verified commit or origin's tip) |
+| `needs-person` | c | frees the branch or repairs the worktree the message names |
+| `needs-person` | e, f | reads the local stack record (`gh stack view`) and corrects it with `gh stack` in their own terminal, or puts back a branch or worktree that `init`/`add` moved |
+| `needs-person` | h, i | checks the named remote refs: something other than YANF's push changed them |
+| `needs-person` | j | retargets the named pull request to the base the message gives, or opens or records the ancestor's pull request, or corrects its `pr` |
+| `host-error` | d, e (exit 8), i | reads gh's message; reruns `yanf forge open T-NNN` once the cause is gone |
+
+Every rerun is safe: V is already on origin, nothing new is pushed, and the
+run starts again at d (or, with the pull request open, at j).
+
+Known case: if submit exits 9, the run then fails after the chained pull
+request was opened, and an `in-pr` ancestor has no pull request, every rerun
+is a native rerun and stops at j with `needs-person` until a person opens
+that ancestor's pull request or records it in the ancestor's `pr`.
+
+What isn't proven: gh-stack's exit codes (2, 8, 9) and the `view --json`
+fields were observed with gh-stack v0.3.0 in throwaway repositories with a
+local remote, and the tests use a fake `gh`. `gh stack submit` has not yet
+been run against GitHub through this code.
+
+#### When `open` fails: `open.json`
+
+A failed `open` with `needs-person`, `host-error`, `push-rejected`,
+`push-failed` or `unsafe-push` writes
+`.yanf/epics/<epic>/updates/T-NNN/open.json`:
+`{code, message, at, branch, commit}`, the message with credentials
+redacted and `commit` the verified commit the open was for. Any other code
+(for example `auth`, `unreachable`, `rate-limited`, `not-verified`,
+`bad-state`, `dirty`, `risk-raised`, `gated`) writes none: a rerun may
+succeed, or the message already says how to clear it.
+
+While the note is current:
+
+- `yanf inbox` shows an `open-failed` item for the task (sorted with
+  `restack-conflict`), with the code, the message and the action: fix what
+  the message names, then rerun `yanf forge open T-NNN`. An unreadable note
+  still shows, saying so.
+- `yanf next` offers no ship action for the task. It lists the held tasks
+  and its `next` is `yanf inbox`.
+
+A successful `yanf forge open` (opened, recorded or already open) deletes the
+note. The note also stops counting, without being deleted, when the task is
+`done` or `discarded`, its epic is archived, or the task's PASS report now
+names another commit (it was verified again).
+
 
 **`restack <task>`**, for the task whose pull request merged:
 
 1. Refuses on local state before any host call: no `pr` (`no-pr`), not
    `in-pr` or `done` (`not-in-pr`), or a dependent's worktree that is dirty
    (`dirty`) or on another branch (`worktree-mismatch`).
-2. With native stacking, on either host, it runs nothing: `needs-person` with
-   the host's restack command (`gh stack sync`, `glab stack sync`), which
-   rewrites branches.
+2. Preflight. The host's native restack command (`gh stack sync`,
+   `glab stack sync`) rewrites branches and is never run. On GitHub with
+   native stacking, restack runs the chained restack below, exactly as
+   without it, and no `gh stack` command; gh's local stack record is not
+   updated. On GitLab with native stacking it runs nothing: `needs-person`
+   with `glab stack sync` for a person to run. `data.stacking` says which
+   was detected.
 3. Reads the merge from the host: not merged is `not-merged`, and nothing is
    pushed. The new base is the branch it merged into; anything but the base
    branch or a prerequisite's branch is `needs-person`.
@@ -376,15 +513,22 @@ up where the last run stopped.
   the remote-tracking ref). L = V: it pushes V. L = O: nothing new to send.
   Anything else, including an ancestor with no report or no `commit` whose L
   isn't O, is `needs-person` naming A, L, V and O, and nothing is pushed, the
-  task's own branch included. Then it runs `gh stack submit`, which can push
+  task's own branch included.
+- **`gh stack submit --auto --open`** is the one push YANF doesn't make
+  itself. It pushes every branch of the stack with `--force-with-lease`,
   from inside `gh`, where neither the guard nor Claude Code's hooks see it.
-  YANF only detects such a push afterwards, by comparing the remote's refs,
-  and stops with `needs-person`; it can't prevent it.
+  YANF runs it only after sending the same commits (V, and each ancestor's)
+  through the guarded push, so submit's push has nothing to change, and it
+  compares the heads and tags of every remote before and after. A ref that
+  moved is `needs-person`; YANF detects that, it can't prevent it. The
+  other `gh stack` commands YANF runs (`view --json`, `init`, `add`) are
+  declared as not pushing, and the same comparison covers them.
 - **GitLab native stacking** always returns `needs-person`: `glab stack sync`
   force-pushes, so YANF never runs it, for `open` or `restack`.
 - **`restack`** pushes merge commits to the dependents' branches, as
   `-u origin refs/heads/<b>:refs/heads/<b>` (unchanged). It only merges,
-  never rebases or force-pushes, and on a conflict pushes nothing.
+  never rebases or force-pushes, and on a conflict pushes nothing. The same
+  with native stacking on GitHub: restack runs no `gh stack` command.
 - These pushes run inside `yanf`, so the hooks' push rules don't see them;
   the guard applies the same limits. The conductor runs `yanf forge open` and
   `yanf forge restack` under its `Bash(yanf *)` permission, without a prompt;
@@ -401,8 +545,8 @@ up where the last run stopped.
 | `unsafe-push`, `push-failed`, `push-rejected` | open, restack | the guard refused a push, or the host rejected it |
 | `not-merged` | restack | the pull request hasn't merged; nothing was pushed |
 | `restack-conflict` | restack | merging the new base conflicted; see above |
-| `needs-person` | open, restack | a step only a person may take; the message names the command or what to check. Agents don't run it |
-| `host-error`, `bad-pr`, `no-branch`, `git` | all | the host, the `pr` value, the branch or git failed; the message says how |
+| `needs-person` | open, restack | a step only a person may take; the message names the command or what to check. Agents don't run it. From `open` it leaves `open.json` |
+| `host-error`, `bad-pr`, `no-branch`, `git` | all | the host, the `pr` value, the branch or git failed; the message says how. `host-error` from `open` leaves `open.json` |
 
 Exit 2: `no-cli`, `bad-config` (an unknown `forge`), `usage`.
 
