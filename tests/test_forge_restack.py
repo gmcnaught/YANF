@@ -274,6 +274,50 @@ class RestackProject(ProjectTest):
             self.rgit(d / "c", "config", k, v)
         return d / "c"
 
+    def host_rewrites(self, k, onto="main", base=None, clone=None):
+        """Stand in for GitHub after a stacked merge: rebase k's own commit onto origin's `onto` in a scratch
+        clone, force it to the bare origin (test setup, through the real git), and make the fake report the
+        pull request on `base` (default: `onto`). Returns the clone, for the next branch up."""
+        clone = clone or self.other_clone()
+        onto = self.branch.get(onto, onto)
+        self.rgit(clone, "checkout", "-q", "--detach", f"origin/{self.branch[k]}")
+        self.rgit(clone, "rebase", "-q", "--onto", f"origin/{onto}", "HEAD~1")
+        self.rgit(clone, "push", "-q", "--force", "origin", f"HEAD:refs/heads/{self.branch[k]}")
+        self.assertNotEqual(self.remote_sha(k), self.old[k])
+        self.view(k, "open", base=onto if base is None else self.branch.get(base, base))
+        return clone
+
+    def only_b(self):
+        """A two-task stack: C isn't in review any more, so restack leaves it out."""
+        self.set_meta("C", status="done")
+
+    def verified_at(self, k, sha):
+        """A PASS verify report for k whose `commit` is sha (the commit `forge open` sent)."""
+        p = self.restack_note(k).with_name("verify.md")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(f"---\ntask: {self.ref[k]}\nresult: PASS\ncreated: 2026-12-01T00:00:00Z\ncommit: {sha}\n---\n\n"
+                     f"# Verify {self.ref[k]}: PASS\n\n## Summary\nok\n\n## Findings\nNone\n")
+
+    def head(self, k):
+        return self.rgit(self.worktree(k), "rev-parse", "HEAD")
+
+    def assert_synced(self, k, row, old=None):
+        """k's branch and worktree are at origin's rewritten commit, clean, and the row says so."""
+        old, new = old or self.old[k], self.remote_sha(k)
+        self.assertNotEqual(new, old)
+        self.assertEqual((self.local_sha(k), self.head(k)), (new, new))
+        self.assertEqual(self.rgit(self.worktree(k), "status", "--porcelain"), "")
+        self.assertEqual((row["synced"], row["synced_from"], row["synced_to"]), (True, old, new))
+
+    def assert_not_moved(self, k, local, remote):
+        """A refusal: k's branch and worktree where they were, origin too, nothing sent, no retarget."""
+        self.assertEqual((self.local_sha(k), self.head(k)), (local, local))
+        self.assertEqual(self.rgit(self.worktree(k), "status", "--porcelain"), "")
+        self.assertEqual(self.remote_sha(k), remote)
+        self.assertEqual(self.pushes(), [])
+        self.assertEqual(self.retargets(), [])
+        self.assertEqual(self.git_calls("reset"), [])
+
     def pushes(self):
         return [a for a in self.hosts.calls("git") if "push" in a]
 
@@ -775,27 +819,32 @@ class RestackNativeGitHubTest(RestackProject):
         self.assertEqual(self.pushed_branches(), [self.branch["B"], self.branch["C"]])
         self.assert_no_native_commands()
 
-    def test_rewritten_remote_branch_needs_a_person(self):
-        """origin's B rewritten (as a `gh stack` rebase would leave it): the divergence check stops B and C."""
+    def test_rewritten_and_retargeted_by_the_host_is_synced(self):
+        """T-044: GitHub rewrote origin's B onto main and retargeted its pull request when A merged. The local
+        branch, still at the commit origin had, is set to origin's; nothing is sent and nothing retargeted."""
         self.native_stacking()
-        clone = self.other_clone()
-        self.rgit(clone, "checkout", "-q", "-b", "rewritten", "origin/main")
-        self.commit_file(clone, "b.txt", "b\n", "B (rebased)")
-        self.rgit(clone, "push", "-q", "--force", "origin", f"rewritten:{self.branch['B']}")  # test setup
-        remote_b, local_b = self.remote_sha("B"), self.local_sha("B")
-        self.assertNotEqual(remote_b, self.old["B"])
+        self.only_b()
+        self.host_rewrites("B")
+        new = self.remote_sha("B")
         code, res = self.restack()
-        self.assertEqual(code, 1, res)
-        self.assertEqual(self.errors(res), [("needs-person", self.ref["B"])])
-        self.assertIn("diverged", res["errors"][0]["message"])
-        rows = {r["task"]: r["status"] for r in res["data"]["children"]}
-        self.assertEqual(rows, {self.ref["B"]: "needs-person", self.ref["C"]: "skipped"})
+        self.assertEqual(code, 0, res)
+        self.assertEqual(res["errors"], [])
+        self.assertEqual(self.status("A"), "done")
+        self.assertEqual(res["data"]["children"], [
+            {"task": self.ref["B"], "branch": self.branch["B"], "pr": self.pr("B"), "onto": "main",
+             "status": "synced", "merged": False, "pushed": False, "retargeted": False,
+             "synced": True, "synced_from": self.old["B"], "synced_to": new}])
+        self.assert_synced("B", res["data"]["children"][0])
+        self.assertEqual(self.remote_sha("B"), new)
         self.assertEqual(self.pushes(), [])
         self.assertEqual(self.retargets(), [])
-        self.assertEqual((self.remote_sha("B"), self.local_sha("B")), (remote_b, local_b))
-        self.assertEqual(self.remote_sha("C"), self.old["C"])
+        self.assertEqual(self.git_calls("merge", "--no-edit"), [])
         self.assertEqual(res["data"]["stacking"], "native")
         self.assert_no_native_commands()
+        entry = [e for e in map(json.loads, (self.tmp / ".yanf" / "log.jsonl").read_text().splitlines())
+                 if e.get("event") == "restack" and e.get("ref") == self.ref["B"]][-1]
+        self.assertEqual((entry["result"], entry["synced"]), ("synced", True))
+        self.assert_no_sentinel()
 
     def test_conflict_writes_the_note_as_chained(self):
         self.native_stacking()
@@ -866,6 +915,205 @@ class RestackNativeGitHubTest(RestackProject):
         self.assertEqual(self.git_writes(), [])
         self.assertEqual(self.status("A"), "in-pr")
         self.assert_untouched()
+
+
+class RestackSyncTest(RestackProject):
+    """T-044 (prd/restack-native-merge R1, R2): a dependent whose origin branch the host rewrote is set to
+    origin's commit when its local tip is a commit origin had (the remote-tracking ref before restack's
+    first fetch, or the PASS verify report's commit) and its worktree is clean. GitHub only. Every refusal
+    leaves the local branch, the worktree and origin where they were."""
+
+    def rows(self, res):
+        return {k: r for k in "BC" for r in res["data"]["children"] if r["task"] == self.ref[k]}
+
+    def test_local_tip_at_the_verified_commit_syncs_after_an_earlier_fetch(self):
+        self.only_b()
+        self.host_rewrites("B")
+        new = self.remote_sha("B")
+        self.rgit(self.tmp, "fetch", "-q", "origin")  # anything's fetch: the remote-tracking ref is the new sha
+        self.assertEqual(self.rgit(self.tmp, "rev-parse", f"refs/remotes/origin/{self.branch['B']}"), new)
+        # No verified commit: the local tip matches nothing origin is known to have had.
+        code, res = self.restack()
+        self.assertEqual(code, 1, res)
+        self.assertEqual(self.errors(res), [("needs-person", self.ref["B"])])
+        self.assertIn("diverged", res["errors"][0]["message"])
+        self.assert_not_moved("B", self.old["B"], new)
+        # The PASS verify report's commit is the local tip: synced.
+        self.verified_at("B", self.old["B"])
+        code, res = self.restack()
+        self.assertEqual(code, 0, res)
+        row = self.rows(res)["B"]
+        self.assertEqual(row["status"], "synced")
+        self.assert_synced("B", row)
+        self.assertEqual(self.remote_sha("B"), new)
+        self.assertEqual(self.pushes(), [])
+        self.assertEqual(self.retargets(), [])
+
+    def test_a_local_commit_origin_never_had_needs_a_person(self):
+        self.host_rewrites("B")
+        new = self.remote_sha("B")
+        local = self.commit_file(self.worktree("B"), "b3.txt", "local\n", "local work")
+        code, res = self.restack()
+        self.assertEqual(code, 1, res)
+        self.assertEqual(self.errors(res), [("needs-person", self.ref["B"])])
+        message = res["errors"][0]["message"]
+        self.assertIn("diverged", message)
+        for sha in (local, self.old["B"], new):  # local, the ref before the fetch, origin
+            self.assertIn(sha[:12], message)
+        self.assertEqual({k: r["status"] for k, r in self.rows(res).items()}, {"B": "needs-person", "C": "skipped"})
+        self.assertNotIn("synced", self.rows(res)["B"])
+        self.assert_not_moved("B", local, new)
+        self.assertEqual((self.local_sha("C"), self.remote_sha("C")), (self.old["C"], self.old["C"]))
+
+    def test_a_dirty_worktree_is_refused_before_anything_changes(self):
+        self.host_rewrites("B")
+        new = self.remote_sha("B")
+        wt = self.worktree("B")
+        for kind, name, text in (("uncommitted", "b.txt", "edited\n"), ("untracked", "new.txt", "new\n")):
+            with self.subTest(kind=kind):
+                (wt / name).write_text(text)
+                code, res = self.restack()
+                self.assertEqual(code, 1, res)
+                self.assertEqual(self.errors(res), [("dirty", self.ref["B"])])
+                self.assertEqual(self.status("A"), "in-pr")
+                self.assertEqual(self.hosts.calls("gh"), [])
+                self.assertEqual((wt / name).read_text(), text)
+                self.assertEqual((self.local_sha("B"), self.head("B"), self.remote_sha("B")),
+                                 (self.old["B"], self.old["B"], new))
+                self.assertEqual(self.git_writes(), [])
+                self.assertEqual(self.pushes(), [])
+                self.assertEqual(self.retargets(), [])
+                if kind == "uncommitted":
+                    self.rgit(wt, "checkout", "-q", "--", name)
+
+    def test_a_pull_request_still_on_the_parents_branch_is_synced_then_retargeted(self):
+        self.only_b()
+        self.host_rewrites("B", base="A")
+        new = self.remote_sha("B")
+        code, res = self.restack()
+        self.assertEqual(code, 0, res)
+        row = self.rows(res)["B"]
+        self.assertEqual((row["status"], row["merged"], row["pushed"], row["retargeted"]),
+                         ("restacked", False, False, True))
+        self.assert_synced("B", row)
+        self.assertEqual(self.retargets(), [["pr", "edit", self.pr("B"), "--base", "main"]])
+        self.assertEqual(self.pushes(), [])
+        self.assertEqual(self.remote_sha("B"), new)
+
+    def test_a_base_that_moved_after_the_rewrite_is_merged_in_and_sent_unforced(self):
+        self.only_b()
+        clone = self.host_rewrites("B")
+        rewritten = self.remote_sha("B")
+        self.rgit(clone, "checkout", "-q", "main")
+        self.commit_file(clone, "m2.txt", "m2\n", "main moves on again")
+        self.rgit(clone, "push", "-q", "origin", "main")
+        code, res = self.restack()
+        self.assertEqual(code, 0, res)
+        row = self.rows(res)["B"]
+        self.assertEqual((row["status"], row["merged"], row["pushed"], row["retargeted"]),
+                         ("restacked", True, True, False))
+        self.assertEqual((row["synced"], row["synced_from"], row["synced_to"]), (True, self.old["B"], rewritten))
+        # A merge of the rewritten commit and origin/main, sent without force.
+        self.assertEqual(self.rgit(self.remote, "rev-list", "--parents", "-n", "1", self.branch["B"]).split()[1:],
+                         [rewritten, self.remote_sha("main")])
+        self.assertEqual((self.local_sha("B"), self.head("B")), (self.remote_sha("B"), self.remote_sha("B")))
+        spec = f"refs/heads/{self.branch['B']}:refs/heads/{self.branch['B']}"
+        self.assertEqual(self.pushes(), [["-c", "push.pushOption=", "push", "--no-follow-tags",
+                                          "--no-recurse-submodules", "-u", "origin", spec]])
+        self.assertEqual(self.retargets(), [])
+        self.assertEqual(sorted(self.remote_diff("main", "B")), ["b.txt"])
+
+    def test_both_rewritten_branches_of_a_three_task_stack_sync_in_one_call(self):
+        clone = self.host_rewrites("B")
+        self.host_rewrites("C", onto="B", clone=clone)
+        new = {k: self.remote_sha(k) for k in "BC"}
+        code, res = self.restack()
+        self.assertEqual(code, 0, res)
+        rows = self.rows(res)
+        self.assertEqual({k: (r["status"], r["onto"]) for k, r in rows.items()},
+                         {"B": ("synced", "main"), "C": ("synced", self.branch["B"])})
+        for k in "BC":
+            self.assert_synced(k, rows[k])
+        self.assertEqual({k: self.remote_sha(k) for k in "BC"}, new)
+        self.assertEqual(self.pushes(), [])
+        self.assertEqual(self.retargets(), [])
+        self.assertEqual(self.git_calls("merge", "--no-edit"), [])
+
+    def test_a_refusal_above_a_synced_branch_leaves_the_sync_and_a_rerun_is_up_to_date(self):
+        clone = self.host_rewrites("B")
+        self.host_rewrites("C", onto="B", clone=clone)
+        new = {k: self.remote_sha(k) for k in "BC"}
+        self.rgit(self.tmp, "worktree", "add", "-q", str(self.worktree("C")), self.branch["C"])
+        local_c = self.commit_file(self.worktree("C"), "c3.txt", "local\n", "local work")
+        code, res = self.restack()
+        self.assertEqual(code, 1, res)
+        self.assertEqual(self.errors(res), [("needs-person", self.ref["C"])])
+        rows = self.rows(res)
+        self.assertEqual((rows["B"]["status"], rows["C"]["status"]), ("synced", "needs-person"))
+        self.assert_synced("B", rows["B"])
+        for sha in (local_c, self.old["C"], new["C"]):
+            self.assertIn(sha[:12], res["errors"][0]["message"])
+        self.assertEqual((self.local_sha("C"), self.head("C"), self.remote_sha("C")), (local_c, local_c, new["C"]))
+        self.assertEqual(self.pushes(), [])
+        self.assertEqual(self.retargets(), [])
+        resets = len(self.git_calls("reset"))
+        self.assertEqual(resets, 1)  # B's sync
+
+        code, res = self.restack()
+        self.assertEqual(code, 1, res)
+        rows = self.rows(res)
+        self.assertEqual(rows["B"], {"task": self.ref["B"], "branch": self.branch["B"], "pr": self.pr("B"),
+                                     "onto": "main", "status": "up-to-date", "merged": False, "pushed": False,
+                                     "retargeted": False})
+        self.assertEqual(rows["C"]["status"], "needs-person")
+        self.assertEqual((self.local_sha("B"), self.local_sha("C")), (new["B"], local_c))
+        self.assertEqual(len(self.git_calls("reset")), resets)
+        self.assertEqual(self.pushes(), [])
+        self.assertEqual(self.retargets(), [])
+
+    def test_a_sync_that_lands_elsewhere_is_put_back(self):
+        self.only_b()
+        self.host_rewrites("B")
+        new = self.remote_sha("B")
+        real, calls = restack_mod._reset, []
+
+        def reset(path, sha):
+            calls.append(sha)
+            return real(path, self.remote_sha("main") if len(calls) == 1 else sha)  # the sync lands elsewhere
+
+        with mock.patch.object(restack_mod, "_reset", reset):
+            code, res = self.restack()
+        self.assertEqual(code, 1, res)
+        self.assertEqual(self.errors(res), [("needs-person", self.ref["B"])])
+        message = res["errors"][0]["message"]
+        self.assertIn(str(self.worktree("B")), message)
+        self.assertIn("put back", message)
+        self.assertNotIn("couldn't", message)
+        self.assertEqual(calls, [new, self.old["B"]])  # the sync, then the way back
+        row = self.rows(res)["B"]
+        self.assertEqual(row["status"], "needs-person")
+        self.assertNotIn("synced", row)
+        self.assertEqual((self.local_sha("B"), self.head("B"), self.remote_sha("B")),
+                         (self.old["B"], self.old["B"], new))
+        self.assertEqual(self.rgit(self.worktree("B"), "status", "--porcelain"), "")
+        self.assertEqual(self.pushes(), [])
+        self.assertEqual(self.retargets(), [])
+
+    def test_gitlab_never_syncs(self):
+        self.use_forge("gitlab")
+        self.host_rewrites("B")
+        new = self.remote_sha("B")
+        code, res = self.restack()
+        self.assertEqual(code, 1, res)
+        self.assertEqual(self.errors(res), [("needs-person", self.ref["B"])])
+        message = res["errors"][0]["message"]
+        self.assertIn("diverged", message)
+        for sha in (self.old["B"], new):
+            self.assertIn(sha[:12], message)
+        self.assertEqual({k: r["status"] for k, r in self.rows(res).items()}, {"B": "needs-person", "C": "skipped"})
+        self.assertNotIn("synced", self.rows(res)["B"])
+        self.assert_not_moved("B", self.old["B"], new)
+        self.assertEqual((self.local_sha("C"), self.remote_sha("C")), (self.old["C"], self.old["C"]))
 
 
 class RestackMergeOptionsTest(RestackProject):
