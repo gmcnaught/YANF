@@ -1,9 +1,9 @@
 ---
 name: restack-native-merge
 title: Restack after a native stack merges; merge by API is gated
-status: approved
+status: done
 created: 2026-12-07T20:16:11Z
-updated: 2026-12-07T20:24:39Z
+updated: 2026-12-07T22:41:59Z
 approved_by: gmcnaught
 approved_at: 2026-12-07T20:24:39Z
 intake: I-030

@@ -537,3 +537,7 @@
 {"ts": "2026-12-07T21:55:41Z", "actor": "Grant McNaught", "event": "restack", "ref": "T-047", "parent": "T-045", "onto": "main", "result": "synced", "merged": false, "pushed": false, "retargeted": false, "synced": true}
 {"ts": "2026-12-07T22:01:27Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-047", "frm": "in-pr", "to": "done", "why": null}
 {"ts": "2026-12-07T22:01:27Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/restack-native-merge", "frm": "in-progress", "to": "done", "why": "rollup from T-047"}
+{"ts": "2026-12-07T22:41:59Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/restack-native-merge", "frm": "approved", "to": "done", "why": "owner's scratch check passed 2026-12-07: bottom merge synced (PRs 9, 10), whole-stack merge both done (PRs 10, 12)"}
+{"ts": "2026-12-07T22:41:59Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/forge-open-fixes", "frm": "approved", "to": "done", "why": "epic done; scratch check passed 2026-12-07"}
+{"ts": "2026-12-07T22:41:59Z", "actor": "Grant McNaught", "event": "new", "ref": "I-034", "type": "intake"}
+{"ts": "2026-12-07T22:42:17Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-034", "frm": "new", "to": "rejected", "why": "record only: no work to build"}
