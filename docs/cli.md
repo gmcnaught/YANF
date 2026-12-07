@@ -90,7 +90,7 @@ Transitions are checked against the contract:
 | `yanf forge preflight` | Is the code host's CLI (`gh`/`glab`) logged in, and is native stacking available? See [Code hosts](#code-hosts-yanf-forge) |
 | `yanf forge status <task>` | The task's pull request: `state`, `review_decision`, `ci`, `base` |
 | `yanf forge open <task>` | Push a verified task's verified commit to its branch, open its pull request against its stack base with the `yanf packet` body (or record the one already open), save `pr`, move it to `in-pr`. With native stacking on GitHub it puts the branch into a `gh stack` and submits it |
-| `yanf forge restack <task>` | After the task's pull request merged: move it to `done`, merge the new base into each dependent's branch (never a rebase), push them, retarget their pull requests. The same with native stacking on GitHub; with native stacking on GitLab, `needs-person` |
+| `yanf forge restack <task>` | After the task's pull request merged: move it to `done`, merge the new base into each dependent's branch (never a rebase), push them, retarget their pull requests. On GitHub, a dependent's branch that GitHub already rewrote is first set to `origin/<branch>` (`synced`), and a dependent whose pull request merged too is moved to `done`. The same with native stacking on GitHub; with native stacking on GitLab, `needs-person` |
 | `yanf log [--limit N]` | Recent audit log entries |
 
 ## A lifecycle by hand
@@ -466,7 +466,10 @@ names another commit (it was verified again).
 
 1. Refuses on local state before any host call: no `pr` (`no-pr`), not
    `in-pr` or `done` (`not-in-pr`), or a dependent's worktree that is dirty
-   (`dirty`) or on another branch (`worktree-mismatch`).
+   (`dirty`; untracked files count) or on another branch
+   (`worktree-mismatch`). It then records the sha of
+   `refs/remotes/origin/<branch>` for every dependent, before anything
+   fetches (step 5 uses it).
 2. Preflight. The host's native restack command (`gh stack sync`,
    `glab stack sync`) rewrites branches and is never run. On GitHub with
    native stacking, restack runs the chained restack below, exactly as
@@ -478,16 +481,67 @@ names another commit (it was verified again).
    pushed. The new base is the branch it merged into; anything but the base
    branch or a prerequisite's branch is `needs-person`.
 4. Moves the task to `done` (once).
-5. For each dependent with an open pull request, nearest first: checks the
-   pull request is still open, from its own branch in this repository, and
-   based where expected; fetches; fast-forwards a branch behind its remote;
-   merges `origin/<new base>` into it with `git merge` (never a rebase);
-   pushes it if it moved; retargets the pull request if the host hasn't.
-   Tasks stacked on a dependent then merge that dependent's branch.
+5. For each dependent (`in-pr`, with a `pr`), nearest first, reads its pull
+   request from the host:
+   - **Merged too** (the whole stack merged in one step): it gets the test
+     of step 3 (its own pull request, merged into the base branch or a
+     prerequisite's branch) and is moved to `done`; its row is `done`.
+     Nothing is fetched, merged, pushed or retargeted for it. The tasks
+     stacked on it are restacked onto the same new base as it was; their
+     pull requests may be based on that new base, on its branch or on the
+     parent's branch. Merged anywhere else: `needs-person`.
+   - **Closed without merging:** `needs-person`.
+   - **Open:** checks it is from its own branch in this repository and
+     based where expected, then fetches.
+     1. *Sync (GitHub only, whatever stacking was detected).* When all of
+        these hold, the branch and worktree are set to `origin/<branch>`
+        (`git reset --hard`): the local branch and `origin/<branch>` have
+        diverged; the local tip is the sha recorded in step 1 or the
+        `commit` of the task's PASS verify report (so every local commit
+        was on origin); and the worktree is clean, untracked files
+        included. The result is checked; if it didn't land, the branch is
+        put back and the row is `needs-person` naming the worktree. The
+        steps below then run from origin's commit. No `gh stack` command
+        is run.
+     2. Fast-forwards a branch behind its remote. A branch that has
+        diverged and wasn't synced is `needs-person`; the message names
+        three shas: the local tip, what `origin/<branch>` was before this
+        run's fetch, and what it is now.
+     3. Merges `origin/<new base>` into it with `git merge` (never a
+        rebase) if the branch lacks it.
+     4. Pushes it (unforced) if its tip differs from origin's.
+     5. Retargets the pull request if its base isn't the new base.
 
-Each row of `data.children` has a `status`: `restacked`, `up-to-date`,
-`conflict`, `needs-person`, `failed` or `skipped` (stacked on a branch that
-wasn't restacked). On a conflict, restack aborts the merge, pushes nothing for
+     Tasks stacked on a dependent then merge that dependent's branch.
+
+Each row of `data.children` has `task`, `branch`, `pr`, `onto`, `merged`,
+`pushed`, `retargeted` and a `status`:
+
+| `status` | Meaning |
+|---|---|
+| `restacked` | the branch was pushed or the pull request retargeted |
+| `synced` | the branch was set to `origin/<branch>` and nothing was pushed or retargeted: the host had already done both |
+| `up-to-date` | nothing to do (a rerun reports a synced branch this way) |
+| `done` | the dependent's pull request had merged too; it was moved to `done` |
+| `conflict` | merging the new base conflicted (the row has `files`) |
+| `needs-person`, `failed` | refused or failed; the row has `why` |
+| `skipped` | stacked on a branch that wasn't restacked |
+
+A synced row also has `synced: true`, `synced_from` (the old local sha) and
+`synced_to` (origin's sha); other rows don't have these fields. A synced
+branch that was then pushed or retargeted is `restacked` with `synced: true`.
+Exit codes are as before: 0 when every row is `restacked`, `synced`,
+`up-to-date` or `done`; 1 otherwise.
+
+On GitHub with native stacking, GitHub restacks the stack itself when a pull
+request merges: it rewrites each remaining branch onto the new base and
+retargets its pull request, so restack usually finds the sync case and
+reports `synced`. GitHub's restack is asynchronous. If `yanf forge restack`
+runs before it lands, the dependent hasn't diverged and steps 2 to 5 run as
+for chained stacking (merge, unforced push, retarget). Whether that can
+happen in practice, and what GitHub then does to the branch, is not known.
+
+On a conflict, restack aborts the merge, pushes nothing for
 that branch or anything stacked on it, writes
 `.yanf/epics/<epic>/updates/T-NNN/restack.json` and exits 1 with
 `restack-conflict` and the files; `yanf inbox` shows a `restack-conflict`
@@ -528,7 +582,9 @@ up where the last run stopped.
 - **`restack`** pushes merge commits to the dependents' branches, as
   `-u origin refs/heads/<b>:refs/heads/<b>` (unchanged). It only merges,
   never rebases or force-pushes, and on a conflict pushes nothing. The same
-  with native stacking on GitHub: restack runs no `gh stack` command.
+  with native stacking on GitHub: restack runs no `gh stack` command. The
+  sync (a branch GitHub already rewrote, set to `origin/<branch>`) is local
+  only and pushes nothing; neither does moving a merged dependent to `done`.
 - These pushes run inside `yanf`, so the hooks' push rules don't see them;
   the guard applies the same limits. The conductor runs `yanf forge open` and
   `yanf forge restack` under its `Bash(yanf *)` permission, without a prompt;
@@ -557,7 +613,7 @@ terminal. In a project with a `yanf.toml`, they:
 
 | Rule | Applies to |
 |---|---|
-| Deny `yanf gate approve`, `--allow-unchecked`, `yanf risk set --lower`, and merging PRs/MRs | all agents and the main conversation (except recorded chat approvals; see below) |
+| Deny `yanf gate approve`, `--allow-unchecked`, `yanf risk set --lower`, and merging PRs/MRs: the `gh pr merge`, `gh stack merge` and `glab mr merge` commands, and the same merge through the host's API (see [The merge rule](#the-merge-rule)) | all agents and the main conversation (except recorded chat approvals; see below) |
 | Deny edits that lower `impact`, `likelihood` or `risk` | all agents and the main conversation |
 | Allow one push form and deny every other push, wherever `git` appears in a command; deny git commands the hook can't read (see [The push rule](#the-push-rule)) | all agents and the main conversation |
 | Deny git config that can turn a command into a push or change one: `-c`/`--config-env`, `GIT_CONFIG*` variables, `git config` writes, and edits or shell writes to git's config files | all agents and the main conversation |
@@ -569,6 +625,32 @@ terminal. In a project with a `yanf.toml`, they:
 | Deny code edits by planning roles (product manager, architect, reviewer, qa) | those roles |
 | Deny implementer edits outside task worktrees (`.yanf/` progress logs are fine) | the implementer |
 | Block the implementer from stopping while its task is still `in-progress` | the implementer |
+
+### The merge rule
+
+The hook denies a Bash command whose text contains any of these, with the
+message "Merging is for people. Leave the pull request for the user to review
+and merge.":
+
+- `gh pr merge`, `gh stack merge` or `glab mr merge`;
+- `gh api` and a path matching `pulls/<number>/merge` (which covers
+  `merge-async`);
+- `gh api`, the word `graphql`, and `mergePullRequest` or
+  `enqueuePullRequest`;
+- `glab api` and a path matching `merge_requests/<number>/merge`.
+
+For the API forms the two (or three) parts may be anywhere in the command, in
+any order. The rule reads text, not meaning, so it also denies a `gh api` GET
+of `pulls/<number>/merge` (which only reads merge state) and a command that
+only mentions a merge command or endpoint in a string, such as a commit
+message; reword it or put the text in a file. It doesn't cover `curl` with a
+token, a script file or the web session: the server-side control is the
+repository's ruleset (design §8).
+
+A person merges. With native stacking on GitHub: a stacked pull request is
+merged in GitHub's web or mobile app (`gh pr merge` fails on one; GitHub
+requires its asynchronous merge API), merging one also merges the open pull
+requests below it in the stack, and GitHub then restacks the rest itself.
 
 ### The push rule
 

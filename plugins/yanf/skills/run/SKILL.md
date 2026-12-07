@@ -46,15 +46,24 @@ which can unblock builds. With a ref argument, check only that ref; with
 2. Restack brings the merged task's dependents up to date: it moves `<ref>`
    to `done`, merges the new base into each dependent's branch (a merge,
    never a rebase), pushes those branches, and retargets their pull
-   requests. Each row of `data.children` has a `status`.
+   requests. Each row of `data.children` has a `status`. With `ok: true`
+   every row is a success; report them as they are:
+   - `restacked`: the branch was pushed or the pull request retargeted.
+   - `synced`: GitHub had already rewritten the branch and retargeted the
+     pull request; restack set the local branch to `origin/<branch>` and
+     sent nothing.
+   - `done`: the dependent's pull request had merged too (merging one
+     stacked pull request also merges the open ones below it); restack
+     moved it to `done`. Don't run restack for it again.
+   - `up-to-date`: nothing to do.
 3. If restack returns `ok: false`, stop on that stack: don't rerun restack
    and don't touch its branches. Hand it to the person (§4):
    - `restack-conflict`: the conflicted files, the branch, and the inbox
      item's action (resolve the merge on the branch, commit, then
      `yanf forge restack <parent>`).
    - `needs-person`: the message as is. It names what to check (for example
-     a dependent's branch that has diverged from origin, or a pull request
-     on an unexpected base) or, on GitLab with native stacking, the command
+     a dependent's branch with a local commit origin never had, a pull
+     request closed without merging, or one on an unexpected base) or, on GitLab with native stacking, the command
      `glab stack sync`. Don't run it yourself.
    - anything else (`not-merged`, `dirty`, `push-rejected`, `git`…): the
      message.
@@ -65,13 +74,17 @@ which can unblock builds. With a ref argument, check only that ref; with
    `yanf forge open <ref>` only when the person says the cause is fixed.
 
 On GitHub, restack runs the same way with or without native stacking; it
-never runs `gh stack sync`.
+never runs `gh stack sync`. With native stacking GitHub restacks the stack
+itself when a pull request merges, so `synced` rows are the usual result.
 
 **Push reach.** Your `Bash(yanf *)` permission lets these run without a
 prompt:
 - `yanf forge restack` pushes merge commits to other tasks' branches (the
   dependents of the merged task), retargets their pull requests, and moves
-  the merged task to `done`.
+  the merged task to `done`, with any dependent whose pull request merged
+  too. On GitHub it also sets a dependent's local branch and worktree to
+  `origin/<branch>` when GitHub rewrote that branch and every local commit
+  was already on origin (local only; nothing is pushed for that).
 - `yanf forge open` pushes the task's branch. With native stacking on
   GitHub it also pushes the branches of the in-pr tasks below it in the
   stack, puts the branch into a `gh stack`, then runs
@@ -128,6 +141,20 @@ not look for a way around them:
 - merging a pull request
 - pushing to the base branch
 - editing `approved_by` or `status: approved`
+
+Merging includes the host's API: the hook denies any command whose text has
+`gh pr merge`, `gh stack merge` or `glab mr merge`, `gh api` with
+`pulls/<n>/merge` (or `merge-async`), `gh api graphql` with
+`mergePullRequest` or `enqueuePullRequest`, or `glab api` with
+`merge_requests/<n>/merge`. It matches text, so don't put those words in a
+command for any reason (a commit message, a search); it is denied too.
+
+What to tell the person about merging on GitHub with native stacking:
+- a stacked pull request is merged in GitHub's web or mobile app;
+  `gh pr merge` fails on one;
+- merging one also merges the open pull requests below it in the stack;
+- GitHub then restacks the rest of the stack itself, and the next run's
+  restack brings the local branches level.
 
 Nor do you rebase, force-push, or run a native stack command (`gh stack …`,
 `glab stack …`) yourself. When `yanf forge` names one in a `needs-person`
