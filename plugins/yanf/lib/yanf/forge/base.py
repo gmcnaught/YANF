@@ -67,6 +67,7 @@ class Driver(Protocol):
     cli: str  # the program it runs
     native_submit: NativeCommand
     native_restack: NativeCommand
+    restack_native_chained: bool  # with native stacking, `forge restack` runs the chained restack
 
     def auth(self) -> dict: ...
 
@@ -117,6 +118,11 @@ class BaseDriver:
     cli = ""
     native_submit: NativeCommand
     native_restack: NativeCommand
+    # With native stacking available, does `forge restack` run the chained
+    # restack (merges, unforced pushes through hostcli.push)? No: it runs
+    # nothing and hands `native_restack` to a person. Either way
+    # `native_restack` itself is never run.
+    restack_native_chained = False
 
     def __init__(self, cwd=None, clock=None):
         self.cwd = cwd

@@ -39,6 +39,7 @@ class GitLabDriver(BaseDriver):
     cli = "glab"
     native_submit = NativeCommand(("glab", "stack", "sync"), rewrites=True)
     native_restack = NativeCommand(("glab", "stack", "sync"), rewrites=True)
+    restack_native_chained = False  # restack with native stacking stays with a person
 
     def stacking(self):
         r = self._run("stack", "--help")

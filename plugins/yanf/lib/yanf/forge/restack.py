@@ -5,9 +5,12 @@ Run it for the task whose pull request merged (the parent). It:
 
 1. refuses on local state first: no `pr`, a status other than `in-pr` or
    `done`, or a dependent's worktree that is dirty or on another branch;
-2. runs preflight. With native stacking it runs nothing and returns
-   `needs-person` with the driver's restack command (`gh stack sync`,
-   `glab stack sync`: both rewrite branches);
+2. runs preflight. The driver's native restack command (`gh stack sync`,
+   `glab stack sync`: both rewrite branches) is never run. With native
+   stacking, a driver that declares `restack_native_chained` (GitHub) gets
+   the chained restack below, exactly as without native stacking; any other
+   (GitLab) runs nothing and returns `needs-person` with that command. The
+   result's `stacking` says which was detected (`native` or `chained`);
 3. reads the parent's pull request from the host. Not merged: `not-merged`.
    The new base is the branch it merged into (`baseRefName` / target
    branch), which must be the base branch or the branch of a task the parent
@@ -61,25 +64,29 @@ def run(repo, driver, task):
         raise YanfFail("restack needs the project's git repository", code="no-git")
     _check_worktrees(repo, task)
 
-    check = preflight(driver)
-    if check["stacking"] == "native":
+    stacking = preflight(driver)["stacking"]
+    if stacking == "native" and not driver.restack_native_chained:
         native = driver.native_restack.as_dict()
         why = "rewrites branches" if native["rewrites"] else "manages the stack itself"
         err = YanfFail(f"this project stacks natively: `{native['command']}` {why}, so YANF runs nothing; "
                        f"a person runs `{native['command']}`", code="needs-person", ref=task.ref)
-        return Result(data={"task": task.ref, "pr": pr, "native": native}, errors=[err.as_dict()], failed=True)
+        return _refused(task, pr, stacking, err, native=native)
+    # From here on native and chained stacking run the same chained restack. The
+    # driver's native restack command is never run.
 
     view = driver.view_pr(pr)
     if view["state"] != "merged":
-        raise YanfFail(f"{task.ref}'s pull request is {view['state']}, not merged; nothing to restack",
-                       code="not-merged", ref=task.ref)
+        return _refused(task, pr, stacking, YanfFail(
+            f"{task.ref}'s pull request is {view['state']}, not merged; nothing to restack",
+            code="not-merged", ref=task.ref))
     _check_own_pr(view, task, branch)
     new_base = view.get("base")
     expected = _expected_bases(repo, task)
     if new_base not in expected:
-        raise YanfFail(f"{task.ref} merged into {new_base!r}, which is neither the base branch nor the branch "
-                       f"of a task it depends on ({', '.join(sorted(expected))}); a person decides how to "
-                       "restack", code="needs-person", ref=task.ref)
+        return _refused(task, pr, stacking, YanfFail(
+            f"{task.ref} merged into {new_base!r}, which is neither the base branch nor the branch "
+            f"of a task it depends on ({', '.join(sorted(expected))}); a person decides how to "
+            "restack", code="needs-person", ref=task.ref))
     check_branch(new_base)
 
     advanced = False
@@ -91,7 +98,8 @@ def run(repo, driver, task):
     for child in _children(repo, task):
         run_.restack(child, onto=new_base, bases={branch, new_base})
 
-    data = {"task": task.ref, "pr": pr, "base": new_base, "advanced": advanced, "children": run_.rows}
+    data = {"task": task.ref, "pr": pr, "stacking": stacking, "base": new_base, "advanced": advanced,
+            "children": run_.rows}
     nxt = []
     if any(r["status"] == "conflict" for r in run_.rows):
         nxt.append(f"resolve the merge on each conflicted branch and commit it, then: yanf forge restack {task.ref}")
@@ -111,6 +119,12 @@ def run(repo, driver, task):
         return "\n".join(lines)
 
     return Result(data=data, errors=run_.errors, next=nxt, render=render, failed=bool(run_.errors))
+
+
+def _refused(task, pr, stacking, err, **extra):
+    """A refusal after preflight: a failed Result (exit 1) whose data says the stacking that was detected."""
+    return Result(data={"task": task.ref, "pr": pr, "stacking": stacking, **extra}, errors=[err.as_dict()],
+                  failed=True)
 
 
 # -- the walk -------------------------------------------------------------------
