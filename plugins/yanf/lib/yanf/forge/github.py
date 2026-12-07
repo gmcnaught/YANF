@@ -19,8 +19,17 @@ The native commands declared here, and the method that runs each:
 `submit` pushes every branch of the stack with `--force-with-lease` from
 inside gh: the caller sends the same commits through `hostcli.push` first, so
 that push changes nothing, and checks every remote ref afterwards (see
-base.py). `--auto` because submit can't run without a terminal otherwise;
-`--open` because `--auto` alone creates draft pull requests.
+base.py). `--auto` skips the editor and uses generated titles, said
+explicitly rather than relying on gh detecting a non-interactive terminal.
+With `--auto`, new pull requests are drafts unless `--open` is passed.
+`--open` marks new and existing pull requests in the stack ready for review,
+including an ancestor's that a person set to draft; that is a host write, so
+no ref check can see it.
+
+`init` and `add` record an existing branch without moving it. Each also
+creates the branch when the name doesn't exist, and switches the current
+checkout to the top branch unless that branch is checked out in another
+worktree (observed with gh-stack v0.3.0). Neither pushes.
 
 The `stack_*` methods go through the declaration guard (`BaseDriver._native`),
 check every branch name, and return the `hostcli.Completed` whatever the exit
@@ -117,8 +126,10 @@ class GitHubDriver(BaseDriver):
         ("gh", "stack", "submit", "--auto", "--open"), rewrites=False, pushes=True,
         note="Pushes every branch of the stack with --force-with-lease, from inside gh. YANF runs it only after "
              "sending the same commits through its own guarded push, so that push changes nothing, and it checks "
-             "every remote ref afterwards. --auto: submit can't run without a terminal otherwise. --open: --auto "
-             "alone creates draft pull requests.")
+             "every remote ref afterwards. --auto skips the editor and uses generated titles, said explicitly "
+             "rather than relying on gh detecting a non-interactive terminal. With --auto, new pull requests are "
+             "drafts unless --open is passed. --open marks new and existing pull requests in the stack ready for "
+             "review, including an ancestor's that a person set to draft; no ref check can see that.")
     native_restack = NativeCommand(
         ("gh", "stack", "sync"), rewrites=True, pushes=True,
         note="Never run by YANF: it rebases the stack and force-pushes. `yanf forge restack` merges and pushes "
@@ -130,11 +141,15 @@ class GitHubDriver(BaseDriver):
     native_init = NativeCommand(
         ("gh", "stack", "init"), rewrites=False, pushes=False,
         note="Run as `gh stack init --base <base> <branches…>`, bottom first: records a stack of existing branches "
-             "in the local stack record. It moves no branch and pushes nothing.")
+             "in the local stack record and moves no branch. It creates a branch whose name doesn't exist, and "
+             "switches the current checkout to the top branch unless that branch is checked out in another "
+             "worktree (observed with gh-stack v0.3.0). It pushes nothing.")
     native_add = NativeCommand(
         ("gh", "stack", "add"), rewrites=False, pushes=False,
         note="Run as `gh stack add <branch>`: records an existing branch on top of the stack the checked-out "
-             "branch is in. It moves no branch and pushes nothing.")
+             "branch is in and moves no branch. It creates the branch if the name doesn't exist, and switches "
+             "the current checkout to it unless it is checked out in another worktree (observed with gh-stack "
+             "v0.3.0). It pushes nothing.")
     restack_native_chained = True  # restack merges and pushes unforced; `gh stack sync` stays unrun
 
     # -- gh stack, one method per declared command. None of them raises on a non-zero exit.

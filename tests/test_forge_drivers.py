@@ -279,8 +279,15 @@ class PreflightTest(ForgeProject):
                     self.assertIsInstance(note, str)
                     self.assertTrue(note.strip(), name)
                 if host == "github":
-                    for part in ("--force-with-lease", "--auto", "--open", "guarded push", "remote ref"):
+                    for part in ("--force-with-lease", "--auto", "--open", "guarded push", "remote ref",
+                                 "skips the editor", "drafts unless --open", "new and existing pull requests",
+                                 "no ref check can see that"):
                         self.assertIn(part, notes["submit"])
+                    self.assertNotIn("without a terminal", notes["submit"])
+                    for name in ("init", "add"):
+                        for part in ("moves no branch", "creates", "switches the current checkout",
+                                     "another worktree", "pushes nothing"):
+                            self.assertIn(part, " ".join(notes[name].split()), name)
 
     def test_every_call_rechecks(self):
         for host in FORGES:
