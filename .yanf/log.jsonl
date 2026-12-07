@@ -412,3 +412,11 @@
 {"ts": "2026-12-06T21:26:46Z", "actor": "Claude", "event": "advance", "ref": "I-027", "frm": "triaged", "to": "promoted", "why": "covered by prd/forge-open-fixes (R5-R7)"}
 {"ts": "2026-12-06T21:26:49Z", "actor": "Claude", "event": "advance", "ref": "I-026", "frm": "triaged", "to": "promoted", "why": "covered by prd/forge-open-fixes (R1-R4)"}
 {"ts": "2026-12-06T23:51:49Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/forge-open-fixes", "by": "gmcnaught", "via": "chat", "quote": "yanf gate approve"}
+{"ts": "2026-12-06T23:56:19Z", "actor": "Grant McNaught", "event": "new", "ref": "epic/forge-open-fixes", "type": "epic"}
+{"ts": "2026-12-07T00:00:03Z", "actor": "Grant McNaught", "event": "new", "ref": "T-037", "type": "task"}
+{"ts": "2026-12-07T00:00:04Z", "actor": "Grant McNaught", "event": "new", "ref": "T-038", "type": "task"}
+{"ts": "2026-12-07T00:00:04Z", "actor": "Grant McNaught", "event": "new", "ref": "T-039", "type": "task"}
+{"ts": "2026-12-07T00:00:04Z", "actor": "Grant McNaught", "event": "new", "ref": "T-040", "type": "task"}
+{"ts": "2026-12-07T00:00:10Z", "actor": "Grant McNaught", "event": "new", "ref": "T-041", "type": "task"}
+{"ts": "2026-12-07T00:00:10Z", "actor": "Grant McNaught", "event": "new", "ref": "T-042", "type": "task"}
+{"ts": "2026-12-07T00:00:11Z", "actor": "Grant McNaught", "event": "new", "ref": "T-043", "type": "task"}
