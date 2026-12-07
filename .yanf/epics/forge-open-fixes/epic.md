@@ -2,9 +2,9 @@
 name: forge-open-fixes
 title: "Forge open: create the native stack, failures reach the inbox"
 prd: forge-open-fixes
-status: in-progress
+status: done
 created: 2026-12-06T23:56:19Z
-updated: 2026-12-07T00:16:22Z
+updated: 2026-12-07T19:55:12Z
 tracker_ref:
 ---
 
