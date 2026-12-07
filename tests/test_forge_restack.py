@@ -986,6 +986,29 @@ class RestackSyncTest(RestackProject):
                 if kind == "uncommitted":
                     self.rgit(wt, "checkout", "-q", "--", name)
 
+    def test_a_worktree_dirtied_after_the_up_front_check_is_not_synced(self):
+        """The sync's own clean check, just before the reset: nothing local is discarded."""
+        self.host_rewrites("B")
+        new = self.remote_sha("B")
+        wt = self.worktree("B")
+        for kind, name, text in (("uncommitted", "b.txt", "work in progress\n"), ("untracked", "new.txt", "new\n")):
+            with self.subTest(kind=kind):
+                (wt / name).write_text(text)
+                with mock.patch.object(restack_mod, "_check_worktrees"):  # dirtied after the up-front check
+                    code, res = self.restack()
+                self.assertEqual(code, 1, res)
+                self.assertEqual(self.errors(res), [("needs-person", self.ref["B"])])
+                self.assertIn("diverged", res["errors"][0]["message"])
+                self.assertNotIn("synced", self.rows(res)["B"])
+                self.assertEqual((wt / name).read_text(), text)
+                self.assertEqual((self.local_sha("B"), self.head("B"), self.remote_sha("B")),
+                                 (self.old["B"], self.old["B"], new))
+                self.assertEqual(self.git_calls("reset"), [])
+                self.assertEqual(self.pushes(), [])
+                self.assertEqual(self.retargets(), [])
+                if kind == "uncommitted":
+                    self.rgit(wt, "checkout", "-q", "--", name)
+
     def test_a_pull_request_still_on_the_parents_branch_is_synced_then_retargeted(self):
         self.only_b()
         self.host_rewrites("B", base="A")
