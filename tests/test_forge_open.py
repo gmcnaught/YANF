@@ -921,6 +921,46 @@ class NativeGitHubTest(OpenProject):
         self.assertEqual(self.remote_sha(self.a_branch), la)
         self.assertEqual(self.task(self.B).status, "in-pr")
 
+    def test_an_ancestor_synced_by_restack_is_accepted(self):
+        """T-044: A's parent Z merged and the host rewrote origin's A onto main. `yanf forge restack Z` sets
+        A's local branch to origin's commit; A's tip is then on origin (not its verified commit), so
+        opening B, stacked on A, accepts A without sending it."""
+        pr_z = "https://github.com/acme/app/pull/10"
+        z = self.ok("new", "task", "login", "Z")["ref"]
+        self.fill_task(z, "login")
+        repo = self.repo()
+        task = repo.get(z)
+        task.meta.update(status="in-pr", pr=pr_z, branch=f"yanf/login/{z}")
+        task.save()
+        task = repo.get(self.A)
+        task.meta.update(depends_on=[z], pr=PR_A)
+        task.save()
+        va = self.verified(self.A)
+        self.bare_fetch(va, self.a_branch)  # what `forge open` sent for A
+        new = self.bare_git("commit-tree", f"{va}^{{tree}}", "-p", "main", "-m", "A, rewritten by the host")
+        self.bare_git("update-ref", f"refs/heads/{self.a_branch}", new)
+        own = {"isCrossRepository": False, "headRepositoryOwner": {"login": "acme"}, "headRepository": {"name": "app"},
+               "reviewDecision": "", "statusCheckRollup": [], "baseRefName": "main"}
+        self.hosts.script("gh", ["pr", "view", pr_z], stdout=json.dumps(
+            {**own, "url": pr_z, "state": "MERGED", "headRefName": f"yanf/login/{z}",
+             "mergedAt": "2026-12-01T00:00:00Z"}))
+        self.hosts.script("gh", ["pr", "view", PR_A], stdout=json.dumps(
+            {**own, "url": PR_A, "state": "OPEN", "headRefName": self.a_branch, "mergedAt": None}))
+
+        data = self.ok("forge", "restack", z)
+        self.assertEqual([(r["task"], r["status"], r.get("synced"), r.get("synced_from"), r.get("synced_to"))
+                          for r in data["children"]], [(self.A, "synced", True, va, new)])
+        self.assertEqual((self.local_sha(self.a_branch), self.remote_sha(self.a_branch)), (new, new))
+        self.assertEqual(self.pushes(), [])
+
+        data = self.ok("forge", "open", self.B)
+        self.assertEqual((data["pr"], data["created"]), (GH_PR, True))
+        self.assertTrue(submitted(self.hosts.calls("gh")))
+        self.assertEqual(self.ancestor_pushes(), [])
+        self.assertEqual(self.remote_sha(self.a_branch), new)
+        self.assertEqual(self.remote_sha(self.branch), self.verified(self.B))
+        self.assertEqual(self.task(self.B).status, "in-pr")
+
     def drop_ancestor_commit(self, how):
         report = Repo(Config.load(self.tmp)).verify_for(self.A)
         if how == "no report":
