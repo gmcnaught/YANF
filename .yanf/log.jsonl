@@ -446,3 +446,11 @@
 {"ts": "2026-12-07T01:06:33Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-039", "frm": "in-pr", "to": "done", "why": null}
 {"ts": "2026-12-07T01:06:34Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-040", "frm": "in-verify", "to": "in-pr", "why": null}
 {"ts": "2026-12-07T01:06:34Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-040", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-07T01:06:50Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-038", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-07T01:15:19Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-038", "frm": "in-progress", "to": "blocked", "why": "Check fails on one assertion outside scope: tests/test_forge_restack.py:850 (added by T-040) asserts GitHubDriver.native_restack.as_dict() is exactly {command, argv, rewrites}; T-038 requires pushes and note in as_dict. Need tests/test_forge_restack.py added to scope to update that expected dict (2 lines). Everything else is built and committed (168301c, e9bbda3); see updates/T-038/progress.md"}
+{"ts": "2026-12-07T01:15:40Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-038", "frm": "blocked", "to": "in-progress", "why": "scope widened by one assertion in tests/test_forge_restack.py"}
+{"ts": "2026-12-07T01:17:01Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-038", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-07T01:25:01Z", "actor": "Grant McNaught", "event": "review", "ref": "T-038", "result": "FAIL"}
+{"ts": "2026-12-07T01:25:01Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-038", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
+{"ts": "2026-12-07T01:26:52Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-038", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-07T01:29:11Z", "actor": "Grant McNaught", "event": "review", "ref": "T-038", "result": "PASS"}
