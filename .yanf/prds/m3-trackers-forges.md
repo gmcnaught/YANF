@@ -206,8 +206,11 @@ Tests use recording doubles for `gh` and `glab`, and local bare repositories as 
 - Approvals given in the tracker (a label added by a person). That's a
   verifiable alternative to chat approvals, for a later PRD.
 - Merging, auto-merge, and the watch stage (CI on main, deploys), which is M4.
-- Rebasing or force-pushing any branch, including through native stack
-  tools. Those steps are handed to a person.
+- Rebasing any branch, or force-pushing one with YANF's own push, including
+  through native stack tools that rewrite branches (`gh stack sync`,
+  `glab stack sync`). Those steps are handed to a person. The
+  `--force-with-lease` push inside `gh stack submit` is the one exception,
+  described in requirement 4.
 
 ## Corrections
 Corrected 2026-12-07 (prd/forge-open-fixes, R12): the force-push wording,
