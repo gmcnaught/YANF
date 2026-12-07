@@ -12,6 +12,10 @@ GitHub's own organisations.
                                                  first and checks remote SHAs after;
                                                  see base.py)
     restack  gh stack sync     rewrites: true   (never run by YANF)
+
+`restack_native_chained`: with native stacking, `yanf forge restack` runs
+the chained restack (merges, unforced pushes through hostcli.push) instead
+of refusing; it still never runs `gh stack sync`.
 """
 
 import os
@@ -95,6 +99,7 @@ class GitHubDriver(BaseDriver):
     cli = "gh"
     native_submit = NativeCommand(("gh", "stack", "submit"), rewrites=False)
     native_restack = NativeCommand(("gh", "stack", "sync"), rewrites=True)
+    restack_native_chained = True  # restack merges and pushes unforced; `gh stack sync` stays unrun
 
     def stacking(self):
         r = self._run("stack", "--help")
