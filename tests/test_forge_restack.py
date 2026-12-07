@@ -489,6 +489,7 @@ class RestackRefusalTest(RestackProject):
                 code, res = self.restack()
                 self.assertEqual(code, 1, res)
                 self.assertIn("not-merged", self.codes(res))
+                self.assertEqual(res["data"], {"task": self.ref["A"], "pr": self.pr("A"), "stacking": "chained"})
                 self.assertEqual(self.status("A"), "in-pr")
                 self.assert_untouched()
 
@@ -498,6 +499,7 @@ class RestackRefusalTest(RestackProject):
         self.assertEqual(code, 1, res)
         self.assertIn("needs-person", self.codes(res))
         self.assertIn("release", res["errors"][0]["message"])
+        self.assertEqual(res["data"], {"task": self.ref["A"], "pr": self.pr("A"), "stacking": "chained"})
         self.assertEqual(self.status("A"), "in-pr")
         self.assert_untouched()
 
@@ -821,6 +823,24 @@ class RestackNativeGitHubTest(RestackProject):
         self.assertEqual(res["data"]["stacking"], "native")
         self.assert_no_native_commands()
         self.assert_no_sentinel()
+
+    def test_refusals_after_preflight_say_the_stacking(self):
+        """`not-merged` and an unexpected new base: exit 1, the same code, and `data` with the stacking detected."""
+        self.native_stacking()
+        cases = (("open", "main", "not-merged"), ("closed", "main", "not-merged"),
+                 ("merged", "release", "needs-person"))
+        for state, base, code_ in cases:
+            with self.subTest(state=state, base=base):
+                self.view("A", state, base=base)
+                code, res = self.restack()
+                self.assertEqual(code, 1, res)
+                self.assertIs(res["ok"], False)
+                self.assertEqual(self.errors(res), [(code_, self.ref["A"])])
+                self.assertEqual(res["data"], {"task": self.ref["A"], "pr": self.pr("A"), "stacking": "native"})
+                self.assertEqual(self.status("A"), "in-pr")
+                self.assert_untouched()
+        self.assertIn("release", res["errors"][0]["message"])
+        self.assert_no_native_commands()
 
     def test_the_choice_is_the_drivers_declaration(self):
         """restack reads `restack_native_chained`, not the host's name: GitHub: yes, GitLab and the default: no."""

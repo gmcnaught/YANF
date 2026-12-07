@@ -70,22 +70,23 @@ def run(repo, driver, task):
         why = "rewrites branches" if native["rewrites"] else "manages the stack itself"
         err = YanfFail(f"this project stacks natively: `{native['command']}` {why}, so YANF runs nothing; "
                        f"a person runs `{native['command']}`", code="needs-person", ref=task.ref)
-        return Result(data={"task": task.ref, "pr": pr, "stacking": stacking, "native": native},
-                      errors=[err.as_dict()], failed=True)
+        return _refused(task, pr, stacking, err, native=native)
     # From here on native and chained stacking run the same chained restack. The
     # driver's native restack command is never run.
 
     view = driver.view_pr(pr)
     if view["state"] != "merged":
-        raise YanfFail(f"{task.ref}'s pull request is {view['state']}, not merged; nothing to restack",
-                       code="not-merged", ref=task.ref)
+        return _refused(task, pr, stacking, YanfFail(
+            f"{task.ref}'s pull request is {view['state']}, not merged; nothing to restack",
+            code="not-merged", ref=task.ref))
     _check_own_pr(view, task, branch)
     new_base = view.get("base")
     expected = _expected_bases(repo, task)
     if new_base not in expected:
-        raise YanfFail(f"{task.ref} merged into {new_base!r}, which is neither the base branch nor the branch "
-                       f"of a task it depends on ({', '.join(sorted(expected))}); a person decides how to "
-                       "restack", code="needs-person", ref=task.ref)
+        return _refused(task, pr, stacking, YanfFail(
+            f"{task.ref} merged into {new_base!r}, which is neither the base branch nor the branch "
+            f"of a task it depends on ({', '.join(sorted(expected))}); a person decides how to "
+            "restack", code="needs-person", ref=task.ref))
     check_branch(new_base)
 
     advanced = False
@@ -118,6 +119,12 @@ def run(repo, driver, task):
         return "\n".join(lines)
 
     return Result(data=data, errors=run_.errors, next=nxt, render=render, failed=bool(run_.errors))
+
+
+def _refused(task, pr, stacking, err, **extra):
+    """A refusal after preflight: a failed Result (exit 1) whose data says the stacking that was detected."""
+    return Result(data={"task": task.ref, "pr": pr, "stacking": stacking, **extra}, errors=[err.as_dict()],
+                  failed=True)
 
 
 # -- the walk -------------------------------------------------------------------
