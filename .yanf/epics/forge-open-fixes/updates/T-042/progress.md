@@ -22,3 +22,22 @@
   one native open starts about 38); exit codes 2, 4, 5, 8 are two tests of two runs each.
 - Open: `yanf check --task T-042` took 90s against the 120s budget (about 80s before; 19 new tests).
 - Open: `data.note` and the new steps are not in `docs/cli.md` or `docs/design.md`; T-043 owns those.
+
+## 2026-12-06, rework after review FAIL at 734a252 (commit e808b7d)
+- Did: `_check_bases` no longer skips an `in-pr` ancestor with no `pr`: it looks the pull request up
+  with `_ours(drv.find_pr(<ancestor branch>))` and checks its base. The URL found is not written to
+  the ancestor's task. None found: `needs-person` after submit exit 0 and on a native rerun. This
+  replaces the first "Decided" entry above.
+- Decided: after submit exit 9, an ancestor with no pull request is left alone (`chained=True`). The
+  chained path opens a pull request on an `in-pr` ancestor's branch without checking that the
+  ancestor has one, and gh stack opened none. An ancestor that has one is still base-checked.
+- Did: the pull request found after submit must be open, else `needs-person` (review item 5).
+- Did: the origin-at-V check reuses the remote listing made after submit instead of listing again
+  (two fewer subprocesses per native open; T-041's two-open rerun test was at 101 against the limit
+  of 100 once the ancestor lookup was added).
+- Did: tests for each review item; `NativeGitHubTest.setUp` and `StackProject.setUp` script the lookup
+  for A's branch (`pr_lookup`), `bottom_ancestor` scripts Z's.
+- Open: a native rerun can't tell whether the earlier run's submit exited 9. With an ancestor that has
+  no pull request at all, a rerun after an exit-9 run whose edit failed is `needs-person` until a
+  person opens the ancestor's pull request.
+- Open: `yanf check --task T-042` took 93s against the 120s budget.

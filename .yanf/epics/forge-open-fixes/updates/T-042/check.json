@@ -1,8 +1,8 @@
 {
   "suite": "default",
-  "ran_at": "2026-12-07T03:52:45Z",
+  "ran_at": "2026-12-07T04:13:44Z",
   "ok": true,
-  "total_seconds": 88.4,
+  "total_seconds": 97.56,
   "budget_seconds": 120,
   "over_budget": false,
   "checks": [
@@ -25,11 +25,11 @@
       "command": "python3 tests/parallel.py",
       "ok": true,
       "exit_code": 0,
-      "seconds": 88.17
+      "seconds": 97.34
     }
   ],
   "cwd": "/Users/gmcnaught/projects/YANF/.yanf/worktrees/T-042",
-  "head": "734a252accdce2e58ca9c94c599cdb3ea5bf0b6d788eb247a9b7e99fd78eb8c1",
+  "head": "e808b7d6691098b1325cf98d9958b91aa01c26898504336f578422b58d7c48a5",
   "branch": "yanf/forge-open-fixes/T-042",
   "clean": true
 }
