@@ -67,13 +67,18 @@ APPROVAL_LINE = re.compile(
 TASK_ID = re.compile(r"\bT-\d{3,}\b")
 
 GATE_APPROVE = re.compile(r"\byanf\b[^;&|\n]*\bgate\s+approve\b")
+MERGE_REASON = "Merging is for people. Leave the pull request for the user to review and merge."
 BASH_RULES = [
     (re.compile(r"\byanf\b[^;&|\n]*\brisk\s+set\b[^;&|\n]*--lower\b"),
      "Lowering a risk rating is a person's call. Raise it if you need to, or ask the user."),
     (re.compile(r"\byanf\b[^;&|\n]*--allow-unchecked\b"),
      "Skipping checks is a person's decision. Get `yanf check` passing, or ask the user."),
-    (re.compile(r"\bgh\s+(pr|stack)\s+merge\b|\bglab\s+mr\s+merge\b"),
-     "Merging is for people. Leave the pull request for the user to review and merge."),
+    (re.compile(r"\bgh\s+(pr|stack)\s+merge\b|\bglab\s+mr\s+merge\b"), MERGE_REASON),
+    # The same merge through the host's API. Each rule is two conditions anywhere in the command
+    # text (the rules are applied with `search`, so the lookaheads are anchored with \A).
+    (re.compile(r"(?s)\A(?=.*\bgh\s+api\b)(?=.*\bpulls/\d+/merge)"), MERGE_REASON),
+    (re.compile(r"(?s)\A(?=.*\bgh\s+api\b)(?=.*\bgraphql\b)(?=.*(?:merge|enqueue)PullRequest)"), MERGE_REASON),
+    (re.compile(r"(?s)\A(?=.*\bglab\s+api\b)(?=.*\bmerge_requests/\d+/merge)"), MERGE_REASON),
 ]
 SHELL_WRITE = re.compile(r"\bsed\s+(-\w*\s+)*-\w*i|\bperl\s+-\w*i|\btee\b|>|\bwrite_text\b|\bopen\(")
 

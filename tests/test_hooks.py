@@ -68,6 +68,54 @@ class HookTest(ProjectTest):
         self.assertEqual(self.bash("yanf gate check prd/login"), "allow")
         self.assertEqual(self.bash("yanf advance T-001 in-progress"), "allow")
 
+    def test_merge_through_the_host_api_is_denied(self):
+        merge = "Merging is for people. Leave the pull request for the user to review and merge."
+        mutation = "gh api graphql -f query='mutation { %s(input: {...}) { clientMutationId } }'"
+        cases = [
+            # the existing commands
+            ("gh pr merge 12 --squash", "deny"),
+            ("gh stack merge", "deny"),
+            ("cd x && glab mr merge 3", "deny"),
+            # REST
+            ("gh api -X PUT repos/o/r/pulls/9/merge", "deny"),
+            ("gh api -X PUT /repos/o/r/pulls/9/merge-async", "deny"),
+            ("gh api --method PUT /repos/o/r/pulls/9/merge -f merge_method=squash", "deny"),
+            ("gh api pulls/9/merge", "deny"),
+            ("cd x && gh  api -X PUT repos/o/r/pulls/9/merge", "deny"),
+            ("gh api repos/o/r/pulls/9/merge", "deny"),  # a GET: accepted false positive
+            ("glab api -X PUT projects/1/merge_requests/9/merge", "deny"),
+            ("glab api --method PUT /projects/o%2Fr/merge_requests/9/merge", "deny"),
+            # GraphQL
+            (mutation % "mergePullRequest", "deny"),
+            (mutation % "enqueuePullRequest", "deny"),
+            ("gh api graphql -F query=@q.graphql -f name=mergePullRequest", "deny"),
+            ("gh api graphql -f query='\nmutation {\n  mergePullRequest(input: {}) { clientMutationId }\n}'", "deny"),
+            ("gh api -H 'X-Flag: 1' graphql -f query='mutation { enqueuePullRequest(input: {}) { x } }'", "deny"),
+            # reads
+            ("gh api repos/o/r/pulls/9", "allow"),
+            ("gh api repos/o/r/pulls/9/commits", "allow"),
+            ("gh api repos/o/r/pulls", "allow"),
+            ("gh pr view 9", "allow"),
+            ("gh api graphql -f query='{ viewer { login } }'", "allow"),
+            ("glab api projects/1/merge_requests/9", "allow"),
+            ("glab api projects/1/merge_requests/9/notes", "allow"),
+            ("glab mr view 9", "allow"),
+        ]
+        for command, want in cases:
+            with self.subTest(command=command):
+                # One hooks.handle call per case, as bash() makes it, keeping the whole output
+                # so the denial's message can be checked too.
+                out, code = hooks.handle("pre-tool-use", {
+                    "hook_event_name": "PreToolUse", "cwd": str(self.tmp), "tool_name": "Bash",
+                    "tool_input": {"command": command}})
+                self.assertEqual(code, 0)
+                if want == "deny":
+                    self.assertIsNotNone(out)
+                    self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+                    self.assertEqual(out["hookSpecificOutput"]["permissionDecisionReason"], merge)
+                else:
+                    self.assertIsNone(out)
+
     def test_git_push_rules(self):
         self.assertEqual(self.bash("git push -u origin yanf/login/T-001"), "deny")  # no explicit :dst
         self.assertEqual(self.bash("git status && git push origin main"), "deny")
