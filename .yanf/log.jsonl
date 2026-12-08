@@ -602,3 +602,10 @@
 {"ts": "2026-12-08T02:59:41Z", "actor": "Grant McNaught", "event": "review", "ref": "T-051", "result": "PASS"}
 {"ts": "2026-12-08T03:00:06Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-051", "pr": "https://github.com/gmcnaught/YANF/pull/15", "created": true}
 {"ts": "2026-12-08T03:00:07Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-051", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-08T06:21:09Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-052", "by": "gmcnaught", "via": "chat", "quote": "T-052, T-055, T-056 and T-057 approved."}
+{"ts": "2026-12-08T06:21:10Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-055", "by": "gmcnaught", "via": "chat", "quote": "T-052, T-055, T-056 and T-057 approved."}
+{"ts": "2026-12-08T06:21:11Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-056", "by": "gmcnaught", "via": "chat", "quote": "T-052, T-055, T-056 and T-057 approved."}
+{"ts": "2026-12-08T06:21:12Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-057", "by": "gmcnaught", "via": "chat", "quote": "T-052, T-055, T-056 and T-057 approved."}
+{"ts": "2026-12-08T06:21:19Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-051", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-08T06:21:20Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-054", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-08T06:21:20Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-052", "frm": "open", "to": "in-progress", "why": null}
