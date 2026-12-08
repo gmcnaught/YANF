@@ -845,8 +845,16 @@ section is the design; these parts of it exist:
   `product-manager` slot. Its tool list is narrower (Read, Grep, Glob, Bash,
   Write; no Edit, web, skills or agents), and its charter allows five
   commands and forbids status changes, approvals, triage and edits. Those
-  limits are instructions in this slice: no hook or allowlist enforces them
+  command limits are still instructions: no hook or allowlist enforces them
   yet (the allowlist below comes with the schedule).
+- **Body-file limit, enforced by the engine** (prd/pm-hardening R4):
+  `yanf tracker comment` and `yanf report post` take `--body-file` only as
+  `-` or a regular file in the temp directory outside the project, and
+  refuse anything else with exit 2 `usage`. It is the one limit on the pass
+  that doesn't rest on its instructions.
+- **Markers match the posting account:** a stuck-task note or a day's digest
+  is replaced only when the comment carrying its marker was written by the
+  account `gh` is authenticated as (§7).
 
 Not built: `yanf tracker pull` (nothing is read back from the tracker),
 proposals (`yanf proposal`, the `yanf-proposal` label), the schedule (cloud
