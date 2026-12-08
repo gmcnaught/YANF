@@ -1,12 +1,14 @@
 ---
 name: guardrail-hardening
 title: "Guardrail hardening: forged approvals, hook bypasses, root resolution"
-status: in-review
+status: approved
 created: 2026-12-08T21:17:00Z
-updated: 2026-12-08T22:32:56Z
-approved_by:
-approved_at:
+updated: 2026-12-08T22:45:14Z
+approved_by: Grant McNaught
+approved_at: 2026-12-08T22:45:14Z
 intake: I-047
+approved_via: chat
+approved_quote: "approve prd/guardrail-hardening,"
 ---
 
 # PRD: Guardrail hardening: forged approvals, hook bypasses, root resolution
