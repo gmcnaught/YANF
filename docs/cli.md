@@ -87,6 +87,7 @@ Transitions are checked against the contract:
 | `yanf tracker preflight` | Can the tracker be reached? For `github`: is `gh` logged in for `origin`'s host, and is the repository public (a warning)? See [Trackers](#trackers) |
 | `yanf tracker sync` | Bring the tracker in line with `.yanf/`: create, update and close issues, recording each `tracker_ref`. A no-op for `markdown` |
 | `yanf tracker record <ref> <key> [--replace]` | Save a tracker key (an issue number) on an epic or task by hand; `--replace` changes one already recorded |
+| `yanf tracker comment <ref> --body-file <path> [--key <key>]` | Post text on an epic's or task's issue; with `--key`, one comment per key, replaced on the next call. The text is checked for size and credentials before anything is sent. See [Comments](#comments-yanf-tracker-comment) |
 | `yanf forge preflight` | Is the code host's CLI (`gh`/`glab`) logged in, is native stacking available, and is the base branch protected (`base_protection`, a report only)? See [Code hosts](#code-hosts-yanf-forge) |
 | `yanf forge status <task>` | The task's pull request: `state`, `review_decision`, `ci`, `base` |
 | `yanf forge open <task>` | Push a verified task's verified commit to its branch, open its pull request against its stack base with the `yanf packet` body (or record the one already open), save `pr`, move it to `in-pr`. With native stacking on GitHub it puts the branch into a `gh stack` and submits it |
@@ -233,7 +234,7 @@ person changes there comes back.
 
 | `tracker` | What it does |
 |---|---|
-| `markdown` (default) | The `.yanf/` files are the record. `sync` changes nothing; `record` refuses (`no-tracker`) |
+| `markdown` (default) | The `.yanf/` files are the record. `sync` changes nothing; `record` refuses (`no-tracker`); `comment` appends to the artifact's `updates/<ref>/log.md` |
 | `github` | GitHub Issues, through `gh` |
 | `jira` | **Not available yet.** The owner deferred the Jira adapter. `yanf init --tracker jira` writes it, but every `yanf tracker` command then exits 2 with `not-implemented`, as do the `sync` actions `yanf next` offers. Use `markdown` or `github` |
 | `jira-rest` | Reserved for a later PRD; exits 2 with `not-implemented` |
@@ -314,6 +315,76 @@ and never reach an issue, the log or an error.
 | `bad-key`, `bad-type` | `record` with something that isn't an issue number, or for something that isn't an epic or task |
 
 Exit 2: `no-cli` (`gh` isn't installed), `bad-config`, `not-implemented`.
+
+### Comments (`yanf tracker comment`)
+
+`yanf tracker comment <ref> --body-file <path> [--key <key>]` posts text a
+person or agent wrote on the issue of an epic or task.
+
+- `<ref>` is an epic or task (`epic/name`, `T-001`); anything else exits 1
+  with `bad-type`.
+- `--body-file <path>` is the text, as UTF-8; `--body-file -` reads standard
+  input. The text is trimmed. A missing or unreadable file, or an empty body,
+  exits 2 (`usage`).
+- `--key <key>` keeps one comment per key. `<key>` matches
+  `[A-Za-z0-9._-]{1,64}`; anything else exits 2 (`usage`) and nothing is sent.
+  Without `--key` every call adds a comment.
+
+What each tracker does:
+
+- **`github`**: without `--key`, one call,
+  `gh api repos/<owner>/<repo>/issues/<n>/comments --method POST -f body=<text>`,
+  where `<n>` is the artifact's `tracker_ref`. With `--key`, the comment's
+  first line is the hidden marker `<!-- yanf-note:<key> -->`. The command
+  first reads the issue's comments (100 to a page); if one of them, by any
+  author, has that marker as its first line, that comment is edited and none
+  is added. The first such comment is used when there are several. If the
+  read fails, nothing is written, so running it again can't leave two.
+- **`markdown`**: appends the text to the artifact's `updates/<ref>/log.md`
+  (`updates/epic-<name>/log.md` for an epic), under a heading with the time
+  and who ran it. `--key` is accepted and ignored: the log keeps every entry.
+
+**The body check.** A comment on a public repository is public, notifies
+watchers and can't be unsent, so the text is checked before the tracker is
+asked to do anything, on every tracker:
+
+- Over 60,000 characters, or over 120,000 bytes as UTF-8, exits 1 with
+  `body-too-long`.
+- A token (`ghp_…`, `github_pat_…`, `glpat-…` and the other host token
+  prefixes), a URL carrying a user or password (`https://user:pw@host`,
+  `ssh://git@host/x`) or a token query parameter (`?token=…`,
+  `access_token`, `private_token`, `oauth_token`, `password`) exits 1 with
+  `secret-in-body`. The message names the line numbers, counted from the top
+  of the file, and never the text. Nothing is sent: rewrite those lines and
+  run it again. The scp form of a remote (`git@host:owner/repo`) is fine.
+- An authorization-header value (`Authorization: Bearer …`) and a bare
+  `user:secret@host` also match ordinary prose, such as
+  `reviewer:principal-reviewer@yanf-sdlc`, so they don't refuse. The body is
+  sent with each match replaced by `[redacted]`, and the result's `warnings`
+  names the lines (`line 2: redacted a credential-shaped value`; printed as
+  `!` lines in the text output).
+
+`data` is `{ref, tracker, tracker_ref, action, url, warnings}`. `action` is
+`created`, `updated` (a keyed comment was replaced) or `appended`
+(`markdown`). `url` is the comment's address on GitHub, `null` if `gh`'s
+reply didn't carry one; `markdown` has no `url` and its `tracker_ref` is
+`null`. The command logs `tracker-comment` with the ref, tracker, action and
+key, never the body.
+
+| Code (exit 1) | Meaning |
+|---|---|
+| `not-synced` | the artifact has no `tracker_ref` (`github`); run `yanf tracker sync` first. No call is made |
+| `not-found` | GitHub answered 404 for the issue (deleted or transferred); the message has its number, and no issue is created in its place |
+| `too-many-comments` | the issue has more than 500 comments, the most the marker lookup reads; nothing is added |
+| `secret-in-body` | the body holds a credential; see the body check |
+| `body-too-long` | the body is over the size limit |
+| `bad-type` | `<ref>` isn't an epic or task |
+| `bad-key` | the artifact's `tracker_ref` isn't an issue number |
+| `gh-failed` | a `gh` call failed (a read that failed adds nothing; a failed edit doesn't add a comment instead) |
+| `auth`, `unreachable`, `rate-limited` | as for `sync` |
+
+Exit 2: `usage` (no ref, no `--body-file`, a bad `--key`, an empty or
+unreadable body), `no-cli`, `not-implemented` (`tracker = "jira"`).
 
 ## Code hosts (`yanf forge`)
 
