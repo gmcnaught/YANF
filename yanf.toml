@@ -2,7 +2,7 @@
 # Docs: https://github.com/gmcnaught/yanf/blob/main/docs/design.md
 
 # Where issues live: "markdown" (the .yanf/ files are the record), "github" or "jira".
-tracker = "markdown"
+tracker = "github"
 # Where pull requests live: "github" or "gitlab".
 forge = "github"
 
