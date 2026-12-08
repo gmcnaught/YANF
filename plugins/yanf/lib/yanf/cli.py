@@ -6,8 +6,11 @@ otherwise. Exit codes: 0 ok, 1 expected failure, 2 usage/environment error.
 
 import argparse
 import json
+import os
 import re
+import stat
 import sys
+import tempfile
 from pathlib import Path
 
 from . import __version__
@@ -651,15 +654,73 @@ COMMENT_USAGE = "usage: yanf tracker comment <ref> --body-file <path|-> [--key <
 NOTE_KEY = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
 
-def _read_body(path):
-    """The text of `--body-file`: a file, or standard input for `-`. Unreadable is exit 2."""
+BODY_FILE_PLACE = "--body-file must be - (standard input) or a file in the temp directory outside the project"
+BODY_FILE_KIND = "the body file isn't a readable regular file"
+_SLASH_TMP = "/tmp"
+
+
+def _same_dir(a, b):
+    """Whether two paths are one directory, however they are spelled (a case-insensitive volume)."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def _body_file_path(path, config):
+    """The resolved path of `--body-file`, if the rule allows its location; else exit 2.
+
+    Allowed: inside the temp directory or `/tmp`, and not inside the project root or the
+    directory the command runs from (a task worktree). Symlinks are followed on both sides
+    before comparing. Nothing is opened here, and no message shows the path.
+    """
+    refuse = YanfError(BODY_FILE_PLACE, code="usage")
+    try:
+        if not path:
+            raise refuse
+        resolved = Path(path).resolve()
+        allowed = [Path(d).resolve() for d in (tempfile.gettempdir(), _SLASH_TMP)]  # read at each call
+        closed = [Path(d).resolve() for d in (config.root, config.work_dir)]
+    except (OSError, ValueError, RuntimeError):  # a NUL in the path, a symlink loop
+        raise refuse from None
+    if not any(resolved.is_relative_to(d) for d in allowed):
+        raise refuse
+    if any(resolved.is_relative_to(d) for d in closed):
+        raise refuse
+    # The same check by identity: a project in the temp directory, reached by another spelling.
+    if any(_same_dir(parent, d) for parent in resolved.parents for d in closed):
+        raise refuse
+    return resolved
+
+
+def _read_body(path, config):
+    """The text of `--body-file`: standard input for `-`, or a regular file where the rule allows one.
+
+    The location is checked on the resolved path before anything is opened. That resolved path
+    is then opened without following a link (one put there after the check fails the open) and
+    without blocking (a FIFO), the open descriptor is checked to be a regular file, and the text
+    is read from that descriptor: the file checked is the file read. Every refusal is exit 2.
+    """
+    shown = "standard input" if path == "-" else "the body file"  # never the path or its contents
     try:
         if path == "-":
             return sys.stdin.read()
-        return Path(path).read_text(encoding="utf-8")
+        resolved = _body_file_path(path, config)
+        try:
+            fd = os.open(resolved, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError:  # missing, a link (ELOOP), no permission
+            raise YanfError(BODY_FILE_KIND, code="usage") from None
+        try:
+            regular = stat.S_ISREG(os.fstat(fd).st_mode)
+        except OSError:
+            regular = False
+        if not regular:  # a directory, FIFO or device
+            os.close(fd)
+            raise YanfError(BODY_FILE_KIND, code="usage")
+        with os.fdopen(fd, "r", encoding="utf-8") as f:
+            return f.read()
     except (OSError, UnicodeError) as e:
         why = e.strerror if isinstance(e, OSError) and e.strerror else "it isn't UTF-8 text"
-        shown = "standard input" if path == "-" else "the body file"  # not the path or its contents
         raise YanfError(f"can't read {shown}: {why}", code="usage") from None
 
 
@@ -675,7 +736,7 @@ def _tracker_comment(repo, tr, args):
     if art.type not in ("epic", "task"):
         raise YanfFail(f"{art.ref} is a {art.type}; only epics and tasks take tracker comments",
                        code="bad-type", ref=art.ref)
-    body, warnings = tracker_common.outgoing_body(_read_body(args.body_file))
+    body, warnings = tracker_common.outgoing_body(_read_body(args.body_file, repo.config))
     res = tr.comment(art, body, key=key)
     warnings = warnings + list(res.get("warnings") or [])  # the body check's, then the adapter's
     res = {**res, "warnings": warnings}
@@ -703,7 +764,7 @@ def cmd_report(args):
     if args.body_file is None:
         raise YanfError("usage: yanf report post --body-file <path|-> [--date YYYY-MM-DD]", code="usage")
     report_mod.digest_date(args.date)  # a bad date is refused before standard input is read
-    return report_mod.post(repo, _read_body(args.body_file), args.date)
+    return report_mod.post(repo, _read_body(args.body_file, repo.config), args.date)
 
 
 def cmd_log(args):
@@ -860,7 +921,8 @@ def build_parser():
     s.add_argument("ref", nargs="?", help="record, comment: the epic or task (T-001, epic/name)")
     s.add_argument("key", nargs="?", help="record: the tracker's key for it (PROJ-12, an issue number)")
     s.add_argument("--replace", action="store_true", help="record: change a key that is already recorded")
-    s.add_argument("--body-file", dest="body_file", help="comment: the file holding the text; - reads standard input")
+    s.add_argument("--body-file", dest="body_file",
+                   help="comment: the file holding the text, in the temp directory; - reads standard input")
     s.add_argument("--key", dest="note_key", metavar="KEY",
                    help="comment: keep one comment per key, replacing the last one posted with it ([A-Za-z0-9._-]{1,64})")
 
@@ -871,7 +933,8 @@ def build_parser():
     s = sub.add_parser("report", parents=[common], help="PM loop material: the digest's facts; post a written digest")
     s.add_argument("action", choices=["digest", "post"])
     s.add_argument("--since", help="digest: an ISO time (no zone means UTC) or <N>d / <N>h (default 1d)")
-    s.add_argument("--body-file", dest="body_file", help="post: the file holding the digest text; - reads standard input")
+    s.add_argument("--body-file", dest="body_file",
+                   help="post: the file holding the digest text, in the temp directory; - reads standard input")
     s.add_argument("--date", help="post: the digest's date, YYYY-MM-DD (default: today)")
 
     s = sub.add_parser("log", parents=[common], help="recent audit log entries")

@@ -343,8 +343,19 @@ person or agent wrote on the issue of an epic or task.
 - `<ref>` is an epic or task (`epic/name`, `T-001`); anything else exits 1
   with `bad-type`.
 - `--body-file <path>` is the text, as UTF-8; `--body-file -` reads standard
-  input. The text is trimmed. A missing or unreadable file, or an empty body,
-  exits 2 (`usage`).
+  input. The text is trimmed. An empty body exits 2 (`usage`).
+- `<path>` must be a regular file in the temp directory and outside the
+  project, on every tracker. With symlinks followed, it has to lie inside the
+  system temp directory (Python's `tempfile.gettempdir()`, which reads
+  `TMPDIR`) or `/tmp`, and not inside the project root or the directory the
+  command runs from (a task worktree), even when the project itself is in the
+  temp directory. Anything else (`.env`, `~/.ssh/id_ed25519`, `/etc/hosts`, a
+  link in the temp directory that points to one of them) exits 2 (`usage`).
+  The location is checked before the file is opened. The file is then opened
+  by its resolved path without following a link, and a path that is missing
+  or isn't a regular file (a directory, a FIFO) exits 2 (`usage`) as well. The
+  message never shows the path. `TMPDIR` is read as set: pointing it at a
+  directory that holds private files defeats the limit.
 - `--key <key>` keeps one comment per key. `<key>` matches
   `[A-Za-z0-9._-]{1,64}`; anything else exits 2 (`usage`) and nothing is sent.
   Without `--key` every call adds a comment.
@@ -420,7 +431,9 @@ key, never the body.
 | `auth`, `unreachable`, `rate-limited` | as for `sync` |
 
 Exit 2: `usage` (no ref, no `--body-file`, a bad `--key`, an empty or
-unreadable body), `no-cli`, `not-implemented` (`tracker = "jira"`).
+unreadable body, a `--body-file` path that isn't a regular file in the temp
+directory outside the project; checked before the file is opened, and the
+path isn't shown), `no-cli`, `not-implemented` (`tracker = "jira"`).
 
 ### Posting the digest (`yanf report post`)
 
@@ -429,8 +442,12 @@ person or agent wrote, one per day. Posting again for the same date replaces
 that day's digest.
 
 - `--body-file <path>` is the text, as UTF-8; `--body-file -` reads standard
-  input. The text is trimmed. A missing or unreadable file, or an empty body,
-  exits 2 (`usage`).
+  input. The text is trimmed. An empty body exits 2 (`usage`).
+- `<path>` follows [the same rule as for comments](#comments-yanf-tracker-comment),
+  on every tracker: a regular file whose resolved path is inside the temp
+  directory or `/tmp` and outside the project root and the directory the
+  command runs from. Anything else exits 2 (`usage`); the location is checked
+  before the file is opened, and the message never shows the path.
 - `--date` is the day the digest is for; the default is today's local date.
   Anything that isn't a real day written `YYYY-MM-DD` (`2026-13-40`,
   `2026-1-5`) exits 2 (`usage`) and nothing is sent.
@@ -494,8 +511,10 @@ or path, never the body.
 | `gh-failed` | a `gh` call failed. After a failed label or issue create nothing was posted; an issue that was created is found by its label on the next run. Also: the account `gh` uses can't be read (`gh api user` failed, as it does with a 403 for a GitHub App installation token such as Actions' `GITHUB_TOKEN`, which isn't supported, or its reply has no integer `id`); nothing was posted or created |
 | `auth`, `unreachable`, `rate-limited`, `no-remote` | as for `sync`; no local file changes |
 
-Exit 2: `usage` (no `--body-file`, an empty or unreadable body, a bad
-`--date`, `--since`), `no-cli`, `not-implemented` (`tracker = "jira"`).
+Exit 2: `usage` (no `--body-file`, an empty or unreadable body, a
+`--body-file` path that isn't a regular file in the temp directory outside
+the project; checked before the file is opened, and the path isn't shown; a
+bad `--date`, `--since`), `no-cli`, `not-implemented` (`tracker = "jira"`).
 
 ## Code hosts (`yanf forge`)
 

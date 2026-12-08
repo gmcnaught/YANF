@@ -10,7 +10,10 @@ from parts, so no scanner reads this file as a leak.
 import contextlib
 import io
 import json
+import shutil
 import subprocess
+import tempfile
+from pathlib import Path
 from unittest import mock
 
 import doubles
@@ -73,8 +76,15 @@ def state(root):
 
 
 class PostMixin:
+    def body_dir(self):
+        """The test's directory for body files: in the temp directory, outside the project (T-060)."""
+        if not hasattr(self, "_body_dir"):
+            self._body_dir = Path(tempfile.mkdtemp(prefix="yanf-body-"))
+            self.addCleanup(shutil.rmtree, self._body_dir, True)
+        return self._body_dir
+
     def body_file(self, text):
-        path = self.tmp / "digest.md"
+        path = self.body_dir() / "digest.md"
         path.write_text(text, encoding="utf-8")
         return str(path)
 
@@ -348,9 +358,11 @@ class GuardTest(DigestCase):
                 self.refused(body, code=2, error="usage")
 
     def test_a_missing_or_unreadable_body_file_exits_2_with_no_call(self):
-        (self.tmp / "binary.md").write_bytes(b"\xff\xfe not utf-8")
+        d = self.body_dir()
+        (d / "binary.md").write_bytes(b"\xff\xfe not utf-8")
+        (d / "a-directory").mkdir()
         with no_host_call(self):
-            for path in (self.tmp / "no-such-file.md", self.tmp / ".yanf", self.tmp / "binary.md"):
+            for path in (d / "no-such-file.md", d / "a-directory", d / "binary.md"):
                 with self.subTest(path.name):  # missing; a directory; not UTF-8
                     self.fails("report", "post", "--body-file", str(path), "--date", DATE, code=2, error="usage")
             self.fails("report", "post", "--date", DATE, code=2, error="usage")  # no --body-file
@@ -393,7 +405,6 @@ class FailureTest(DigestCase):
         before = state(self.tmp)
         self.fails("report", "post", "--body-file", self.body_file("digest"), "--date", DATE, error="auth")
         self.assertEqual(self.calls(), [ACCOUNT_CALL, LIST_CALL])
-        (self.tmp / "digest.md").unlink()
         self.assertEqual(state(self.tmp), before)
 
     def test_unauthenticated_on_the_create_path_is_auth_and_changes_no_local_file(self):
