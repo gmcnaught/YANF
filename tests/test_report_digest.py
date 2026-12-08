@@ -255,8 +255,8 @@ class EmptyProjectTest(ProjectTest):
         lines = [ln for ln in out.getvalue().splitlines() if ln.strip()]
         self.assertEqual(lines, [x for h in HEADINGS for x in (h, "  none")])
 
-    def test_post_is_not_implemented_yet(self):
-        self.fails("report", "post", code=2, error="not-implemented")
+    def test_post_needs_a_body_file(self):  # built by T-053; see tests/test_report_post.py
+        self.fails("report", "post", code=2, error="usage")
 
     def test_digest_takes_no_post_flags(self):
         self.fails("report", "digest", "--date", "2026-03-10", code=2, error="usage")
