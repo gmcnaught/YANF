@@ -693,3 +693,6 @@
 {"ts": "2026-12-08T14:47:24Z", "actor": "Grant McNaught", "event": "report-post", "tracker": "github", "date": "2026-12-08", "action": "updated", "issue": 23}
 {"ts": "2026-12-08T14:52:36Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-059", "frm": "in-verify", "to": "in-progress", "why": "harness-engineer would block: check_body no longer refuses credential query values starting with a quote, backslash or angle bracket; redact regressions"}
 {"ts": "2026-12-08T14:52:56Z", "actor": "Grant McNaught", "event": "new", "ref": "I-038", "type": "intake"}
+{"ts": "2026-12-08T14:53:27Z", "actor": "Grant McNaught", "event": "review", "ref": "T-060", "result": "PASS"}
+{"ts": "2026-12-08T14:53:57Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-060", "pr": "https://github.com/gmcnaught/YANF/pull/27", "created": true}
+{"ts": "2026-12-08T14:53:58Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-060", "frm": "in-verify", "to": "in-pr", "why": null}
