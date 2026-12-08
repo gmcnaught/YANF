@@ -637,3 +637,7 @@
 {"ts": "2026-12-08T07:28:10Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-055", "frm": "in-pr", "to": "done", "why": null}
 {"ts": "2026-12-08T07:28:12Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-056", "frm": "in-pr", "to": "done", "why": null}
 {"ts": "2026-12-08T07:28:12Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-057", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-08T07:30:04Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-057", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T07:32:57Z", "actor": "Grant McNaught", "event": "review", "ref": "T-057", "result": "PASS"}
+{"ts": "2026-12-08T07:33:21Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-057", "pr": "https://github.com/gmcnaught/YANF/pull/20", "created": true}
+{"ts": "2026-12-08T07:33:21Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-057", "frm": "in-verify", "to": "in-pr", "why": null}
