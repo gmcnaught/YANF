@@ -9,6 +9,7 @@ import subprocess
 import unittest
 
 import doubles
+import helpers  # noqa: F401  (every test module imports it: it installs the subprocess guard)
 from fake_github import FakeGitHub, ok_create
 
 API = "repos/o/r"
