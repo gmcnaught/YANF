@@ -615,6 +615,96 @@ class PushTest(ProjectTest):
                 self.assertNotIn(doubles.SENTINEL, p.read_text(encoding="utf-8", errors="replace"), str(p))
 
 
+class RunForParseTest(unittest.TestCase):
+    """T-058: `run_for_parse` returns stdout as the host printed it, for parsing only."""
+
+    TOKEN = "ghp_" + "AbC123_xyz-PARSE"
+    # one compact JSON line, as `gh api` prints a comment list: redacting it would break the JSON
+    LISTED = ('[{"id": 1, "body": "Authorization: Digest x"}, {"id": 2, "body": "see ?token=x\\"y and '
+              + TOKEN + '"}]')
+
+    def setUp(self):
+        self.hosts = doubles.install(self)
+        self.clock = RecordingClock()
+
+    def parse(self, *args, clock=None):
+        return hostcli.run_for_parse(["gh", *args], clock=clock or self.clock)
+
+    def test_stdout_is_returned_as_printed_and_stderr_is_redacted(self):
+        self.hosts.script("gh", ["api"], stdout=self.LISTED, stderr=f"warning: {self.TOKEN} is old\n", code=3)
+        r = self.parse("api", "x")
+        self.assertEqual((r.code, r.ok, r.stdout), (3, False, self.LISTED))
+        self.assertEqual(r.stderr, "warning: [redacted] is old\n")
+        self.assertNotEqual(hostcli.run(["gh", "api", "x"], clock=self.clock).stdout, self.LISTED)  # `run` redacts
+        code, out, err = r
+        self.assertEqual((code, out), (3, self.LISTED))
+        self.assertEqual(self.clock.sleeps, [])
+
+    def test_a_successful_call_is_ok_and_runs_in_cwd(self):
+        self.hosts.script("gh", ["api"], stdout=self.LISTED)
+        r = hostcli.run_for_parse(["gh", "api", "x"], cwd=Path(__file__).parent, clock=FailingClock())
+        self.assertEqual((r.code, r.ok, r.stdout, r.stderr), (0, True, self.LISTED, ""))
+        self.assertEqual(self.hosts.calls_with_cwd("gh"), [(["api", "x"], os.path.realpath(Path(__file__).parent))])
+
+    def test_rate_limits_are_retried_then_fail_as_run_does(self):
+        self.hosts.script("gh", ["api"], stderr=f"HTTP 429 for {self.TOKEN}\n", code=1)
+        with self.assertRaises(YanfFail) as cm:
+            self.parse("api", "user")
+        self.assertEqual((cm.exception.code, cm.exception.exit_code), ("rate-limited", 1))
+        self.assertEqual(self.clock.sleeps, [2, 4, 8])
+        self.assertEqual(len(self.hosts.calls("gh")), 4)
+        self.assertNotIn(self.TOKEN, cm.exception.message)
+        self.assertIn("[redacted]", cm.exception.message)
+
+    def test_success_on_a_retry_returns_the_raw_reply(self):
+        limited = {"stderr": "HTTP 429: secondary rate limit", "code": 1}
+        self.hosts.script("gh", ["api"], [limited, {"stdout": self.LISTED}])
+        self.assertEqual(self.parse("api", "x").stdout, self.LISTED)
+        self.assertEqual(self.clock.sleeps, [2])
+
+    def test_auth_and_unreachable_are_raised_as_run_raises_them_with_redacted_messages(self):
+        url = "https://x-access-token:secret-word@github.com/o/r.git"
+        for code, stderr in (("auth", f"gh: Bad credentials (HTTP 401) {self.TOKEN} {url}\n"),
+                             ("unreachable", f"dial tcp: no such host {self.TOKEN} {url}\n")):
+            with self.subTest(code):
+                self.hosts.script("gh", ["api"], stderr=stderr, code=1)
+                with self.assertRaises(YanfFail) as cm:
+                    self.parse("api", "user", clock=FailingClock())
+                with self.assertRaises(YanfFail) as same:
+                    hostcli.run(["gh", "api", "user"], clock=FailingClock())
+                self.assertEqual((cm.exception.code, cm.exception.exit_code), (code, 1))
+                self.assertEqual(cm.exception.message, same.exception.message)
+                for hidden in (self.TOKEN, "secret-word", "x-access-token"):
+                    self.assertNotIn(hidden, cm.exception.message)
+
+    def test_a_raised_message_never_carries_stdout(self):
+        # `run` falls back to (redacted) stdout for its reason when stderr is empty; the parse
+        # helper doesn't, so text a host printed on stdout can't reach an error message
+        for code, stdout in (("auth", "HTTP 401 someone's words"), ("unreachable", "dial tcp someone's words"),
+                             ("rate-limited", "HTTP 429 someone's words")):
+            with self.subTest(code):
+                self.hosts.script("gh", ["api"], stdout=stdout, code=1)
+                with self.assertRaises(YanfFail) as cm:
+                    self.parse("api", "x", clock=RecordingClock())
+                self.assertEqual(cm.exception.code, code)
+                self.assertNotIn("someone", cm.exception.message)
+                self.assertIn("exit 1", cm.exception.message)
+
+    def test_other_failures_are_returned(self):
+        self.hosts.script("gh", ["api"], stderr="gh: Resource not accessible by integration (HTTP 403)\n", code=1)
+        r = self.parse("api", "user", clock=FailingClock())
+        self.assertEqual((r.code, r.stderr), (1, "gh: Resource not accessible by integration (HTTP 403)\n"))
+
+    def test_missing_cli_and_empty_argv_are_environment_errors(self):
+        with self.assertRaises(YanfError) as cm:
+            hostcli.run_for_parse([f"no-such-{doubles.SENTINEL}", "api"], clock=FailingClock())
+        self.assertEqual((cm.exception.code, cm.exception.exit_code), ("no-cli", 2))
+        self.assertNotIn(doubles.SENTINEL, cm.exception.message)
+        with self.assertRaises(YanfError) as cm:
+            hostcli.run_for_parse([], clock=FailingClock())
+        self.assertEqual(cm.exception.exit_code, 2)
+
+
 class DoublesTest(unittest.TestCase):
     def test_path_is_restored_on_cleanup(self):
         before = os.environ["PATH"]
