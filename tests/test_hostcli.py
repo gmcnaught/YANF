@@ -704,6 +704,20 @@ class RunForParseTest(unittest.TestCase):
             hostcli.run_for_parse([], clock=FailingClock())
         self.assertEqual(cm.exception.exit_code, 2)
 
+    def test_only_the_comment_list_and_the_account_read_use_it(self):
+        # a new caller is a new place unredacted host output could leak from: change this
+        # test with the harness engineer's review, not around it
+        engine = Path(hostcli.__file__).parent
+        uses = {str(p.relative_to(engine)): p.read_text(encoding="utf-8").count("run_for_parse(")
+                for p in engine.rglob("*.py")}
+        self.assertEqual({k: n for k, n in uses.items() if n},
+                         {"hostcli.py": 1, "trackers/github.py": 1})  # its definition; `_gh_raw`
+        tracker = (engine / "trackers/github.py").read_text(encoding="utf-8")
+        calls = [line.strip() for line in tracker.splitlines() if "self._gh_raw(" in line]
+        self.assertEqual(len(calls), 2, calls)
+        self.assertTrue(calls[0].startswith('r = self._gh_raw("api", "user"'), calls)
+        self.assertIn("/comments?per_page=", calls[1])
+
 
 class DoublesTest(unittest.TestCase):
     def test_path_is_restored_on_cleanup(self):
