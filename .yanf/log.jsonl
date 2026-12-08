@@ -714,3 +714,4 @@
 {"ts": "2026-12-08T15:48:28Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-062", "frm": "in-verify", "to": "in-pr", "why": null}
 {"ts": "2026-12-08T16:37:43Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-062", "frm": "in-pr", "to": "done", "why": null}
 {"ts": "2026-12-08T16:37:44Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/pm-hardening", "frm": "in-progress", "to": "done", "why": "rollup from T-062"}
+{"ts": "2026-12-08T17:23:49Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/pm-hardening", "frm": "approved", "to": "done", "why": "owner closed it in chat: the posting-account half of the owner's check passed on issue 23; the second-account case is not exercised against GitHub and rests on unit tests (recorded in the 0.4.0 changelog's known gaps)"}
