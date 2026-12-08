@@ -31,7 +31,9 @@ class MarkdownTracker:
     def create_task(self, task, parent_ref):
         return None
 
-    def comment(self, art, body_md):
+    def comment(self, art, body_md, key=None):
+        """Append to the artifact's `updates/<ref>/log.md`. `key` is accepted and ignored:
+        the log keeps every entry."""
         if art.type == "task":
             d = art.path.parent / "updates" / art.ref
         else:
@@ -39,6 +41,7 @@ class MarkdownTracker:
         d.mkdir(parents=True, exist_ok=True)
         with open(d / "log.md", "a", encoding="utf-8") as f:
             f.write(f"\n### {now_iso()} — {actor()}\n\n{body_md.strip()}\n")
+        return {"ref": art.ref, "tracker": self.name, "tracker_ref": None, "action": "appended"}
 
     def transition(self, art, status):
         return None  # status in frontmatter is the record

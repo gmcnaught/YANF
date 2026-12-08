@@ -21,6 +21,11 @@ Bodies hold the title, ref, status, risk and a link to the artifact; artifact
 text only with `[tracker] sync_bodies = true`. The link is built from the
 `origin` remote's host, owner and repository, with credentials stripped; the
 remote URL itself never reaches an issue, a label, the log or an error.
+
+`comment` writes text a person or agent wrote: one comment on the artifact's
+issue, or with a key one comment per key, found again by a hidden marker on its
+first line. The text has passed `common.outgoing_body` (size, credentials)
+before it gets here; it travels as argv, which `hostcli.run` does not redact.
 """
 
 import json
@@ -42,6 +47,9 @@ NOT_CREATED = {"discarded", "archived"}  # no issue is made for these if none ex
 TASKS_MARKER = "<!-- yanf:tasks -->"
 BODY_MAX_CHARS, BODY_MAX_BYTES = common.BODY_MAX_CHARS, common.BODY_MAX_BYTES  # sync cuts below both
 CUT_NOTE = "\n\n_(Cut to fit GitHub's limit: see the artifact for the rest.)_\n"
+NOTE_MARKER = "<!-- yanf-note:{key} -->"  # the first line of a keyed comment
+COMMENTS_PAGE = 100  # comments per list read
+MAX_COMMENTS = 500  # the most read to find a marker; past it is `too-many-comments`
 LABEL_MAX = 50  # GitHub's limit on a label name
 LABEL_COLORS = {common.STATUS_LABEL_PREFIX: "1D76DB", common.RISK_LABEL_PREFIX: "D93F0B", common.REF_LABEL: "EDEDED"}
 
@@ -493,8 +501,110 @@ class GitHubTracker:
     def create_task(self, task, parent_ref):
         return None
 
-    def comment(self, art, body_md):
-        return None
+    # -- comments ----------------------------------------------------------------------
+
+    def comment(self, art, body_md, key=None):
+        """Comment on the artifact's issue; with `key`, keep one comment per key.
+
+        `body_md` has already passed `common.outgoing_body`. Without `key` every call adds
+        a comment. With it, the comment's first line is the hidden marker
+        `<!-- yanf-note:<key> -->`, and a comment already carrying that marker (by any
+        author) is edited instead.
+        """
+        number = self._issue_number(art)  # before any call: `not-synced` runs nothing
+        remote = self.remote()
+        if key is None:
+            action, url = "created", self._add_comment(remote, number, body_md)
+        else:
+            action, url = self._upsert_marked(remote, number, NOTE_MARKER.format(key=key), body_md)
+        return {"ref": art.ref, "tracker": self.name, "tracker_ref": str(number), "action": action, "url": url}
+
+    def _issue_number(self, art):
+        key = art.meta.get("tracker_ref")
+        key = "" if key is None else str(key).strip()
+        if not key:
+            raise YanfFail(f"{art.ref} has no issue yet: run `yanf tracker sync`, then comment again",
+                           code="not-synced", ref=art.ref)
+        if not key.isdigit():
+            raise YanfFail(f"{art.ref}'s tracker_ref isn't a GitHub issue number; fix it with "
+                           f"`yanf tracker record {art.ref} <number> --replace`", code="bad-key", ref=art.ref)
+        return int(key)
+
+    def _api(self, remote):
+        """`(repos/<owner>/<name>, the --hostname arguments)` for `gh api`, as `_link` builds them."""
+        host = [] if remote.host == "github.com" else ["--hostname", remote.host]
+        return f"repos/{remote.owner}/{remote.name}", host
+
+    def _missing_issue(self, r, remote, number):
+        if "HTTP 404" in f"{r.stderr}\n{r.stdout}":
+            raise YanfFail(f"issue #{number} isn't in {remote.path} (deleted or transferred?); nothing was "
+                           f"posted and no issue was created in its place", code="not-found")
+
+    def _comments(self, remote, number):
+        """The issue's comments, oldest first. Refuses past MAX_COMMENTS; any failure raises."""
+        api, host = self._api(remote)
+        out, total = [], 0
+        for page in range(1, MAX_COMMENTS // COMMENTS_PAGE + 2):
+            r = self._gh("api", f"{api}/issues/{number}/comments?per_page={COMMENTS_PAGE}&page={page}", *host)
+            if not r.ok:
+                self._missing_issue(r, remote, number)
+                raise YanfFail(f"gh couldn't read the comments on issue #{number}, so nothing was posted: "
+                               f"{_reason(r)}", code="gh-failed")
+            try:
+                items = json.loads(r.stdout or "null")
+            except ValueError:
+                items = None
+            if not isinstance(items, list):
+                raise YanfFail(f"gh didn't return the list of comments on issue #{number}, so nothing was posted",
+                               code="gh-failed")
+            total += len(items)
+            if total > MAX_COMMENTS:
+                break
+            out += [c for c in items if isinstance(c, dict)]
+            if len(items) < COMMENTS_PAGE:
+                return out
+        raise YanfFail(f"issue #{number} has more than {MAX_COMMENTS} comments, the most yanf reads to find its "
+                       "own; nothing was posted", code="too-many-comments")
+
+    def _comment_url(self, r):
+        try:
+            url = json.loads(r.stdout or "null").get("html_url")
+        except (ValueError, AttributeError):
+            return None
+        return url if isinstance(url, str) and url else None
+
+    def _add_comment(self, remote, number, text):
+        """Add a comment; return its URL (None if gh's reply didn't carry one).
+
+        The text goes as `-f` (raw): `-F` would read a file when it starts with `@`.
+        """
+        api, host = self._api(remote)
+        r = self._gh("api", f"{api}/issues/{number}/comments", *host, "--method", "POST", "-f", f"body={text}")
+        if not r.ok:
+            self._missing_issue(r, remote, number)
+            raise YanfFail(f"gh couldn't comment on issue #{number}: {_reason(r)}", code="gh-failed")
+        return self._comment_url(r)
+
+    def _upsert_marked(self, remote, number, marker, body):
+        """Keep one comment per marker on issue `number`: `(action, url)`.
+
+        The comment is `marker`, a newline, then `body`. The first comment, by any author,
+        whose first line (stripped) is the marker is edited (`updated`); with none, one is
+        added (`created`). If the read fails, nothing is written, so a retry can't add a
+        second comment.
+        """
+        api, host = self._api(remote)
+        text = f"{marker}\n{body}"
+        for c in self._comments(remote, number):
+            first = str(c.get("body") or "").split("\n", 1)[0].strip()
+            if first != marker or not isinstance(c.get("id"), int):
+                continue
+            r = self._gh("api", f"{api}/issues/comments/{c['id']}", *host, "--method", "PATCH", "-f", f"body={text}")
+            if not r.ok:
+                raise YanfFail(f"gh couldn't edit the comment on issue #{number}: {_reason(r)}", code="gh-failed")
+            listed = c.get("html_url")
+            return "updated", self._comment_url(r) or (listed if isinstance(listed, str) else None)
+        return "created", self._add_comment(remote, number, text)
 
     def transition(self, art, status):
         return None  # status is mirrored as a label by `sync`
