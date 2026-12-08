@@ -15,10 +15,10 @@ from .config import BUILTIN_AGENTS
 KNOWN_SCRIPTS = {
     "init", "new", "show", "validate", "status", "next", "advance", "gate", "deps", "components",
     "check", "inbox", "readiness", "review", "tracker", "log", "start", "packet", "role", "hook", "commit", "risk",
-    "forge",
+    "forge", "report",
 }
 # Planned commands: bindings to them are reported, not rejected.
-PLANNED_SCRIPTS = {"watch": "M4", "report": "M4", "proposal": "M4", "pm": "M4"}
+PLANNED_SCRIPTS = {"watch": "M4", "proposal": "M4", "pm": "M4"}
 
 
 def _resolve(root, ref, kind):

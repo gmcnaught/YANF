@@ -1,0 +1,158 @@
+"""Material for the PM loop (design §9.1): `yanf report digest` and `yanf report post`.
+
+`digest` computes facts from the local files and the audit log: no model, no
+network call, no file written. It covers the log as checked out, so events not
+yet committed are seen only in the checkout that made them.
+"""
+
+import re
+from datetime import datetime, timedelta, timezone
+
+from . import inbox, log
+from .errors import YanfError
+from .output import Result
+from .util import age_days, now_iso
+
+DEFAULT_SINCE = "1d"
+_RELATIVE = re.compile(r"^([0-9]+)([dh])$")
+_ISO = "%Y-%m-%dT%H:%M:%SZ"
+# Tasks an epic's total leaves out.
+NOT_COUNTED = {"discarded", "archived"}
+
+
+def _time(value):
+    """An ISO time as an aware UTC datetime (no zone means UTC), or None."""
+    if not isinstance(value, str):
+        return None
+    try:
+        t = datetime.fromisoformat(value.strip())
+    except ValueError:
+        return None
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    return t.astimezone(timezone.utc)
+
+
+def parse_since(when, now):
+    """`<N>d`, `<N>h` (before `now`) or an ISO time, as an aware UTC datetime. Anything else exits 2."""
+    text = (when or "").strip()
+    m = _RELATIVE.match(text)
+    try:
+        if m:
+            n = int(m.group(1))
+            return now - (timedelta(days=n) if m.group(2) == "d" else timedelta(hours=n))
+        t = _time(text)
+    except (OverflowError, ValueError):
+        t = None
+    if t is None:
+        raise YanfError("--since takes an ISO time (2026-01-31T09:00:00Z; no zone means UTC) or <N>d / <N>h, "
+                        f"got {when!r}", code="usage")
+    return t
+
+
+def digest(repo, since=None):
+    """Project facts since `since` (the `--since` text; default 1d), as a Result."""
+    as_of = now_iso()
+    now = _time(as_of) or datetime.now(timezone.utc)
+    start = parse_since(since if since is not None else DEFAULT_SINCE, now)
+    entries, skipped = log.read_tolerant(repo.config)
+
+    moved, done_in_window = [], set()
+    for e in entries:
+        ref, at = e.get("ref"), _time(e.get("ts"))
+        if not isinstance(ref, str) or at is None or at < start:
+            continue
+        if e.get("event") == "advance":
+            frm, to = e.get("frm"), e.get("to")
+        elif e.get("event") == "gate-approve" and ref.startswith("prd/"):
+            # Only a PRD in review can be approved. A task's plan approval changes no status.
+            frm, to = "in-review", "approved"
+        else:
+            continue
+        art = repo.find(ref)
+        moved.append((at, {"ref": ref, "title": art.meta.get("title") if art else None, "from": frm, "to": to,
+                           "at": e.get("ts")}))
+        if to == "done":
+            done_in_window.add(ref)
+    moved.sort(key=lambda pair: pair[0])  # stable: the log's order within one second
+    moved = [row for _, row in moved]
+
+    tasks = repo.all("task")
+    status = {t.ref: t.status for t in tasks}
+    # Moved to `done` in the window, and still done.
+    done_since = {ref for ref in done_in_window if status.get(ref) == "done"}
+
+    unblocked = []
+    for t in tasks:
+        deps = [str(d) for d in t.meta.get("depends_on") or []]
+        if (t.status == "open" and deps and all(status.get(d) == "done" for d in deps)
+                and any(d in done_since for d in deps)):
+            unblocked.append({"ref": t.ref, "title": t.meta.get("title"), "depends_on": deps})
+
+    stale = []
+    for t in tasks:
+        age = age_days(t.meta.get("updated"), as_of) if t.status == "in-progress" else None
+        if age is not None and age >= repo.config.stale_days:
+            stale.append({"ref": t.ref, "title": t.meta.get("title"), "age_days": age})
+
+    epics = []
+    for e in repo.all("epic"):
+        if e.status == "done" and e.ref not in done_in_window:
+            continue  # done before the window
+        counted = [t for t in repo.tasks_for(e.meta.get("name")) if t.status not in NOT_COUNTED]
+        n_done = sum(1 for t in counted if t.status == "done")
+        epics.append({"ref": e.ref, "status": e.status, "done": n_done, "total": len(counted),
+                      "percent": n_done * 100 // len(counted) if counted else 0,
+                      "done_since": [t.ref for t in counted if t.ref in done_since]})
+
+    intake_new = [{"ref": i.ref, "title": i.meta.get("title"), "kind": i.meta.get("kind"),
+                   "age_days": age_days(i.meta.get("created"), as_of)}
+                  for i in repo.all("intake") if i.status == "new"]
+
+    data = {
+        "as_of": as_of,
+        "since": start.strftime(_ISO),
+        "log_last_event_at": entries[-1].get("ts") if entries else None,
+        "needs_you": inbox.items(repo),
+        "moved": moved,
+        "unblocked": unblocked,
+        "stale": stale,
+        "epics": epics,
+        "intake_new": intake_new,
+        "main_health": {"source": "not-implemented"},
+        "warnings": [f"skipped {skipped} unreadable line(s) in .yanf/log.jsonl"] if skipped else [],
+    }
+    return Result(data=data, render=_render)
+
+
+def _days(n):
+    return f"{n}d" if n is not None else "?"
+
+
+def _name(row):
+    return f"{row['ref']} {row['title']}" if row.get("title") else row["ref"]
+
+
+def _render(result):
+    d = result.data
+    sections = [
+        ("NEEDS YOU", [f"[{i['kind']}] {_name(i)} — {i['why']} ({_days(i['age_days'])})" for i in d["needs_you"]]),
+        ("MOVED", [f"{_name(m)}: " + (f"{m['from']} → " if m["from"] else "") + f"{m['to']} ({m['at']})"
+                   for m in d["moved"]]
+         + [f"{_name(u)}: unblocked ({', '.join(u['depends_on'])} done)" for u in d["unblocked"]]),
+        ("AT RISK (stale)", [f"{_name(s)}: no update for {s['age_days']} days" for s in d["stale"]]),
+        ("NEW INTAKE", [f"{_name(i)} ({i['kind']}, {_days(i['age_days'])})" for i in d["intake_new"]]),
+        ("EPICS", [f"{e['ref']} {e['status']} {e['done']}/{e['total']} ({e['percent']}%)"
+                   + (f" · done since: {', '.join(e['done_since'])}" if e["done_since"] else "")
+                   for e in d["epics"]]),
+    ]
+    out = []
+    for heading, lines in sections:
+        out += [heading] + [f"  {ln}" for ln in lines or ["none"]] + [""]
+    out += [f"! {w}" for w in d["warnings"]]
+    return "\n".join(out)
+
+
+def post(repo, body, date):
+    """Store a written digest on the tracker (prd/pm-digest R4). Arrives with T-053."""
+    raise YanfError("yanf report post isn't built yet", code="not-implemented")
