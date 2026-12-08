@@ -91,6 +91,8 @@ Transitions are checked against the contract:
 | `yanf forge status <task>` | The task's pull request: `state`, `review_decision`, `ci`, `base` |
 | `yanf forge open <task>` | Push a verified task's verified commit to its branch, open its pull request against its stack base with the `yanf packet` body (or record the one already open), save `pr`, move it to `in-pr`. With native stacking on GitHub it puts the branch into a `gh stack` and submits it |
 | `yanf forge restack <task>` | After the task's pull request merged: move it to `done`, merge the new base into each dependent's branch (never a rebase), push them, retarget their pull requests. On GitHub, a dependent's branch that GitHub already rewrote is first set to `origin/<branch>` (`synced`), and a dependent whose pull request merged too is moved to `done`. The same with native stacking on GitHub; with native stacking on GitLab, `needs-person` |
+| `yanf report digest [--since <when>]` | Project facts since a time, from the local files and the audit log: what needs a person, what moved, what is stale, new intake, epic progress. No network call, nothing written. See [The digest](#the-digest-yanf-report-digest) |
+| `yanf report post` | **Not available yet**: exits 2 with `not-implemented` |
 | `yanf log [--limit N]` | Recent audit log entries |
 
 ## A lifecycle by hand
@@ -183,6 +185,45 @@ The way back from `not-verified` is to verify the tip:
 `yanf advance T in-verify`, then a new verify. This includes a task already
 `in-pr` with no `pr` whose report records no `commit` or a stale one:
 `yanf forge open` refuses it with `not-verified` until it is verified again.
+
+## The digest (`yanf report digest`)
+
+`yanf report digest [--since <when>] [--json]` computes the facts a daily
+digest is written from. It reads the `.yanf/` files and `.yanf/log.jsonl`
+only: no model, no network call, no file written. It covers the log as
+checked out, so events not yet committed are seen only in the checkout that
+made them.
+
+`--since <when>` is where the window starts: an ISO time
+(`2026-01-31T09:00:00Z`, `2026-01-31T11:00:00+02:00`; without a zone it is
+UTC) or `<N>d` / `<N>h` before now. The default is `1d`. Anything else exits
+2 (`usage`). An event at exactly `since` is inside the window.
+
+Data keys:
+
+| Key | What it holds |
+|---|---|
+| `as_of` | When the digest was computed (ISO, UTC) |
+| `since` | The start of the window (ISO, UTC) |
+| `log_last_event_at` | The `ts` of the last readable log event, or `null` |
+| `needs_you` | The items `yanf inbox --json` returns, unchanged |
+| `moved` | Status changes in the window, oldest first, as `{ref, title, from, to, at}`; one row per move. From `advance` events, and from a PRD's `gate-approve` event (`from: in-review`, `to: approved`). A task's plan approval changes no status and is not listed. `title` is from the artifact's current file, `null` if the file is gone |
+| `unblocked` | Open tasks whose dependencies are all `done`, where at least one of them moved to `done` in the window, as `{ref, title, depends_on}` |
+| `stale` | In-progress tasks not updated for `[pm] stale_days` days (default 3), as `{ref, title, age_days}` |
+| `epics` | Each epic that was not already `done` before the window: `ref`, `status`, `done`, `total`, `percent` (an integer) and `done_since` (its tasks that moved to `done` in the window and still are). `total` counts every task of the epic except `discarded` and `archived` ones |
+| `intake_new` | Intake items with status `new`, as `{ref, title, kind, age_days}` |
+| `main_health` | `{"source": "not-implemented"}` until the watch stage exists |
+| `warnings` | Empty, or the warning below |
+
+Without `--json` the same facts are printed under the headings `NEEDS YOU`,
+`MOVED` (moves, then unblocked tasks), `AT RISK (stale)`, `NEW INTAKE` and
+`EPICS`. A section with nothing in it prints `none`.
+
+The log is read line by line. A line that isn't a JSON object is skipped, the
+command still exits 0, and `warnings` holds
+`skipped N unreadable line(s) in .yanf/log.jsonl` (printed as a `!` line in
+the text output). With no log file, `moved` and `unblocked` are empty and
+`log_last_event_at` is `null`.
 
 ## Trackers
 

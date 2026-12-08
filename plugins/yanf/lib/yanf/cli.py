@@ -14,7 +14,7 @@ from . import check as check_mod
 from . import components as components_mod
 from . import gates, hooks as hooks_mod, inbox as inbox_mod, lifecycle, log, readiness as readiness_mod
 from . import packet as packet_mod, roles as roles_mod, statecommit, worktree as worktree_mod
-from . import forge as forge_mod, risk as risk_mod
+from . import forge as forge_mod, report as report_mod, risk as risk_mod
 from .artifacts import Repo, normalize_ref
 from .config import CONFIG_NAME, STATE_DIR, Config, find_root, template_path
 from .deps import waves
@@ -646,6 +646,17 @@ def cmd_forge(args):
     return forge_mod.run(_repo(args), args.action, args.task)
 
 
+def cmd_report(args):
+    repo = _repo(args)
+    if args.action == "digest":
+        if args.body_file is not None or args.date is not None:
+            raise YanfError("yanf report digest takes --since only", code="usage")
+        return report_mod.digest(repo, args.since)
+    if args.since is not None:
+        raise YanfError("yanf report post takes no --since", code="usage")
+    return report_mod.post(repo, args.body_file, args.date)
+
+
 def cmd_log(args):
     repo = _repo(args)
     entries = log.read(repo.config, args.limit)
@@ -664,7 +675,7 @@ COMMANDS = {
     "components": cmd_components, "check": cmd_check, "inbox": cmd_inbox, "readiness": cmd_readiness,
     "review": cmd_review, "tracker": cmd_tracker, "log": cmd_log,
     "start": cmd_start, "packet": cmd_packet, "role": cmd_role, "hook": cmd_hook, "commit": cmd_commit,
-    "risk": cmd_risk, "forge": cmd_forge,
+    "risk": cmd_risk, "forge": cmd_forge, "report": cmd_report,
 }
 
 
@@ -804,6 +815,12 @@ def build_parser():
     s = sub.add_parser("forge", parents=[common], help="code host: preflight, pull request status, open, restack")
     s.add_argument("action", choices=["preflight", "status", "open", "restack"])
     s.add_argument("task", nargs="?", help="status, open, restack: the task (T-001)")
+
+    s = sub.add_parser("report", parents=[common], help="PM loop material: the digest's facts; post a written digest")
+    s.add_argument("action", choices=["digest", "post"])
+    s.add_argument("--since", help="digest: an ISO time (no zone means UTC) or <N>d / <N>h (default 1d)")
+    s.add_argument("--body-file", dest="body_file", help="post: the file holding the digest text")
+    s.add_argument("--date", help="post: the digest's date, YYYY-MM-DD (default: today)")
 
     s = sub.add_parser("log", parents=[common], help="recent audit log entries")
     s.add_argument("--limit", type=int, default=20)

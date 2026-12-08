@@ -1,129 +1,21 @@
 """T-004: the GitHub tracker adapter, against the recording `gh` double.
 
-The double answers from a static table, so `FakeGitHub` rebuilds the issues
-and labels GitHub would hold from the recorded `gh` calls and serves them to
-the next run's one read. The project's tasks are A, B and C (T-001…T-003)
-under the epic `login`.
+The double answers from a static table, so `FakeGitHub` (tests/fake_github.py)
+rebuilds the issues and labels GitHub would hold from the recorded `gh` calls
+and serves them to the next run's one read. The project's tasks are A, B and C
+(T-001…T-003) under the epic `login`.
 """
 
 import json
 import re
-import subprocess
 import unittest
-from unittest import mock
 
 import doubles
-from helpers import (
-    ProjectTest,
-    approve_prd,
-    fill_sections_in,
-    init_project,
-    module_template,
-    run_yanf,
-    template_project,
-    template_steps,
-)
-from yanf import hostcli
-from yanf.artifacts import Repo
-from yanf.config import Config
+from fake_github import GITHUB_REMOTE, TOKEN_REMOTE, GitHubTest, _git_repo, _opt, _opts, ok_create
+from helpers import approve_prd, fill_sections_in, init_project, run_yanf, template_project, template_steps
 from yanf.trackers import github
 
-GITHUB_REMOTE = "https://github.com/o/r.git"
-TOKEN_REMOTE = "https://x-access-token:ghs_TESTSENTINEL@github.com/o/r.git"
 BODY_SECRET = "UNIQUE-PRIVATE-DESCRIPTION-4004"
-WRITES = {("issue", "create"), ("issue", "edit"), ("issue", "close"), ("issue", "reopen"), ("label", "create")}
-
-
-class RecordingClock:
-    def __init__(self):
-        self.sleeps = []
-
-    def sleep(self, seconds):
-        self.sleeps.append(seconds)
-
-
-def _opts(argv, flag):
-    return [argv[i + 1] for i, a in enumerate(argv[:-1]) if a == flag]
-
-
-def _opt(argv, flag):
-    got = _opts(argv, flag)
-    return got[-1] if got else None
-
-
-class FakeGitHub:
-    """Rebuilds GitHub's state from the recorded calls and the scripted create responses."""
-
-    def __init__(self, hosts):
-        self.hosts = hosts
-        self.segments = []  # (create calls before this script, responses)
-
-    def script_creates(self, responses):
-        self.segments.append((self.count(("issue", "create")), responses))
-        self.hosts.script("gh", ["issue", "create"], responses)
-
-    def count(self, cmd):
-        return sum(1 for a in self.hosts.calls("gh") if tuple(a[:2]) == cmd)
-
-    def _create_response(self, k):
-        start, responses = [s for s in self.segments if s[0] <= k][-1]
-        return responses[k - start] if k - start < len(responses) else {"code": 1}
-
-    def issues(self):
-        issues, k = {}, 0
-        for argv in self.hosts.calls("gh"):
-            cmd = tuple(argv[:2])
-            if cmd == ("issue", "create"):
-                resp = self._create_response(k)
-                k += 1
-                if resp.get("code", 0):
-                    continue
-                n = int(re.search(r"/issues/(\d+)", resp["stdout"]).group(1))
-                issues[n] = {"number": n, "title": _opt(argv, "--title"), "body": _opt(argv, "--body"),
-                             "labels": set(_opts(argv, "--label")), "state": "OPEN"}
-            elif cmd in {("issue", "edit"), ("issue", "close"), ("issue", "reopen")}:
-                issue = issues.get(int(argv[2]))
-                if issue is None:
-                    continue
-                if cmd == ("issue", "close"):
-                    issue["state"] = "CLOSED"
-                elif cmd == ("issue", "reopen"):
-                    issue["state"] = "OPEN"
-                else:
-                    issue["title"] = _opt(argv, "--title") or issue["title"]
-                    issue["body"] = _opt(argv, "--body") or issue["body"]
-                    issue["labels"] |= set(_opts(argv, "--add-label"))
-                    issue["labels"] -= set(_opts(argv, "--remove-label"))
-        return issues
-
-    def labels(self):
-        return {a[2] for a in self.hosts.calls("gh") if tuple(a[:2]) == ("label", "create")}
-
-    def serve(self, extra=()):
-        """Script the next run's reads from the current state."""
-        items = [{**i, "labels": [{"name": n} for n in sorted(i["labels"])]} for i in self.issues().values()]
-        items += list(extra)
-        self.hosts.script("gh", ["issue", "list"], stdout=json.dumps(items))
-        self.hosts.script("gh", ["label", "list"], stdout=json.dumps([{"name": n} for n in sorted(self.labels())]))
-
-
-def ok_create(n):
-    return {"stdout": f"https://github.com/o/r/issues/{n}\n"}
-
-
-# -- cached projects -------------------------------------------------------------
-# Built once per module and copied into each test (helpers.module_template). The
-# tracker line stays "markdown" in the template: setUp sets it, as set_tracker
-# rewrites the copy's yanf.toml from what it first reads.
-
-
-def _git_repo(remote):
-    def git_repo_with_origin(path):
-        root = template_project(path)
-        for args in (("init", "-q", "-b", "main"), ("config", "user.email", "test@example.com"),
-                     ("config", "user.name", "Test"), ("remote", "add", "origin", remote)):
-            subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
-    return git_repo_with_origin
 
 
 def epic_with_task_a(path):
@@ -134,81 +26,8 @@ def epic_with_task_a(path):
     fill_sections_in(root / ".yanf/epics/login/T-001.md", {"Description": BODY_SECRET})
 
 
-TEMPLATES = {remote: template_steps(init_project, _git_repo(remote)) for remote in (GITHUB_REMOTE, TOKEN_REMOTE)}
+# Built once per module and copied into each test (helpers.module_template), like fake_github.TEMPLATES.
 BODY_TEMPLATE = template_steps(init_project, _git_repo(GITHUB_REMOTE), approve_prd, epic_with_task_a)
-
-
-class GitHubTest(ProjectTest):
-    remote = GITHUB_REMOTE
-    init = False  # the template is an initialized project
-
-    def template(self):
-        return TEMPLATES[self.remote]
-
-    def setUp(self):
-        template = module_template(self.template())  # before super().setUp(): a failed build leaves no dirs
-        super().setUp()
-        self.use_template(template)
-        self.hosts = doubles.install(self, git=False)  # no test asserts on git calls
-        self.gh = FakeGitHub(self.hosts)
-        self.clock = RecordingClock()
-        p = mock.patch.object(hostcli, "CLOCK", self.clock)
-        p.start()
-        self.addCleanup(p.stop)
-        self.set_tracker('tracker = "github"')
-        self.hosts.script("gh", ["api"], stdout="4242\n")  # child id, then the sub-issue link
-        for cmd in (["label", "create"], ["issue", "edit"], ["issue", "close"], ["issue", "reopen"]):
-            self.hosts.script("gh", cmd, stdout="")
-        self.gh.script_creates([ok_create(n) for n in range(1, 20)])
-
-    # -- project -----------------------------------------------------------------
-
-    def set_tracker(self, toml):
-        cfg = self.tmp / "yanf.toml"
-        if not hasattr(self, "_template"):
-            self._template = cfg.read_text()
-        top, _, rest = self._template.partition('tracker = "markdown"\n')
-        if toml.startswith("tracker ="):
-            cfg.write_text(top + toml + "\n" + rest)
-        else:
-            cfg.write_text(top + rest + "\n" + toml + "\n")
-
-    def epic_with_tasks(self, *names, **opts):
-        self.approved_prd("login")
-        self.ok("new", "epic", "login")
-        for name in names or ("A", "B", "C"):
-            self.ok("new", "task", "login", name, *opts.get(name, ()))
-
-    def meta(self, ref):
-        return Repo(Config.load(self.tmp)).get(ref).meta
-
-    def set_status(self, ref, status):
-        """Put a task in a status advance can't reach without a whole build (test project only)."""
-        p = self.tmp / ".yanf/epics/login" / f"{ref}.md"
-        p.write_text(re.sub(r"^status: .*$", f"status: {status}", p.read_text(), count=1, flags=re.M))
-
-    # -- calls -------------------------------------------------------------------
-
-    def sync(self, serve=True):
-        if serve:
-            self.gh.serve()
-        start = len(self.hosts.calls("gh"))
-        code, res = self.y("tracker", "sync")
-        return code, res, self.hosts.calls("gh")[start:]
-
-    def synced(self):
-        code, res, calls = self.sync()
-        self.assertEqual(code, 0, res["errors"])
-        return res["data"], calls
-
-    def writes(self, calls):
-        return [c for c in calls if tuple(c[:2]) in WRITES or (c[:1] == ["api"] and "POST" in c)]
-
-    def created(self, calls):
-        return [c for c in calls if c[:2] == ["issue", "create"]]
-
-    def issue_for(self, ref):
-        return next(i for i in self.gh.issues().values() if f"yanf-ref:{ref}" in i["labels"])
 
 
 # ---------------------------------------------------------------------------
