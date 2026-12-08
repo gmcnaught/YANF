@@ -676,3 +676,10 @@
 {"ts": "2026-12-08T14:01:52Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-059", "by": "gmcnaught", "via": "chat", "quote": "Approve T-058, T-059, T-060, T-062"}
 {"ts": "2026-12-08T14:01:53Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-060", "by": "gmcnaught", "via": "chat", "quote": "Approve T-058, T-059, T-060, T-062"}
 {"ts": "2026-12-08T14:01:54Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-062", "by": "gmcnaught", "via": "chat", "quote": "Approve T-058, T-059, T-060, T-062"}
+{"ts": "2026-12-08T14:01:56Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-058", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-08T14:13:12Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-058", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T14:19:48Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-058", "frm": "in-verify", "to": "in-progress", "why": "harness-engineer: two medium test gaps (caller-limit test bypassable; no test for stdout in account-lookup error text)"}
+{"ts": "2026-12-08T14:24:10Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-058", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T14:26:25Z", "actor": "Grant McNaught", "event": "review", "ref": "T-058", "result": "PASS"}
+{"ts": "2026-12-08T14:26:55Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-058", "pr": "https://github.com/gmcnaught/YANF/pull/26", "created": true}
+{"ts": "2026-12-08T14:26:56Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-058", "frm": "in-verify", "to": "in-pr", "why": null}
