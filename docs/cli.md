@@ -93,7 +93,7 @@ Transitions are checked against the contract:
 | `yanf forge open <task>` | Push a verified task's verified commit to its branch, open its pull request against its stack base with the `yanf packet` body (or record the one already open), save `pr`, move it to `in-pr`. With native stacking on GitHub it puts the branch into a `gh stack` and submits it |
 | `yanf forge restack <task>` | After the task's pull request merged: move it to `done`, merge the new base into each dependent's branch (never a rebase), push them, retarget their pull requests. On GitHub, a dependent's branch that GitHub already rewrote is first set to `origin/<branch>` (`synced`), and a dependent whose pull request merged too is moved to `done`. The same with native stacking on GitHub; with native stacking on GitLab, `needs-person` |
 | `yanf report digest [--since <when>]` | Project facts since a time, from the local files and the audit log: what needs a person, what moved, what is stale, new intake, epic progress. No network call, nothing written. See [The digest](#the-digest-yanf-report-digest) |
-| `yanf report post` | **Not available yet**: exits 2 with `not-implemented` |
+| `yanf report post --body-file <path> [--date YYYY-MM-DD]` | Store a written digest, one per day: a comment on the pinned "YANF digest" issue (`github`) or `.yanf/reports/<date>.md` (`markdown`). The text is checked for size and credentials before anything is sent. See [Posting the digest](#posting-the-digest-yanf-report-post) |
 | `yanf log [--limit N]` | Recent audit log entries |
 
 ## A lifecycle by hand
@@ -385,6 +385,74 @@ key, never the body.
 
 Exit 2: `usage` (no ref, no `--body-file`, a bad `--key`, an empty or
 unreadable body), `no-cli`, `not-implemented` (`tracker = "jira"`).
+
+### Posting the digest (`yanf report post`)
+
+`yanf report post --body-file <path> [--date YYYY-MM-DD]` stores a digest a
+person or agent wrote, one per day. Posting again for the same date replaces
+that day's digest.
+
+- `--body-file <path>` is the text, as UTF-8; `--body-file -` reads standard
+  input. The text is trimmed. A missing or unreadable file, or an empty body,
+  exits 2 (`usage`).
+- `--date` is the day the digest is for; the default is today's local date.
+  Anything that isn't a real day written `YYYY-MM-DD` (`2026-13-40`,
+  `2026-1-5`) exits 2 (`usage`) and nothing is sent.
+- The text passes [the body check](#comments-yanf-tracker-comment) before the
+  tracker is asked to do anything: `body-too-long`, `secret-in-body`, or sent
+  with the looser matches redacted and named in `warnings`.
+
+What each tracker does:
+
+- **`github`**: reads the open issues labelled `yanf-digest`
+  (`gh issue list --label yanf-digest --state open`).
+  - With one, the digest goes there.
+  - With none, it creates the `yanf-digest` label if it is missing, creates
+    an issue titled "YANF digest" with that label, and pins it
+    (`gh issue pin`). A closed digest issue is never reused. The result has
+    `issue_created: true`.
+  - **A pin that fails is a warning, not an error** (GitHub pins at most
+    three issues per repository): the command still exits 0, the digest is
+    posted, and `warnings` says to pin the issue by hand.
+  - With several open, it uses the lowest number and `warnings` names the
+    others.
+
+  The digest is a comment whose first line is the hidden marker
+  `<!-- yanf-digest:<date> -->`. If a comment on the issue already has that
+  marker as its first line, that comment is edited; otherwise one is added.
+  The lookup is the one `tracker comment --key` uses (at most 500 comments;
+  a failed read writes nothing). The digest issue carries no `yanf-ref`
+  label, so `yanf tracker sync` never reads or changes it.
+- **`markdown`**: writes `.yanf/reports/<date>.md` (creating the directory),
+  replacing that date's file. **It does not commit**: the file is left for a
+  person to commit.
+
+`data`:
+
+| Key | What it holds |
+|---|---|
+| `tracker` | `github` or `markdown` |
+| `date` | The digest's date |
+| `action` | `created`, or `updated` when that date already had a digest |
+| `issue`, `url` | `github`: the digest issue's number and the comment's address (`null` if `gh`'s reply didn't carry one) |
+| `issue_created` | `github`: `true` when this run created the digest issue |
+| `path` | `markdown`: the file, relative to the project |
+| `warnings` | Redacted lines, a failed pin, several open digest issues |
+
+The command logs `report-post` with the tracker, date, action and the issue
+or path, never the body.
+
+| Code (exit 1) | Meaning |
+|---|---|
+| `secret-in-body` | the body holds a credential; nothing was sent |
+| `body-too-long` | the body is over 60,000 characters or 120,000 bytes |
+| `too-many-comments` | the digest issue has more than 500 comments; nothing is added |
+| `not-found` | GitHub answered 404 for the digest issue's comments; no issue is created in its place |
+| `gh-failed` | a `gh` call failed. After a failed label or issue create nothing was posted; an issue that was created is found by its label on the next run |
+| `auth`, `unreachable`, `rate-limited`, `no-remote` | as for `sync`; no local file changes |
+
+Exit 2: `usage` (no `--body-file`, an empty or unreadable body, a bad
+`--date`, `--since`), `no-cli`, `not-implemented` (`tracker = "jira"`).
 
 ## Code hosts (`yanf forge`)
 

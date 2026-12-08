@@ -79,6 +79,7 @@ class FakeGitHub:
     """Rebuilds GitHub's state from the recorded calls and the scripted create responses."""
 
     repo = "o/r"  # what `gh --repo` takes
+    host_repo = "github.com/o/r"  # the same with its host, as the tracker passes it
     api = "repos/o/r"
     web = "https://github.com/o/r"
     login = "yanf-test"  # the author of every comment added through the double
@@ -277,8 +278,9 @@ class FakeGitHub:
         if closed is None:
             closed = [i["number"] for i in mine if i["state"] == "CLOSED"]
         for state, numbers in (("open", open), ("closed", closed), ("all", sorted([*open, *closed]))):
-            self.hosts.script("gh", ["issue", "list", "--repo", self.repo, "--label", DIGEST_LABEL, "--state", state],
-                              stdout=json.dumps([{"number": n} for n in numbers]))
+            for repo in (self.repo, self.host_repo):  # `--repo` takes either spelling
+                self.hosts.script("gh", ["issue", "list", "--repo", repo, "--label", DIGEST_LABEL, "--state", state],
+                                  stdout=json.dumps([{"number": n} for n in numbers]))
 
     def script_pin(self, code=0, stderr=""):
         """Answer `gh issue pin`; it succeeds unless a test scripts it to fail."""
@@ -286,7 +288,18 @@ class FakeGitHub:
 
     def pins(self):
         """The issue numbers `gh issue pin <n>` was called for, in order, failed attempts included."""
-        return [int(a[2]) for a in self.hosts.calls("gh") if a[:2] == ["issue", "pin"]]
+        out = []
+        for a in self.hosts.calls("gh"):
+            if a[:2] != ["issue", "pin"]:
+                continue
+            rest, skip = [], False
+            for word in a[2:]:  # the number is the positional argument, wherever `--repo o/r` sits
+                if skip or word.startswith("-"):
+                    skip = not skip and word in ("--repo", "-R")
+                else:
+                    rest.append(word)
+            out.append(int(rest[0]))
+        return out
 
 
 def ok_create(n):

@@ -26,6 +26,11 @@ remote URL itself never reaches an issue, a label, the log or an error.
 issue, or with a key one comment per key, found again by a hidden marker on its
 first line. The text has passed `common.outgoing_body` (size, credentials)
 before it gets here; it travels as argv, which `hostcli.run` does not redact.
+
+`post_digest` writes a day's digest the same way: one comment per date on the
+open issue labelled `yanf-digest`, which it creates and pins when there is
+none. That issue is not a YANF artifact: it carries no `yanf-ref` label, so
+`sync` never reads or changes it.
 """
 
 import json
@@ -50,6 +55,15 @@ CUT_NOTE = "\n\n_(Cut to fit GitHub's limit: see the artifact for the rest.)_\n"
 NOTE_MARKER = "<!-- yanf-note:{key} -->"  # the first line of a keyed comment
 COMMENTS_PAGE = 100  # comments per list read
 MAX_COMMENTS = 500  # the most read to find a marker; past it is `too-many-comments`
+DIGEST_LABEL = "yanf-digest"  # the issue the daily digests are comments on; not a `yanf-ref` label
+DIGEST_LABEL_COLOR = "5319E7"
+DIGEST_TITLE = "YANF digest"
+DIGEST_MARKER = "<!-- yanf-digest:{date} -->"  # the first line of a date's digest comment
+DIGEST_LIMIT = 100  # open digest issues one read returns
+DIGEST_ISSUE_BODY = ("YANF posts this project's digest here: one comment per day, written by "
+                     "`yanf report post`, which replaces the day's comment when it runs again.\n\n"
+                     f"The `{DIGEST_LABEL}` label is how YANF finds this issue. If it is closed, the next "
+                     "post creates a new one.\n")
 LABEL_MAX = 50  # GitHub's limit on a label name
 LABEL_COLORS = {common.STATUS_LABEL_PREFIX: "1D76DB", common.RISK_LABEL_PREFIX: "D93F0B", common.REF_LABEL: "EDEDED"}
 
@@ -605,6 +619,62 @@ class GitHubTracker:
             listed = c.get("html_url")
             return "updated", self._comment_url(r) or (listed if isinstance(listed, str) else None)
         return "created", self._add_comment(remote, number, text)
+
+    # -- the digest issue ----------------------------------------------------------------
+
+    def post_digest(self, date, body_md):
+        """Keep one comment per date on the open issue labelled `yanf-digest`.
+
+        `body_md` has already passed `common.outgoing_body`. With no open digest issue one
+        is created, labelled and pinned (`issue_created`); closed ones are never reused. With
+        several open, the lowest number is used. The comment's first line is the hidden
+        marker `<!-- yanf-digest:<date> -->`; a comment already carrying it is edited.
+        """
+        remote = self.remote()
+        warnings = []
+        numbers = self._digest_issues(remote)
+        created = not numbers
+        if created:
+            number = self._create_digest_issue(remote, warnings)
+        else:
+            number = numbers[0]
+            if len(numbers) > 1:
+                others = ", ".join(f"#{n}" for n in numbers[1:])
+                warnings.append(f"{len(numbers)} open issues are labelled `{DIGEST_LABEL}`; using #{number}, the "
+                                f"lowest (close or unlabel {others})")
+        action, url = self._upsert_marked(remote, number, DIGEST_MARKER.format(date=date), body_md)
+        return {"tracker": self.name, "date": date, "action": action, "issue": number, "url": url,
+                "issue_created": created, "warnings": warnings}
+
+    def _digest_issues(self, remote):
+        """The numbers of the open issues labelled `yanf-digest`, lowest first."""
+        r = self._gh_ok("list the digest issues", "issue", "list", "--repo", remote.repo, "--label", DIGEST_LABEL,
+                        "--state", "open", "--json", "number", "--limit", str(DIGEST_LIMIT))
+        try:
+            items = json.loads(r.stdout or "[]")
+        except ValueError:
+            items = None
+        if not isinstance(items, list) or not all(
+                isinstance(i, dict) and type(i.get("number")) is int for i in items):
+            raise YanfFail("gh issue list didn't return the digest issues' numbers; nothing was posted",
+                           code="gh-failed")
+        return sorted(i["number"] for i in items)
+
+    def _create_digest_issue(self, remote, warnings):
+        """Create, label and pin the digest issue; return its number. A failed pin is a warning."""
+        r = self._gh("label", "create", DIGEST_LABEL, "--repo", remote.repo, "--color", DIGEST_LABEL_COLOR,
+                     "--description", "Managed by YANF")
+        if not r.ok and "already exists" not in f"{r.stderr}{r.stdout}":
+            raise YanfFail(f"gh couldn't create label {DIGEST_LABEL}: {_reason(r)}", code="gh-failed")
+        number = self._create(remote, {"title": DIGEST_TITLE, "body": DIGEST_ISSUE_BODY, "labels": {DIGEST_LABEL}})
+        try:
+            r = self._gh("issue", "pin", str(number), "--repo", remote.repo)
+            why = None if r.ok else _reason(r)
+        except YanfFail as e:  # hostcli's own refusals (auth, rate limit): the issue exists, so go on
+            why = e.message
+        if why is not None:
+            warnings.append(f"couldn't pin digest issue #{number} (pin it by hand): {why}")
+        return number
 
     def transition(self, art, status):
         return None  # status is mirrored as a label by `sync`

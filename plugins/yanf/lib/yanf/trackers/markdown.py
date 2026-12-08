@@ -1,5 +1,6 @@
 """Markdown-only tracker: the .yanf/ files are the record, so most operations
-are no-ops and comments are appended to a per-artifact log."""
+are no-ops, comments are appended to a per-artifact log and a day's digest is a
+file under `.yanf/reports/`."""
 
 from ..errors import YanfFail
 from ..util import actor, now_iso
@@ -42,6 +43,15 @@ class MarkdownTracker:
         with open(d / "log.md", "a", encoding="utf-8") as f:
             f.write(f"\n### {now_iso()} — {actor()}\n\n{body_md.strip()}\n")
         return {"ref": art.ref, "tracker": self.name, "tracker_ref": None, "action": "appended"}
+
+    def post_digest(self, date, body_md):
+        """Write `.yanf/reports/<date>.md`, replacing that date's file. No git commit."""
+        path = self.repo.state / "reports" / f"{date}.md"
+        action = "updated" if path.exists() else "created"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body_md.strip() + "\n", encoding="utf-8")
+        return {"tracker": self.name, "date": date, "action": action,
+                "path": path.relative_to(self.repo.root).as_posix()}
 
     def transition(self, art, status):
         return None  # status in frontmatter is the record

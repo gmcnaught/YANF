@@ -3,18 +3,24 @@
 `digest` computes facts from the local files and the audit log: no model, no
 network call, no file written. It covers the log as checked out, so events not
 yet committed are seen only in the checkout that made them.
+
+`post` stores a digest a person or agent wrote, one per date, through the
+tracker adapter's `post_digest`. The text is checked (`outgoing_body`) before
+the tracker is asked to do anything.
 """
 
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import date as date_cls, datetime, timedelta, timezone
 
 from . import inbox, log
 from .errors import YanfError
 from .output import Result
+from .trackers import common as tracker_common, get_tracker
 from .util import age_days, now_iso
 
 DEFAULT_SINCE = "1d"
 _RELATIVE = re.compile(r"^([0-9]+)([dh])$")
+_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _ISO = "%Y-%m-%dT%H:%M:%SZ"
 # Tasks an epic's total leaves out.
 NOT_COUNTED = {"discarded", "archived"}
@@ -153,6 +159,45 @@ def _render(result):
     return "\n".join(out)
 
 
-def post(repo, body, date):
-    """Store a written digest on the tracker (prd/pm-digest R4). Arrives with T-053."""
-    raise YanfError("yanf report post isn't built yet", code="not-implemented")
+def _today():
+    return date_cls.today().isoformat()  # the local date
+
+
+def digest_date(value):
+    """`--date` as a real `YYYY-MM-DD` day; None means today's local date. Anything else exits 2."""
+    if value is None:
+        return _today()
+    try:
+        if not _DATE.fullmatch(value):
+            raise ValueError
+        return date_cls.fromisoformat(value).isoformat()
+    except ValueError:
+        raise YanfError("--date takes a real day as YYYY-MM-DD (2026-01-31)", code="usage") from None
+
+
+def post(repo, body, date=None):
+    """Store a written digest on the tracker (prd/pm-digest R4), as a Result.
+
+    `body` is the digest's text, not a path. It passes `outgoing_body` (size, credentials)
+    here, before the tracker is loaded or asked to do anything, so no caller can skip it.
+    """
+    text, warnings = tracker_common.outgoing_body(body)
+    date = digest_date(date)
+    tr = get_tracker(repo)
+    res = tr.post_digest(date, text)
+    res = {**res, "warnings": warnings + list(res.get("warnings") or [])}
+    where = {k: res[k] for k in ("issue", "path") if res.get(k) is not None}
+    log.record(repo.config, "report-post", tracker=tr.name, date=date, action=res["action"], **where)
+    return Result(data=res, render=_render_post)
+
+
+def _render_post(result):
+    d = result.data
+    if "path" in d:
+        out = [f"digest {d['date']}: {d['action']} {d['path']} (not committed)"]
+    else:
+        out = [f"digest {d['date']}: comment {d['action']} on issue #{d['issue']}"
+               + (f" ({d['url']})" if d.get("url") else "")]
+        if d.get("issue_created"):
+            out.append(f"  new digest issue #{d['issue']}: there was no open issue labelled yanf-digest")
+    return "\n".join(out + [f"  ! {w}" for w in d["warnings"]])
