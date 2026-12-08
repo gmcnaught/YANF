@@ -11,6 +11,7 @@ import io
 import json
 import os
 import shutil
+import signal
 import stat
 import tempfile
 import types
@@ -28,6 +29,8 @@ DATE = "2026-12-08"
 ISSUE = 7
 LOCATION = "--body-file must be - (standard input) or a file in the temp directory outside the project"
 NOT_REGULAR = "the body file isn't a readable regular file"
+TOO_LARGE = "the body is larger than 1 MiB"
+LIMIT = 1024 * 1024
 HOME = "/nonexistent-yanf-home"  # doesn't exist, and isn't in the temp directory
 SYSTEM_FILE = "/etc/hosts"
 
@@ -38,6 +41,22 @@ def no_host_call(test):
     with mock.patch.object(hostcli, "_exec", side_effect=AssertionError("a host CLI was run")) as run:
         yield
     test.assertEqual(run.call_count, 0)
+
+
+@contextlib.contextmanager
+def must_not_hang(seconds=5):
+    """Fail, rather than block for ever, if what runs inside doesn't return (a FIFO opened blocking)."""
+
+    def expired(signum, frame):
+        raise AssertionError(f"still running after {seconds} seconds: an open or read blocked")
+
+    old = signal.signal(signal.SIGALRM, expired)
+    signal.alarm(seconds)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, old)
 
 
 def state(root):
@@ -122,10 +141,12 @@ class BodyFileCases:
         os.symlink(SYSTEM_FILE, d / "to-system.md")
         os.symlink(in_project, d / "to-project.md")
         os.symlink(self.tmp, d / "project-dir")
+        climb = d.joinpath(*[".."] * len(d.resolve().parts))  # to the root, however deep TMPDIR is
+        self.assertEqual(climb.resolve(), Path("/"))
         self.refused({"a link to a system file": d / "to-system.md",
                       "a link to a project file": d / "to-project.md",
                       "through a linked project directory": d / "project-dir" / "notes-in-project.md",
-                      "dot-dot out of the temp directory": d / ".." / ".." / ".." / ".." / ".." / "etc" / "hosts"},
+                      "dot-dot out of the temp directory": climb / "etc" / "hosts"},
                      LOCATION)
 
     def test_a_file_in_the_directory_the_command_runs_from_is_refused(self):
@@ -150,9 +171,26 @@ class BodyFileCases:
         (d / "a-directory").mkdir()
         os.mkfifo(d / "a-fifo")  # nothing writes to it: a blocking open would hang here
         os.symlink(d / "nowhere.md", d / "dangling.md")
-        self.refused({"missing": d / "no-such-file.md", "a directory": d / "a-directory", "a fifo": d / "a-fifo",
-                      "a dangling link": d / "dangling.md", "the temp directory itself": tempfile.gettempdir()},
-                     NOT_REGULAR)
+        with must_not_hang():
+            self.refused({"missing": d / "no-such-file.md", "a directory": d / "a-directory", "a fifo": d / "a-fifo",
+                          "a dangling link": d / "dangling.md", "the temp directory itself": tempfile.gettempdir()},
+                         NOT_REGULAR)
+
+    # -- refused: too large -----------------------------------------------------------
+
+    def test_a_body_over_one_mebibyte_is_refused_from_a_file_or_standard_input(self):
+        d = self.outside_dir()
+        (d / "big.md").write_bytes(b"x" * (LIMIT + 1))
+        self.refused({"a file over the limit": d / "big.md"}, TOO_LARGE)
+        before, calls = state(self.tmp), len(self.host_calls())
+        with no_host_call(self):
+            for command, argv in self.commands("-").items():
+                with self.subTest(case="standard input over the limit", command=command):
+                    with mock.patch("sys.stdin", io.StringIO("x" * (LIMIT + 1))):
+                        res = self.fails(*argv, code=2, error="usage")
+                    self.assertEqual(res["errors"], [{"code": "usage", "message": TOO_LARGE}])
+        self.assertEqual(len(self.host_calls()), calls)
+        self.assertEqual(state(self.tmp), before)
 
     # -- accepted -----------------------------------------------------------------------
 
@@ -262,7 +300,7 @@ class ReadBodyTest(unittest.TestCase):
             closed.append(stat.S_IFMT(os.fstat(fd).st_mode))
             real_close(fd)
 
-        with mock.patch.object(cli.os, "close", recording):
+        with mock.patch.object(cli.os, "close", recording), must_not_hang():
             for name in ("a-directory", "a-fifo"):
                 with self.assertRaises(YanfError) as caught:
                     cli._read_body(str(self.dir / name), self.config)
@@ -275,6 +313,59 @@ class ReadBodyTest(unittest.TestCase):
             cli._read_body(str(self.body), self.config)
         self.assertEqual((caught.exception.code, str(caught.exception)),
                          ("usage", "can't read the body file: it isn't UTF-8 text"))
+
+    def test_a_file_at_the_size_limit_is_read_and_one_byte_more_is_refused_unread(self):
+        self.body.write_bytes(b"x" * LIMIT)
+        self.assertEqual(len(cli._read_body(str(self.body), self.config)), LIMIT)
+        self.body.write_bytes(b"x" * (LIMIT + 1))
+        closed, real_close = [], os.close
+
+        def recording(fd):
+            closed.append(fd)
+            real_close(fd)
+
+        with mock.patch.object(cli.os, "fdopen", side_effect=AssertionError("read a file over the limit")), \
+                mock.patch.object(cli.os, "close", recording):
+            with self.assertRaises(YanfError) as caught:
+                cli._read_body(str(self.body), self.config)
+        self.assertEqual((caught.exception.code, str(caught.exception)), ("usage", TOO_LARGE))
+        self.assertEqual(len(closed), 1)
+
+    def test_a_file_that_grows_after_the_size_check_is_still_refused(self):
+        self.body.write_bytes(b"x" * 10)
+        real_fdopen = os.fdopen
+
+        def growing(fd, *args, **kwargs):
+            self.body.write_bytes(b"x" * (LIMIT + 1))
+            return real_fdopen(fd, *args, **kwargs)
+
+        with mock.patch.object(cli.os, "fdopen", growing):
+            with self.assertRaises(YanfError) as caught:
+                cli._read_body(str(self.body), self.config)
+        self.assertEqual(str(caught.exception), TOO_LARGE)
+
+    def test_standard_input_is_read_up_to_one_byte_past_the_limit(self):
+        asked = []
+
+        class Endless:
+            def read(self, n=-1):
+                asked.append(n)
+                return "x" * n if n >= 0 else self.fail_unbounded()
+
+            def fail_unbounded(self):
+                raise AssertionError("standard input was read without a bound")
+
+        with mock.patch("sys.stdin", Endless()):
+            with self.assertRaises(YanfError) as caught:
+                cli._read_body("-", self.config)
+        self.assertEqual((caught.exception.code, str(caught.exception)), ("usage", TOO_LARGE))
+        self.assertEqual(asked, [LIMIT + 1])
+        with mock.patch("sys.stdin", io.StringIO("x" * LIMIT)):
+            self.assertEqual(len(cli._read_body("-", self.config)), LIMIT)
+        with mock.patch("sys.stdin", io.StringIO("é" * (LIMIT // 2 + 1))):  # under the limit in characters, over in bytes
+            with self.assertRaises(YanfError) as caught:
+                cli._read_body("-", self.config)
+        self.assertEqual(str(caught.exception), TOO_LARGE)
 
     def test_a_path_that_cannot_be_resolved_is_refused_without_being_shown(self):
         for path in ("bad\0name", ""):

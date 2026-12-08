@@ -656,7 +656,16 @@ NOTE_KEY = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
 BODY_FILE_PLACE = "--body-file must be - (standard input) or a file in the temp directory outside the project"
 BODY_FILE_KIND = "the body file isn't a readable regular file"
+BODY_TOO_LARGE = "the body is larger than 1 MiB"
+BODY_READ_LIMIT = 1024 * 1024  # bytes; far above what the body check allows, which runs on the text later
 _SLASH_TMP = "/tmp"
+
+
+def _bounded(text):
+    """`text`, read with a bound of BODY_READ_LIMIT + 1 characters, if it is within the limit in bytes."""
+    if len(text) > BODY_READ_LIMIT or len(text.encode("utf-8", "surrogatepass")) > BODY_READ_LIMIT:
+        raise YanfError(BODY_TOO_LARGE, code="usage")
+    return text
 
 
 def _same_dir(a, b):
@@ -704,21 +713,24 @@ def _read_body(path, config):
     shown = "standard input" if path == "-" else "the body file"  # never the path or its contents
     try:
         if path == "-":
-            return sys.stdin.read()
+            return _bounded(sys.stdin.read(BODY_READ_LIMIT + 1))
         resolved = _body_file_path(path, config)
         try:
             fd = os.open(resolved, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         except OSError:  # missing, a link (ELOOP), no permission
             raise YanfError(BODY_FILE_KIND, code="usage") from None
         try:
-            regular = stat.S_ISREG(os.fstat(fd).st_mode)
+            st = os.fstat(fd)
         except OSError:
-            regular = False
-        if not regular:  # a directory, FIFO or device
+            st = None
+        if st is None or not stat.S_ISREG(st.st_mode):  # a directory, FIFO or device
             os.close(fd)
             raise YanfError(BODY_FILE_KIND, code="usage")
+        if st.st_size > BODY_READ_LIMIT:  # refused unread
+            os.close(fd)
+            raise YanfError(BODY_TOO_LARGE, code="usage")
         with os.fdopen(fd, "r", encoding="utf-8") as f:
-            return f.read()
+            return _bounded(f.read(BODY_READ_LIMIT + 1))  # bounded too: the file may have grown since the fstat
     except (OSError, UnicodeError) as e:
         why = e.strerror if isinstance(e, OSError) and e.strerror else "it isn't UTF-8 text"
         raise YanfError(f"can't read {shown}: {why}", code="usage") from None
