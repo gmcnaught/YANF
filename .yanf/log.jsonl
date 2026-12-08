@@ -578,3 +578,13 @@
 {"ts": "2026-12-08T02:29:40Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-050", "frm": "in-pr", "to": "done", "why": null}
 {"ts": "2026-12-08T02:29:40Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/m3-followups", "frm": "in-progress", "to": "done", "why": "rollup from T-050"}
 {"ts": "2026-12-08T02:29:44Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/m3-followups", "frm": "approved", "to": "done", "why": "epic/m3-followups done: PRs 10, 11, 12 merged"}
+{"ts": "2026-12-08T02:31:37Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/pm-digest", "by": "gmcnaught", "via": "chat", "quote": "approve prd/pm-digest"}
+{"ts": "2026-12-08T02:34:08Z", "actor": "Grant McNaught", "event": "new", "ref": "epic/pm-digest", "type": "epic"}
+{"ts": "2026-12-08T02:35:05Z", "actor": "Grant McNaught", "event": "new", "ref": "T-051", "type": "task"}
+{"ts": "2026-12-08T02:35:16Z", "actor": "Grant McNaught", "event": "new", "ref": "T-052", "type": "task"}
+{"ts": "2026-12-08T02:35:16Z", "actor": "Grant McNaught", "event": "new", "ref": "T-053", "type": "task"}
+{"ts": "2026-12-08T02:35:16Z", "actor": "Grant McNaught", "event": "new", "ref": "T-054", "type": "task"}
+{"ts": "2026-12-08T02:35:16Z", "actor": "Grant McNaught", "event": "new", "ref": "T-055", "type": "task"}
+{"ts": "2026-12-08T02:35:21Z", "actor": "Grant McNaught", "event": "new", "ref": "T-056", "type": "task"}
+{"ts": "2026-12-08T02:35:21Z", "actor": "Grant McNaught", "event": "new", "ref": "T-057", "type": "task"}
+{"ts": "2026-12-08T02:35:40Z", "actor": "Grant McNaught", "event": "risk-set", "ref": "T-056", "before": {"impact": "high", "likelihood": "medium", "risk": "high"}, "after": {"impact": "high", "likelihood": "medium", "risk": "high"}, "why": "Impact high: the engine's scope floor puts the glob plugins/yanf-sdlc/skills/pm-pass/** under the plugins/*/agents/** rule (conservative overlap), and it is kept: this skill's must-not list is the only thing limiting what the pass's agent does, and the pass writes to a public tracker. Likelihood medium: a new skill checked by review only; the commands it calls carry their own guards (T-052, T-053)"}
