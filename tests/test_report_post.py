@@ -604,6 +604,26 @@ class AccountTest(DigestCase):
                 self.assertEqual(self.calls(), [ACCOUNT_CALL])
                 self.assertNotIn("STDOUTWORDS", message)
 
+    def test_a_failed_read_with_nothing_on_stderr_never_shows_its_stdout(self):
+        # the tracker's `_reason` falls back to stdout for an empty stderr; these two reads' stdout is raw
+        sentinel = "STDOUT" + "SENTINEL"
+        self.gh.serve_digest_issues(open=[4], closed=[])
+        path = self.body_file("digest")
+        for name, call, reply in (("the account", ACCOUNT_CALL, f'{{"message": "{sentinel}"}}'),
+                                  ("the comment list", page_call(1, 4), f'[{{"body": "{sentinel}"}}]')):
+            self.gh.serve_account()
+            self.hosts.script("gh", call, stdout=reply, stderr="", code=1)
+            for as_json in (True, False):
+                with self.subTest(name, json=as_json):
+                    code, text = self.raw("report", "post", "--body-file", path, "--date", DATE, as_json=as_json)
+                    self.assertEqual(code, 1, text)
+                    self.assertNotIn(sentinel, text)
+                    self.assertIn("exit 1", text)
+                    if as_json:
+                        self.assertEqual(json.loads(text)["errors"][0]["code"], "gh-failed")
+        self.assertEqual(self.bodies(4), [])
+        self.assertNotIn(sentinel, json.dumps(self.events()))
+
     def test_an_open_digest_issue_gets_no_comment_either(self):
         self.gh.serve_digest_issues(open=[4], closed=[])
         self.gh.serve_comments(4)

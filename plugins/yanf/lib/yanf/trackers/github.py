@@ -146,6 +146,11 @@ def _managed(label):
 
 
 def _reason(r):
+    """Why a call failed, for an error message. A `hostcli.Completed` is redacted, so its
+    stdout may stand in for an empty stderr; anything else (a `hostcli.Unredacted` from
+    `_gh_raw`) gives its stderr or exit code only, whichever name the caller used."""
+    if not isinstance(r, hostcli.Completed):
+        return _raw_reason(r)
     return (r.stderr.strip() or r.stdout.strip() or f"exit {r.code}")[:500]
 
 

@@ -652,6 +652,38 @@ class AccountTest(CommentCase):
                 self.assertIn("nothing was posted", message)
                 self.assertNotIn("STDOUTWORDS", message)
 
+    def keyed_output(self, as_json):
+        code, text = self.raw("tracker", "comment", "T-001", "--body-file", self.body_file("stuck"), "--key",
+                              "stuck", as_json=as_json)
+        self.assertEqual(code, 1, text)
+        return text
+
+    def test_a_failed_read_with_nothing_on_stderr_never_shows_its_stdout(self):
+        # the tracker's `_reason` falls back to stdout for an empty stderr; these two reads' stdout is raw
+        sentinel = "STDOUT" + "SENTINEL"
+        for name, call, reply in (("the account", ACCOUNT_CALL, f'{{"message": "{sentinel}"}}'),
+                                  ("the comment list", self.page_call(1), f'[{{"body": "{sentinel}"}}]')):
+            self.gh.serve_account()
+            self.hosts.script("gh", call, stdout=reply, stderr="", code=1)
+            for as_json in (True, False):
+                with self.subTest(name, json=as_json):
+                    text = self.keyed_output(as_json)
+                    self.assertNotIn(sentinel, text)
+                    self.assertIn("exit 1", text)
+                    if as_json:
+                        self.assertEqual(json.loads(text)["errors"][0]["code"], "gh-failed")
+        self.assertEqual(self.bodies(), [])
+        self.assertNotIn(sentinel, (self.tmp / ".yanf/log.jsonl").read_text())
+
+    def test_reason_leaves_stdout_out_of_anything_but_a_redacted_result(self):
+        self.assertEqual(github._reason(hostcli.Completed(1, "shown\n", "")), "shown")
+        self.assertEqual(github._reason(hostcli.Completed(1, "out", "err\n")), "err")
+        self.assertEqual(github._reason(hostcli.Completed(3, "", "")), "exit 3")
+        self.assertEqual(github._reason(hostcli.Unredacted(1, "never shown", "")), "exit 1")
+        self.assertEqual(github._reason(hostcli.Unredacted(1, "never shown", "err\n")), "err")
+        # anything that isn't a `Completed` is treated as raw
+        self.assertEqual(github._reason(mock.Mock(code=2, stdout="never shown", stderr="")), "exit 2")
+
     def test_an_error_on_the_comment_read_never_carries_its_stdout(self):
         for stderr, shown in (("HTTP 500: Server Error\n", "HTTP 500"), ("", "exit 1")):
             with self.subTest(shown):

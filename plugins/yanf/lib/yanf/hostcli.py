@@ -38,8 +38,24 @@ _MAX_REASON = 1000
 
 
 class Completed(NamedTuple):
-    """A finished call: exit code and redacted output (from `run_for_parse`, stdout is
-    as the host printed it and only stderr is redacted)."""
+    """A finished call: exit code and redacted output."""
+
+    code: int
+    stdout: str
+    stderr: str
+
+    @property
+    def ok(self):
+        return self.code == 0
+
+
+class Unredacted(NamedTuple):
+    """A finished `run_for_parse` call: exit code, stdout **as the host printed it** and
+    redacted stderr.
+
+    A type of its own, so code that builds a message from a `Completed` (whose stdout is
+    safe to show) can tell this one apart and leave its stdout out.
+    """
 
     code: int
     stdout: str
@@ -233,7 +249,7 @@ def run(argv, cwd=None, clock=None):
 
 
 def run_for_parse(argv, cwd=None, clock=None):
-    """Run a host CLI whose reply the caller parses: `Completed(code, stdout, stderr)`
+    """Run a host CLI whose reply the caller parses: `Unredacted(code, stdout, stderr)`
     with stdout **as the host printed it** and stderr redacted.
 
     `run` redacts stdout, and redacting inside JSON can break it: one comment on a
@@ -253,7 +269,7 @@ def run_for_parse(argv, cwd=None, clock=None):
     `gh api user` read. Every other call uses `run`.
     """
     p = _run_raw(argv, cwd, clock, reason=_stderr_reason)
-    return Completed(p.returncode, p.stdout or "", redact(p.stderr or ""))
+    return Unredacted(p.returncode, p.stdout or "", redact(p.stderr or ""))
 
 
 def _stderr_reason(p):
