@@ -1046,3 +1046,6 @@
 {"ts": "2026-12-08T22:12:46Z", "actor": "Grant McNaught", "event": "tracker-sync", "tracker": "github", "updated": [{"ref": "epic/variants-decisions", "tracker_ref": "130", "changes": ["body", "labels"]}, {"ref": "T-145", "tracker_ref": "131", "changes": ["body", "labels"]}]}
 {"ts": "2026-12-08T22:28:03Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-145", "frm": "in-pr", "to": "done", "why": null}
 {"ts": "2026-12-08T22:28:17Z", "actor": "Grant McNaught", "event": "tracker-sync", "tracker": "github", "updated": [{"ref": "T-145", "tracker_ref": "131", "changes": ["body", "labels"]}], "closed": [{"ref": "T-145", "tracker_ref": "131"}]}
+{"ts": "2026-12-08T22:32:56Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-050", "frm": "triaged", "to": "promoted", "why": "Promoted by the owner into prd/guardrail-hardening"}
+{"ts": "2026-12-08T22:32:56Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-040", "frm": "triaged", "to": "promoted", "why": "Promoted by the owner into prd/guardrail-hardening"}
+{"ts": "2026-12-08T22:32:56Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/guardrail-hardening", "frm": "draft", "to": "in-review", "why": null}

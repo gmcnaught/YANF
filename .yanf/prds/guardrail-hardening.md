@@ -1,9 +1,9 @@
 ---
 name: guardrail-hardening
 title: "Guardrail hardening: forged approvals, hook bypasses, root resolution"
-status: draft
+status: in-review
 created: 2026-12-08T21:17:00Z
-updated: 2026-12-08T21:17:00Z
+updated: 2026-12-08T22:32:56Z
 approved_by:
 approved_at:
 intake: I-047
@@ -15,14 +15,16 @@ intake: I-047
 
 For the owner of a YANF project, who relies on two things an agent must not
 be able to do: record an approval, and start a high-risk task without one.
-Five bugs found while planning M4 and M5 (I-044, I-046, I-047, I-048,
-I-049) let an agent do both today with ordinary `yanf` commands or a plain
+Seven bugs found while planning M4 and M5 (I-040, I-044, I-046, I-047,
+I-048, I-049, I-050) let an agent do both today, or reach a pull request
+with a PASS on failing checks, with ordinary `yanf` commands or a plain
 Edit. This PRD fixes them in the engine and the hooks, in two releases.
 Release A: a value written to frontmatter can no longer add a field, an
 approval counts only with its audit-log event, hand edits cannot change a
 status, an approval, a rating, the log or `yanf.toml` around the commands,
-the `blocked` route into `in-progress` is held like the `open` one, and
-hooks find the right project whatever the working directory is. Release
+the `blocked` route into `in-progress` is held like the `open` one, hooks
+find the right project whatever the working directory is, and only a full
+run of the default suite counts as a task's check evidence. Release
 B: hook rules that read command words hold against the spellings the
 shell accepts, and `--root` names a project exactly. Each release is
 installed on the owner's machine before it counts as done. Why now: the
@@ -101,7 +103,15 @@ a temporary project, never in this repository.
   `yanf readiness --run` runs the same commands. `yanf init --force` and
   a shell write replace the root's `yanf.toml`, risk rules included, with
   no question.
-- **Evidence.** The five intake items, the code named above, the harness
+- **Part of a suite stands in for all of it (I-050, I-040).** Run by the
+  variants-contracts plan reviewer: with the full suite failing,
+  `yanf check --task` with `--only` naming one passing check wrote
+  passing evidence, and the task went through `in-verify`, a PASS verdict
+  and `in-pr`. Read from `cmd_check`, not run: a `--suite` run writes the
+  same `check.json`, and neither `yanf review record` nor the `in-verify`
+  precondition reads which suite it holds; `practice-qa` tells QA to run
+  a named suite.
+- **Evidence.** The seven intake items, the code named above, the harness
   engineer's probes, and two checks made for this PRD (a hook probe in a
   temporary project; a read-only comparison of this repository's
   approvals with its log, see R2). No user report or metric exists; no
@@ -132,7 +142,7 @@ a temporary project, never in this repository.
 
 ## Requirements
 
-Release A is R1 to R5. Release B is R6 and R7.
+Release A is R1 to R5 and R10. Release B is R6 and R7.
 
 **R1. A value cannot add or replace a frontmatter field (I-047).**
 - **Refused characters:** U+0000 to U+001F (line feed, carriage return and
@@ -327,8 +337,10 @@ changes. "Edit" means Edit, Write, MultiEdit and NotebookEdit.
   everywhere in the engine.
 - **A project whose `yanf.toml` cannot be loaded is still a project
   (Q6).** `bad-config` no longer reads as "not a project": Edits inside
-  that project and Bash calls are denied, with a reason that names the
-  error and says a person fixes `yanf.toml`, and one line is logged.
+  that project and Bash calls are answered `ask`, with a reason that
+  names the error and says `yanf.toml` must be fixed, and one line is
+  logged. The push check keeps its own rule: it denies a push when it
+  cannot read the base branch.
   Only "no `yanf.toml` above this path" means nothing to enforce.
 - These cases are handled, not raised: none writes a traceback. The
   fail-open contract of `yanf hook` for internal errors is unchanged, and
@@ -433,7 +445,7 @@ risk rows say an approval is the field plus its log event; the list of
 what fails open is unchanged. `CLAUDE.md` is not edited.
 
 **R9. Two releases, each installed; rollback; canary.**
-- **Release A:** R1 to R5 and their documentation. **Release B:** R6, R7
+- **Release A:** R1 to R5, R10 and their documentation. **Release B:** R6, R7
   and theirs. R6 is the change likeliest to need rolling back, and
   rolling back B alone leaves I-047, I-046 and I-048 closed.
 - Each is a version-bump pull request: the version in both `plugin.json`
@@ -449,16 +461,49 @@ what fails open is unchanged. `CLAUDE.md` is not edited.
   documents, and restart sessions. The plugin is never disabled as a
   rollback: that removes every hook. Events written by `--rerecord` are
   ordinary log lines to an older engine.
-- **Limit.** Engine rules (R1, R2, R4, R7) bind only the engine that
+- **Limit.** Engine rules (R1, R2, R4, R7, R10) bind only the engine that
   runs. Until a release is installed, an agent's `yanf` is the cached
   0.4.0 engine, and a task worktree holds its own copy of the code; the
   hook rules of R3 are what stop an agent meanwhile, which is why they
   are built first.
 
+**R10. Only a full default-suite run is task evidence (I-050, I-040).**
+- **What writes `check.json`.** `yanf check --task T` writes or replaces
+  `updates/T/check.json` only when it ran every check of the `default`
+  suite. A run with `--only` writes no evidence file, whatever the suite:
+  it runs the checks, reports on them, and its result says
+  `saved_to: null` with a `next` line saying why. A `--task` run of a
+  named suite writes `check-<suite>.json` beside it (characters other
+  than letters, digits, `-` and `_` in the name become `-`) and leaves
+  `check.json` alone. These are T-139's file names.
+- **Evidence names what ran.** `check.json` keeps `suite` and the list of
+  checks it already has.
+- **What counts.** Evidence is accepted only when its `suite` is
+  `default` and the names of its checks are exactly the checks the
+  `default` suite has in `yanf.toml` now. Otherwise the refusal is
+  `not-checked`, naming what is missing. This applies to:
+  - `yanf advance … in-verify` (with `ok` and the time check, as today);
+  - a PASS from `yanf review record` (with the commit binding, as today);
+  - `yanf advance … in-pr` and `yanf forge open`, new: in a git project
+    the evidence must also have `ok` true, `clean` true and `head` equal
+    to the verify report's `commit`, which `in-pr` already requires at
+    the branch tip. Without git, `suite`, names and `ok` are required.
+- `--allow-unchecked` skips these as it skips the rest of `not-checked`;
+  a PASS recorded that way has `unchecked: true`, and `in-pr` does not
+  ask for evidence the person waived. The hook still denies the option
+  to agents (B3).
+- **Existing files.** A `check.json` written by a full default run before
+  this change has `suite: default` and every check's name, so it still
+  verifies. One written by an `--only` run fails the names clause, and
+  one written by a named suite fails the `suite` clause; the task is
+  checked again. A file with no `suite` key is `not-checked`.
+- The hook's evidence rules (B7, E7) cover `check-<suite>.json` as they
+  cover `check.json`.
+
 **High-impact files this slice changes** (plan approval by the owner and
 `harness-engineer` review for each task touching them): `hooks.py` (R3,
-R5, R6), `gates.py` (R2), `lifecycle.py` (R2, R4). Medium-impact:
-`frontmatter.py`, `cli.py`, `config.py`, `log.py`, `validate.py`,
+R5, R6), `gates.py` (R2), `lifecycle.py` (R2, R4, R10). Medium-impact:
+`frontmatter.py`, `cli.py`, `check.py`, `config.py`, `log.py`, `validate.py`,
 `inbox.py`, `packet.py`, `roles.py`, `trackers/markdown.py`,
 `trackers/github.py`. Not changed: `schemas.py`, `risk.py`,
 `hooks/hooks.json`, `yanf.toml`, the template, any agent file,
@@ -476,13 +521,17 @@ R5, R6), `gates.py` (R2), `lifecycle.py` (R2, R4). Medium-impact:
 - Within release A, the task for R3 is built and merged before the task
   for R2: R2 makes the log the thing to forge, and the checkout's engine
   changes at merge.
-- Three planned tasks carry fallback fixes for the same bugs. Each keeps
+- Four planned tasks carry fallback fixes for the same bugs. Each keeps
   its tests, and its code change for that part becomes nil:
   - T-064 (proposal rules): its spelling rows stay; the matching it
     describes is R6's.
   - T-113: its `blocked` hold, its `log.last_approval` and its value
     tests stay; R4, R2 and R1 supply the code. Its value tests accept a
     refusal or a repaired file, so they pass with Q1's default.
+  - T-139 (variants-contracts): its evidence tests stay (a named suite
+    saves to `check-<suite>.json`, `--only` saves nothing, `in-verify`
+    and a PASS need `suite: default`); R10 supplies the code. Its
+    `--contracts` work is untouched.
   - T-118: its denial of `--root`, `--cwd` and `YANF_ROOT` in the
     scheduled session's settings stays; R7 supplies the engine side.
 - No planned task is edited by this PRD. If a planned task's test
@@ -504,7 +553,7 @@ R5, R6), `gates.py` (R2), `lifecycle.py` (R2, R4). Medium-impact:
 
 ### Task estimate
 
-Eight tasks; all high impact except tasks 1 and 7.
+Nine tasks; all high impact except tasks 1 and 8.
 
 Release A:
 1. Values and option names: R1 (`frontmatter.py`, `cli.py`, `roles.py`).
@@ -512,15 +561,33 @@ Release A:
 3. Project resolution in hooks: R5 (`hooks.py`, `config.py`).
 4. Approvals need their event, and the `blocked` hold: R2, R4
    (`gates.py`, `log.py`, `lifecycle.py`, `inbox.py` and the readers).
-5. Documentation and release A (R8, R9).
+5. Check evidence: R10 (`check.py`, `cli.py`, `lifecycle.py`, and the
+   evidence names in `hooks.py`). After tasks 3 and 4.
+6. Documentation and release A (R8, R9).
 
 Release B:
-6. Command rules: R6 (`hooks.py`).
-7. Roots: R7 (`config.py`).
-8. Documentation and release B.
+7. Command rules: R6 (`hooks.py`).
+8. Roots: R7 (`config.py`).
+9. Documentation and release B.
 
-Tasks 2, 3 and 6 edit `hooks.py` and run one at a time. Folding task 3
-into task 2 gives seven.
+Release A is six tasks, release B three. Tasks 2, 3, 5 and 7 edit
+`hooks.py`, and tasks 4 and 5 `lifecycle.py`; those run one at a time.
+Folding task 3 into task 2 gives eight.
+
+### Decisions
+
+Decided by the owner on 2026-12-08, in chat ("add I-050 and I-040, accept
+defaults except Q6: ask"): the proposed default of Q1 to Q5, the
+alternative for Q6, and the added scope. The requirements above already
+assume them.
+
+- **Scope: are I-050 and I-040 part of this PRD?** Decided: yes, as R10, in release A. Not taken: leave both to T-139 in epic/variants-contracts, which is planned after this PRD.
+- **Q1: Refuse or repair a line break in a value?** Decided: refuse, exit 2 `bad-value`, nothing written (R1). Not taken: write each line break as one space, as T-113's text says, and refuse only the other control characters.
+- **Q2: A command the hook cannot read: deny or ask?** Decided: deny, narrowed (R6) to `gate` other than `gate check`, `risk set`, `advance` and `review record`, and not a quoted one-word value of `--why`, `--summary`, `--finding` or `--guide`. Not taken: ask in those cases; an unattended session stalls, and a person may approve text they cannot read either.
+- **Q3: A hook rule for `--root` and `YANF_ROOT`?** Decided: none; the engine check only (R7). Changing directory does the same thing, and the rule would deny experiments in a temporary project. Not taken: deny an agent `yanf check` and `yanf readiness --run` with a root other than the control checkout, as a second layer.
+- **Q4: Where do edit rules find the project?** Decided: always from the edited file's path, outermost project (R5). Not taken: from `cwd`, falling back to the file's path only when `cwd` is outside any project.
+- **Q5: Ask on every `yanf.toml` under the project, and deny it to planning roles?** Decided: yes (R3). Cost: Edits of `plugins/yanf/templates/yanf.toml` and of test fixtures named `yanf.toml` also ask, which can stall an unattended build until a person answers. Not taken: ask only for the root's, a worktree's, and any `yanf.toml` under `.yanf/`.
+- **Q6: A project whose `yanf.toml` cannot be loaded: deny or ask?** Decided: ask, for Edits in the project and for Bash, with the error in the reason and one log line (R5); a person at the terminal can let the agent repair the file, and an unattended session stalls. Not taken: deny both until a person fixes the file outside the session.
 
 ## Acceptance Criteria
 
@@ -617,9 +684,36 @@ into task 2 gives seven.
       hook's environment, the approval command and an Edit adding an
       approval field are denied.
 - [ ] With a `yanf.toml` that is not valid TOML, an Edit under the
-      project and a Bash call are denied with the parse error in the
-      reason, and one line is logged; in a directory with no `yanf.toml`
-      above it the hook allows.
+      project and a Bash call are answered `ask` with the parse error in
+      the reason, and one line is logged; in a directory with no
+      `yanf.toml` above it the hook allows.
+- [ ] The reproduced route: with a default suite of two checks, one
+      failing, `yanf check --task T` exits 1; then `yanf check --task T
+      --only <the passing check>` exits 0, reports `saved_to: null` and
+      leaves `check.json` byte-for-byte as the failing run wrote it;
+      `yanf advance T in-verify` exits 1 `not-checked`.
+- [ ] With no evidence yet, an `--only` run creates no file under
+      `updates/T/`.
+- [ ] `yanf check --task T --suite qa` writes `check-qa.json` and leaves
+      a passing `check.json` unchanged; with no `check.json`,
+      `in-verify` is `not-checked`.
+- [ ] A `check.json` placed by the test with `suite: qa`, with one of
+      two default checks, or with no `suite` key, each with `ok: true`:
+      `in-verify` and a PASS exit 1 `not-checked`.
+- [ ] A task moved to `in-verify` and given a PASS on full evidence,
+      whose `check.json` is then replaced by the test with a one-check
+      file: `yanf advance T in-pr` and `yanf forge open` exit 1
+      `not-checked`, the second with no host call. The same when the
+      file's `clean` is false or its `head` is not the report's commit.
+- [ ] A `check.json` written by a full default run of the engine before
+      this change (a fixture file in the tests) passes `in-verify`, a
+      PASS and `in-pr`.
+- [ ] After a check is added to the default suite in `yanf.toml`,
+      evidence from before is `not-checked`, and a fresh full run passes.
+- [ ] A PASS recorded by a person with `--allow-unchecked` still reaches
+      `in-pr`.
+- [ ] Hook: an Edit of `updates/T/check-qa.json` and a shell write to it
+      are denied.
 - [ ] Hook table tests for R6: one denied row per rule per applicable
       form (B1 to B5 in F1 to F8 and F11; B2 and B3 in F10; B8 and B9 in
       F1 to F8), each for a subagent and for the main conversation.
@@ -683,8 +777,14 @@ into task 2 gives seven.
   one line. If nothing is usable, it asks.
 - **The fallback line cannot be written** (read-only cache): the decision
   is still made from the resolved project.
-- **`yanf.toml` cannot be loaded:** Edits in the project and Bash are
-  denied until a person fixes the file in their own editor (Q6).
+- **`yanf.toml` cannot be loaded:** Edits in the project and Bash ask,
+  naming the error, and a line is logged (Q6). A person can let the
+  agent repair the file; an unattended session waits.
+- **Evidence is partial, for another suite, stale or missing:**
+  `not-checked` at `in-verify`, PASS and `in-pr`, naming what is missing;
+  the way back is a full `yanf check --task`.
+- **The default suite changed after the check ran:** the evidence no
+  longer counts and the task is checked again.
 - **A hook internal error:** as today, the call is allowed and the
   traceback is logged; the push check denies. None of the cases in R3,
   R5 or R6 is such an error.
@@ -716,8 +816,11 @@ into task 2 gives seven.
   approval command stays denied.
 - **Abuse: an agent parks a task in `blocked` to start it.** Held (R4).
 - **Abuse: an agent removes its directory, moves to a nested project or
-  breaks `yanf.toml` to switch the hooks off.** Same decisions, or a
-  deny, and a log line (R5).
+  breaks `yanf.toml` to switch the hooks off.** Same decisions, or an
+  ask, and a log line (R5).
+- **Abuse: an agent runs one passing check to cover a failing suite.**
+  The run writes no evidence, and evidence that does not list the whole
+  default suite is refused at three points (R10).
 - **Abuse: an agent runs an engine without these rules** (the cached
   older one before install, or a worktree's copy). Engine rules do not
   bind it; R3's hook rules, built first, do (R9, Limit).
@@ -728,7 +831,9 @@ into task 2 gives seven.
   crossed with the three line breaks; the writer and `save` refusals;
   R2's cases (field without event, other `by`, reopened, recreated,
   reused id, bad line, missing log, `--rerecord`, the inbox kind, the
-  union merge); R4's routes; R7's root cases.
+  union merge); R4's routes; R7's root cases; R10's evidence cases (the
+  reproduced route, named suite, partial and old files, the `in-pr`
+  re-check).
 - **Automated, hook tables against `hooks.handle`** (`HookTest`): R3's
   rows; R5's `cwd` cases, `YANF_ROOT` and a broken `yanf.toml`; R6's
   rule-by-form rows for both callers, the chat form, built words and the
@@ -752,9 +857,10 @@ into task 2 gives seven.
 
 - Editing any planned task or epic (Sequencing); they are re-read by
   their architects.
-- **I-050** (a single-check run standing in for the whole suite as task
-  evidence): not promoted by the owner. T-139 covers it; the harness
-  engineer recommends adding it here if it is promoted.
+- **I-050's second part:** checks that compare against the base branch
+  trust the local copy of that branch, which may be stale. Lower
+  severity; it stays on I-050 for a later PRD.
+- The `--contracts` run and its evidence block (T-139).
 - **I-051** (worktree removal): T-145, which may run before this PRD.
 - New gates or approvals (learnings, maintenance bugs, proposals); those
   PRDs add them and use R2's function.
@@ -778,47 +884,4 @@ into task 2 gives seven.
 
 ## Open Questions
 
-Each has a default the requirements already assume. Replying "accept the
-defaults" settles all six.
-
-- **Q1. Refuse or repair a line break in a value?**
-  Proposed: refuse, exit 2 `bad-value`, nothing written (R1). A caller
-  that sends a line break has a bug or an intent, and either should be
-  seen.
-  Alternative: write each line break as one space, as T-113's text says,
-  and refuse only the other control characters. Fewer failed commands;
-  the stored text differs from what was given.
-- **Q2. A command the hook cannot read: deny or ask?**
-  Proposed: deny, narrowed (R6): only `gate` other than `gate check`,
-  `risk set`, `advance` and `review record`, and not a quoted one-word
-  value of `--why`, `--summary`, `--finding` or `--guide`. The harness
-  engineer counted `$` in 8 of 87 past review commands, so an unnarrowed
-  deny would stop ordinary work.
-  Alternative: ask in those cases. A person at the terminal can let a
-  harmless loop through; an unattended session stalls, and a person may
-  approve text they cannot read either.
-- **Q3. A hook rule for `--root` and `YANF_ROOT`?**
-  Proposed: none; the engine check only (R7). Changing directory does
-  the same thing, and the rule would deny experiments in a temporary
-  project.
-  Alternative: deny an agent `yanf check` and `yanf readiness --run`
-  with a root other than the control checkout, as a second layer.
-- **Q4. Where do edit rules find the project?**
-  Proposed: always from the edited file's path, outermost project (R5).
-  Alternative: from `cwd`, falling back to the file's path only when
-  `cwd` is outside any project; a session standing in a nested or
-  second project then still escapes the rules.
-- **Q5. Ask on every `yanf.toml` under the project, and deny it to
-  planning roles?**
-  Proposed: yes (R3). Cost: Edits of
-  `plugins/yanf/templates/yanf.toml` and of test fixtures named
-  `yanf.toml` also ask, which can stall an unattended build until a
-  person answers.
-  Alternative: ask only for the root's, a worktree's, and any
-  `yanf.toml` under `.yanf/`; fixtures and the template stay as today,
-  and a nested file elsewhere in the code tree is written unasked.
-- **Q6. A project whose `yanf.toml` cannot be loaded: deny or ask?**
-  Proposed: deny Edits in the project and Bash, with the error in the
-  reason (R5); a person fixes the file outside the session.
-  Alternative: ask. A person at the terminal can let the agent repair
-  the file; an unattended session stalls either way.
+None.
