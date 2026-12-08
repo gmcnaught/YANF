@@ -826,6 +826,33 @@ maintenance = false
 
 ### 9.1 The PM loop
 
+**Built so far** (prd/pm-digest, the first slice of M4). The rest of this
+section is the design; these parts of it exist:
+
+- **Digest facts:** `yanf report digest`, from the local files and the audit
+  log. It returns no health of `main` (`main_health` is `not-implemented`)
+  and nothing from the tracker.
+- **Stuck-task notes:** `yanf tracker comment <ref> --key stuck-<date>`, one
+  comment per task per day, on `github` and `markdown`. It is the only kind
+  of note; there are no labels.
+- **Digest post:** `yanf report post`, one per day: a comment on the pinned
+  "YANF digest" issue (`github`) or `.yanf/reports/<date>.md` (`markdown`,
+  not committed).
+- **Run by hand:** a person starts the pass with `/yanf-sdlc:pm-pass`. Its
+  digest has the sections NEEDS YOU, MOVED, AT RISK and NEW INTAKE; it lists
+  new intake and does not triage it.
+- **Its own role:** the pass runs as the agent `yanf-sdlc:pm-pass`, not the
+  `product-manager` slot. Its tool list is narrower (Read, Grep, Glob, Bash,
+  Write; no Edit, web, skills or agents), and its charter allows five
+  commands and forbids status changes, approvals, triage and edits. Those
+  limits are instructions in this slice: no hook or allowlist enforces them
+  yet (the allowlist below comes with the schedule).
+
+Not built: `yanf tracker pull` (nothing is read back from the tracker),
+proposals (`yanf proposal`, the `yanf-proposal` label), the schedule (cloud
+sessions, their allowlist, push notifications) and `yanf pm commit` with the
+rolling pull request.
+
 **When it runs**
 
 | Run | When | Job |
@@ -1078,7 +1105,7 @@ request.
 | M2 ✅ | Conductor + `yanf-sdlc` default skills and roles (ported from ccpm); gate, scope and done-means-checked hooks; approval packets; PR review guide; `yanf role new`; first release tag | `/yanf:run` takes a fixture from idea to pull request with both gates, touching you only through `yanf inbox` |
 | M2.5 ✅ | **Dogfooding:** YANF's own `yanf.toml` and `.yanf/`, committing lifecycle state (§13.10), safety impact rules, `skill-author` and `harness-engineer` roles; remaining milestones entered as PRDs | M3 is planned and built through YANF, using the released M2 version |
 | M3 ✅ | Built: the `github` tracker adapter (`yanf tracker preflight/sync/record`, `[tracker]` table, `yanf-ref` labels); `yanf forge preflight/status/open/restack` for `github` and `gitlab`, with native stacking where it doesn't rewrite branches (corrected by prd/forge-open-fixes: `gh stack submit` pushes with `--force-with-lease` after YANF's own push of the same commits, §7) and the chained fallback; the task's `pr` field and the `restack.json` conflict note; one guarded push path (`hostcli`); `open-pr` and the conductor use `yanf forge`. **Deferred by the owner:** the `jira` (MCP) adapter (`tracker = "jira"` exits `not-implemented`). `jira-rest` is a later PRD | The `tests/e2e` fixture with `tracker = "github"` syncs its issues and reaches pull requests through `yanf forge open`; the owner's check against a scratch GitHub repository opens a two-task stack and restacks it after the bottom pull request merges |
-| M4 | Scheduled PM loop (§9.1): digest, triage, proposals, `pm commit`; `maintenance` profile; `watch` stage | A daily digest arrives without anyone at the terminal; the loop raises a proposal and can't apply it; a low-risk bug goes to a pull request unprompted |
+| M4 | Scheduled PM loop (§9.1): digest, triage, proposals, `pm commit`; `maintenance` profile; `watch` stage. **First slice built** (prd/pm-digest): digest facts, stuck-task comments and the digest post, run by hand with `/yanf-sdlc:pm-pass`; see §9.1 | A daily digest arrives without anyone at the terminal; the loop raises a proposal and can't apply it; a low-risk bug goes to a pull request unprompted |
 | M5 | Fixture comparisons, variants + decisions, contracts, learnings, `tune`, `[[extend]]`, `discovery` profile, role overlays (`yanf roles build`), role proposals | Two PRD writers can be compared on fixtures; a new role can be added with config alone; a stale rule is flagged and removed; the PM loop proposes a role from a cluster of findings |
 
 ## 13. Open questions
