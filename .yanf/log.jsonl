@@ -683,3 +683,10 @@
 {"ts": "2026-12-08T14:26:25Z", "actor": "Grant McNaught", "event": "review", "ref": "T-058", "result": "PASS"}
 {"ts": "2026-12-08T14:26:55Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-058", "pr": "https://github.com/gmcnaught/YANF/pull/26", "created": true}
 {"ts": "2026-12-08T14:26:56Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-058", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-08T14:27:00Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-059", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-08T14:27:01Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-060", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-08T14:35:14Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-060", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T14:37:57Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-059", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T14:38:50Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-060", "frm": "in-verify", "to": "in-progress", "why": "harness-engineer: dot-dot test fails under a deep TMPDIR; FIFO regression would hang; residuals undocumented; no size bound"}
+{"ts": "2026-12-08T14:42:34Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-060", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T14:43:18Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-058", "frm": "in-pr", "to": "done", "why": null}
