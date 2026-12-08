@@ -286,8 +286,15 @@ and never reach an issue, the log or an error.
     `yanf-ref:<ref>` labels, once;
   - creates each missing issue, epics before their tasks, and saves
     `tracker_ref` right after each create, so a run that stops halfway keeps
-    what it made and a rerun doesn't duplicate it. Discarded and archived
-    artifacts without an issue get none;
+    what it made and a rerun doesn't duplicate it. Done, discarded and
+    archived artifacts without an issue get none: creating an issue for
+    finished work only to close it at once would send a notification per
+    item when a project with history switches to `github`. So a done epic
+    whose tasks are all done gets no issues at all, an open task under a
+    done epic without an issue gets an issue but no parent link, and an
+    epic's sub-issue progress counts only the tasks that have issues. An
+    artifact that has an issue is still closed when it becomes done, and
+    `yanf next` offers no sync for done work;
   - links a new task issue to its epic's issue as a sub-issue; when GitHub
     refuses, lists it in the epic issue's body as a task list instead;
   - keeps the title (`<ref>: <title>`), the `yanf:<status>` and `risk:<tier>`
