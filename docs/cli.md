@@ -408,13 +408,31 @@ asked to do anything, on every tracker:
 
 - Over 60,000 characters, or over 120,000 bytes as UTF-8, exits 1 with
   `body-too-long`.
-- A token (`ghp_…`, `github_pat_…`, `glpat-…` and the other host token
-  prefixes), a URL carrying a user or password (`https://user:pw@host`,
-  `ssh://git@host/x`) or a token query parameter (`?token=…`,
-  `access_token`, `private_token`, `oauth_token`, `password`) exits 1 with
-  `secret-in-body`. The message names the line numbers, counted from the top
-  of the file, and never the text. Nothing is sent: rewrite those lines and
-  run it again. The scp form of a remote (`git@host:owner/repo`) is fine.
+- Any of these exits 1 with `secret-in-body` (the patterns are in
+  `hostcli.py`; they are named in words here, since an example would be
+  refused in a body copied from this page):
+  - a GitHub or GitLab token: one of the host token prefixes
+    (`TOKEN_PREFIXES`) followed by 8 or more token characters;
+  - another service's key: an Anthropic API key; an OpenAI API key,
+    project keys included (32 or more characters after the prefix, with a
+    digit among them); an AWS access key id, long-term or temporary (the
+    four-letter prefix and 16 capitals or digits); a Slack token (bot,
+    user, app, refresh or session); a Google API key;
+  - a private key: the BEGIN line of a PEM private key with any label (RSA,
+    EC, OPENSSH, ENCRYPTED or none), or of a PGP private key block;
+  - a URL carrying a user or password before the host, in any scheme (an
+    `ssh` URL with a `git` user is one);
+  - a credential query parameter: `access_token`, `private_token`,
+    `oauth_token`, `token` or `password` with any value, or `api_key`,
+    `apikey`, `secret` or `client_secret` with a value of 8 or more
+    characters. Names are matched without regard to case, after `?` or `&`.
+
+  The message names the line numbers, counted from the top of the file, and
+  never the text (a private key's line is its BEGIN line). Nothing is sent:
+  rewrite those lines and run it again. A placeholder in one of these
+  formats is refused like a real value. The scp form of a remote
+  (`git@host:owner/repo`) is fine, and so are words that only resemble a
+  key (`task-sk-01`, `?secretary=1`).
 - An authorization-header value (`Authorization: Bearer …`) and a bare
   `user:secret@host` also match ordinary prose, such as
   `reviewer:principal-reviewer@yanf-sdlc`, so they don't refuse. The body is
@@ -466,7 +484,14 @@ that day's digest.
   `2026-1-5`) exits 2 (`usage`) and nothing is sent.
 - The text passes [the body check](#comments-yanf-tracker-comment) before the
   tracker is asked to do anything: `body-too-long`, `secret-in-body`, or sent
-  with the looser matches redacted and named in `warnings`.
+  with the looser matches redacted and named in `warnings`. `secret-in-body`
+  refuses the same formats as for a comment: a GitHub or GitLab token; an
+  Anthropic or OpenAI API key, an AWS access key id, a Slack token or a
+  Google API key; the BEGIN line of a PEM private key or a PGP private key
+  block; a URL carrying a user or password; and a credential query
+  parameter (`access_token`, `private_token`, `oauth_token`, `token`,
+  `password`; `api_key`, `apikey`, `secret`, `client_secret` with 8 or more
+  value characters).
 
 What each tracker does:
 
