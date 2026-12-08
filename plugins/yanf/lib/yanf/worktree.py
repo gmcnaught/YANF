@@ -8,6 +8,7 @@ checkout's state (see config.find_root).
 
 import os
 import re
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -243,8 +244,8 @@ def remove(config, task):
     1. it, or `.yanf/worktrees`, is a symlink;
     2. it isn't registered with this repository at that path, on the task's branch;
     3. another worktree or repository is inside it, ignored directories included;
-    4. the command was run from inside it;
-    5. it has uncommitted changes or untracked files, or git can't say whether it has.
+    4. it has uncommitted changes or untracked files, or git can't say whether it has;
+    5. the command was run from inside it.
 
     Never forced: when git itself refuses the removal, that is a YanfFail `git`.
     """
@@ -261,7 +262,8 @@ def remove(config, task):
     if registered is None:
         return f"kept {name}: git couldn't say whether it is a worktree of this repository"
     mine = [branch for other, branch in registered if _same(other, path)]
-    if not mine:
+    link = path / ".git"  # a linked worktree's is a file; without it git here answers for another checkout
+    if not mine or link.is_symlink() or not link.is_file():
         return f"kept {name}: {path} is not a worktree of this repository"
     branch = task.meta.get("branch")
     if not branch or mine[0] != f"refs/heads/{branch}":
@@ -271,7 +273,8 @@ def remove(config, task):
     real = Path(os.path.realpath(path))
     for other, _ in registered:
         inside = Path(os.path.realpath(other))
-        if inside != real and inside.is_relative_to(real):
+        # A registration whose directory is gone has nothing in it to lose.
+        if inside != real and inside.is_relative_to(real) and os.path.lexists(inside):
             return f"kept {name}: another worktree is inside it ({inside.relative_to(real)})"
     try:
         nested = _repository_inside(path)
@@ -280,15 +283,16 @@ def remove(config, task):
     if nested:
         return f"kept {name}: another worktree or repository is inside it ({nested})"
 
-    if _caller_inside(path):
-        return (f"kept {name}: the command was run from inside it; "
-                f"from the project root, run `git worktree remove {path}`")
-
+    # Before the caller check: its note gives a command to run, which must not be offered for a dirty worktree.
     dirty = _uncommitted(path)
     if dirty is None:
         return f"kept {name}: git couldn't say whether it has uncommitted changes"
     if dirty:
         return f"kept {name}: it has uncommitted changes"
     # git checks again before it deletes; the setting makes that check count untracked files too.
-    _git(config.root, "-c", "status.showUntrackedFiles=all", "worktree", "remove", str(path))
+    plain_remove = ["-c", "status.showUntrackedFiles=all", "worktree", "remove", str(path)]
+    if _caller_inside(path):
+        return (f"kept {name}: the command was run from inside it; "
+                f"from the project root, run `{shlex.join(['git', *plain_remove])}`")
+    _git(config.root, *plain_remove)
     return f"removed worktree {name} (branch {branch} kept)"

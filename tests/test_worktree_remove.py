@@ -203,6 +203,15 @@ class KeptTest(RemoveTest):
         self.assert_kept(data, "T-002", "inside it", [bare / "HEAD", bare / "objects", wt / "yanf.toml"])
         self.assertIn("build/copy.git", self.note(data, "T-002"))
 
+    def test_a_plain_directory_where_a_worktree_was_registered(self):
+        wt = self.start()
+        shutil.rmtree(wt)  # the registration stays, stale
+        wt.mkdir()
+        (wt / "build").mkdir()
+        (wt / "build/notes.txt").write_text("only copy")
+        data = self.discard()
+        self.assert_kept(data, "T-001", "not a worktree of this repository", [wt / "build/notes.txt"])
+
     def test_untracked_file_with_show_untracked_off_in_the_repository(self):
         self.no_untracked("repo")
         wt = self.start()
@@ -267,6 +276,14 @@ class RemovedTest(RemoveTest):
         (wt / "build/deep/out.o").write_text("object")
         self.assert_removed(self.discard(), wt)
 
+    def test_a_nested_registration_whose_directory_is_gone(self):
+        wt2 = self.start("T-002")
+        wt3 = wt2 / ".yanf/worktrees/T-003"
+        self.g("worktree", "add", "-q", "-b", "yanf/login/T-003", str(wt3), "main")
+        shutil.rmtree(wt2 / ".yanf/worktrees")  # T-003's registration stays, stale
+        self.assertIn(str(wt3), self.g("worktree", "list", "--porcelain"))
+        self.assert_removed(self.discard("T-002"), wt2, "T-002")
+
     def test_from_another_tasks_worktree(self):
         wt1, wt2 = self.start("T-001"), self.start("T-002")
         data = self.y_from(wt2, "advance", "T-001", "discarded")
@@ -291,7 +308,8 @@ class CallerInsideTest(RemoveTest):
 
     def assert_kept_inside(self, data, wt):
         self.assert_kept(data, "T-001", "from the project root", [wt / "yanf.toml", wt / ".git"])
-        self.assertIn("git worktree remove", self.note(data, "T-001"))
+        self.assertIn("git -c status.showUntrackedFiles=all worktree remove", self.note(data, "T-001"))
+        self.assertNotIn("git worktree remove", self.note(data, "T-001"))
 
     def test_from_the_worktree(self):
         wt = self.start()
@@ -311,6 +329,26 @@ class CallerInsideTest(RemoveTest):
         os.symlink(self.tracked_subdir(wt), link)
         self.addCleanup(link.unlink)
         self.assert_kept_inside(self.y_from(link, "advance", "T-001", "discarded"), wt)
+
+    def test_the_command_in_the_note_counts_untracked_files(self):
+        # Plain `git worktree remove` follows status.showUntrackedFiles; the note's command must not.
+        wt = self.start()
+        note = self.note(self.y_from(wt, "advance", "T-001", "discarded"), "T-001")
+        self.assertIn(f"`git -c status.showUntrackedFiles=all worktree remove {wt}`", note)
+        self.no_untracked("repo")
+        (wt / "scratch.txt").write_text("only copy")
+        p = subprocess.run(["git", "-c", "status.showUntrackedFiles=all", "worktree", "remove", str(wt)],
+                           cwd=self.tmp, capture_output=True, text=True)
+        self.assertNotEqual(p.returncode, 0, p.stdout)
+        self.assertEqual((wt / "scratch.txt").read_text(), "only copy")
+
+    def test_untracked_file_from_the_worktree_says_uncommitted(self):
+        self.no_untracked("repo")
+        wt = self.start()
+        (wt / "scratch.txt").write_text("only copy")
+        data = self.y_from(wt, "advance", "T-001", "discarded")
+        self.assert_kept(data, "T-001", "uncommitted changes", [wt / "scratch.txt", wt / ".git"])
+        self.assertNotIn("worktree remove", self.note(data, "T-001"))
 
     def test_done_from_the_worktree(self):
         wt = self.start()
