@@ -2,9 +2,9 @@
 name: m3-followups
 title: "M3 follow-ups: symlinked TMPDIR, API merge rule matches any id, preflight reports base protection"
 prd: m3-followups
-status: open
+status: in-progress
 created: 2026-12-07T23:46:55Z
-updated: 2026-12-07T23:46:55Z
+updated: 2026-12-07T23:50:10Z
 tracker_ref:
 ---
 

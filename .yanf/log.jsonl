@@ -552,3 +552,21 @@
 {"ts": "2026-12-07T23:47:51Z", "actor": "Grant McNaught", "event": "new", "ref": "T-048", "type": "task"}
 {"ts": "2026-12-07T23:47:51Z", "actor": "Grant McNaught", "event": "new", "ref": "T-049", "type": "task"}
 {"ts": "2026-12-07T23:47:51Z", "actor": "Grant McNaught", "event": "new", "ref": "T-050", "type": "task"}
+{"ts": "2026-12-07T23:50:10Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-048", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-07T23:50:10Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/m3-followups", "frm": "open", "to": "in-progress", "why": "rollup from T-048"}
+{"ts": "2026-12-07T23:50:10Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-049", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-07T23:50:10Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-050", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-07T23:57:14Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-049", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T00:02:55Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-048", "frm": "in-progress", "to": "blocked", "why": "AC1 (suite exits 0 under a symlink made for the run) needs a one-line change outside scope: tests/test_measure_tools.py line 203, self.dir = Path(d.name).resolve(). TimingsMainTest.test_bad_config_exits_two_before_running_tests compares its own unresolved temp path with timings.py's resolved one. In-scope fix and R2 test are committed (34ff81a); suite passes with default TMPDIR and the scratchpad override. Options in progress.md: add the file to scope, or narrow AC1."}
+{"ts": "2026-12-08T00:03:13Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-048", "frm": "blocked", "to": "in-progress", "why": "scope extended by the conductor to tests/test_measure_tools.py (one more unresolved temp path found by the symlink run; prd/m3-followups R1 puts the fix in the tests)"}
+{"ts": "2026-12-08T00:10:12Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-050", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T00:15:06Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-048", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T00:20:26Z", "actor": "Grant McNaught", "event": "review", "ref": "T-049", "result": "PASS"}
+{"ts": "2026-12-08T00:20:37Z", "actor": "Grant McNaught", "event": "review", "ref": "T-050", "result": "PASS"}
+{"ts": "2026-12-08T00:20:45Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-049", "pr": "https://github.com/gmcnaught/YANF/pull/10", "created": true}
+{"ts": "2026-12-08T00:20:45Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-049", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-08T00:21:01Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-050", "pr": "https://github.com/gmcnaught/YANF/pull/11", "created": true}
+{"ts": "2026-12-08T00:21:01Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-050", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-08T00:21:03Z", "actor": "Grant McNaught", "event": "review", "ref": "T-048", "result": "PASS"}
+{"ts": "2026-12-08T00:21:23Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-048", "pr": "https://github.com/gmcnaught/YANF/pull/12", "created": true}
+{"ts": "2026-12-08T00:21:24Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-048", "frm": "in-verify", "to": "in-pr", "why": null}
