@@ -2,9 +2,9 @@
 name: pm-digest
 title: "PM loop, first slice: tracker comments and a daily digest on GitHub Issues"
 prd: pm-digest
-status: open
+status: in-progress
 created: 2026-12-08T02:34:08Z
-updated: 2026-12-08T02:34:08Z
+updated: 2026-12-08T02:38:31Z
 tracker_ref:
 ---
 
@@ -65,8 +65,8 @@ are hostcli's (`_TOKEN`, `_URL_USERINFO`, `_QUERY_TOKEN`, `_AUTH_HEADER`,
   (T-053), implemented by `github` and `markdown`. Command code stays in
   `cli.py` (`tracker comment`) and `report.py` (`report digest`,
   `report post`).
-- **The `report` command skeleton**, written the same way by whichever of
-  T-053 and T-054 lands first, so the second merge is trivial:
+- **The `report` command skeleton**, created by T-054; T-053 depends on
+  T-054 and extends it:
   `plugins/yanf/lib/yanf/report.py` holds `digest(repo, since)` and
   `post(repo, body, date)`, each returning a `Result`; `cli.cmd_report`
   dispatches on `args.action`; the `report` parser takes `action` in
