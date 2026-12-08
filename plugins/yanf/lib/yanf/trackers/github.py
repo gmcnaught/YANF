@@ -40,10 +40,7 @@ LIST_FIELDS = "number,title,state,labels,body"
 CLOSED = {"done", "discarded", "archived"}  # statuses whose issue is closed
 NOT_CREATED = {"discarded", "archived"}  # no issue is made for these if none exists
 TASKS_MARKER = "<!-- yanf:tasks -->"
-# GitHub rejects bodies over 65,536 characters; Linux rejects one argument
-# over 128 KiB. Cut below both.
-BODY_MAX_CHARS = 60_000
-BODY_MAX_BYTES = 120_000
+BODY_MAX_CHARS, BODY_MAX_BYTES = common.BODY_MAX_CHARS, common.BODY_MAX_BYTES  # sync cuts below both
 CUT_NOTE = "\n\n_(Cut to fit GitHub's limit: see the artifact for the rest.)_\n"
 LABEL_MAX = 50  # GitHub's limit on a label name
 LABEL_COLORS = {common.STATUS_LABEL_PREFIX: "1D76DB", common.RISK_LABEL_PREFIX: "D93F0B", common.REF_LABEL: "EDEDED"}

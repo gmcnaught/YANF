@@ -109,6 +109,58 @@ def redact(text):
     return _TOKEN.sub(REDACTED, text)
 
 
+# -- outgoing text ------------------------------------------------------------
+#
+# `redact` is for output, where over-matching costs nothing. Text yanf sends
+# (an issue comment, a digest) is argv, which `run` doesn't redact, and a
+# public issue can't be unsent; so the same patterns are split in two.
+
+# Refused: nothing ordinary looks like these.
+_STRICT = (_TOKEN, _URL_USERINFO, _QUERY_TOKEN)
+
+
+def _line(text, pos):
+    return text.count("\n", 0, pos) + 1
+
+
+def _lines(numbers):
+    shown = [str(n) for n in numbers]
+    if len(shown) == 1:
+        return f"line {shown[0]}"
+    return f"lines {', '.join(shown[:-1])} and {shown[-1]}"
+
+
+def check_body(text):
+    """Check text before it is sent to a host; return `(text, warn_lines)`.
+
+    A token (`TOKEN_PREFIXES`), a URL with userinfo (`scheme://…@`) or a token query
+    parameter raises YanfFail `secret-in-body`, naming the 1-based line numbers and never
+    the matched text. An authorization-header value, and a bare `user:secret@host` that
+    `_bare` judges a credential, also match ordinary prose, so they don't refuse: each is
+    replaced with `[redacted]`, and `warn_lines` holds the line numbers. Pure: runs nothing.
+    """
+    text = text or ""
+    refused = sorted({_line(text, m.start()) for pattern in _STRICT for m in pattern.finditer(text)})
+    if refused:
+        raise YanfFail(f"the body has credential-shaped text on {_lines(refused)} (a token, a URL carrying a "
+                       "user or password, or a token query parameter); nothing was sent. Rewrite "
+                       f"{'that line' if len(refused) == 1 else 'those lines'} and run it again",
+                       code="secret-in-body")
+    warned = set()
+
+    def loose(replace):
+        def sub(m):
+            new = replace(m)
+            if new != m.group(0):
+                warned.add(_line(m.string, m.start()))  # neither pattern spans a line, so numbers hold
+            return new
+        return sub
+
+    text = _BARE_USERINFO.sub(loose(_bare), text)
+    text = _AUTH_HEADER.sub(loose(_header), text)
+    return text, sorted(warned)
+
+
 # scp-like ssh remote: user@host:path
 _SCP_USERINFO = re.compile(r"^[^\s/@:]+(?::[^\s/@]*)?@(?=[^\s/@:]+:)")
 

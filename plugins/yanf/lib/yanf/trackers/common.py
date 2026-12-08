@@ -7,7 +7,7 @@ tracker-side name (the GitHub label suffix, the Jira status) and overrides
 only the statuses it names.
 """
 
-from .. import log
+from .. import hostcli, log
 from ..errors import YanfError, YanfFail
 from ..schemas import SCHEMAS
 
@@ -34,6 +34,10 @@ REF_LABEL = "yanf-ref"
 STATUS_LABEL_PREFIX = "yanf:"
 RISK_LABEL_PREFIX = "risk:"
 SYNC_KEYS = ("created", "updated", "closed", "operations", "warnings")
+# GitHub rejects bodies over 65,536 characters; Linux rejects one argument
+# over 128 KiB. Both limits sit below those, with room for a marker line.
+BODY_MAX_CHARS = 60_000
+BODY_MAX_BYTES = 120_000
 
 
 def empty_sync(name):
@@ -109,6 +113,32 @@ def issue_body(art, settings, link=None):
     if sync_bodies(settings) and art.body.strip():
         text += "\n---\n\n" + art.body.strip() + "\n"
     return text
+
+
+def outgoing_body(text):
+    """Text a person or agent wrote, made ready to send: `(text, warnings)`.
+
+    Every comment and digest passes through here before the tracker is asked to do
+    anything. Trims; an empty body is YanfError `usage` (exit 2); over BODY_MAX_CHARS
+    characters or BODY_MAX_BYTES bytes of UTF-8 is YanfFail `body-too-long`; then
+    `hostcli.check_body` refuses credentials (`secret-in-body`) or redacts the looser
+    matches, one warning per line. Line numbers count from the top of the text as given,
+    blank lines before the first word included.
+    """
+    text = text or ""
+    body = text.strip()
+    if not body:
+        raise YanfError("the body is empty: write what the comment should say", code="usage")
+    if "\x00" in body:
+        raise YanfError("the body holds a NUL character, which can't be sent", code="usage")
+    chars, size = len(body), len(body.encode("utf-8", "surrogatepass"))
+    if chars > BODY_MAX_CHARS or size > BODY_MAX_BYTES:
+        raise YanfFail(f"the body is {chars:,} characters ({size:,} bytes); the limit is {BODY_MAX_CHARS:,} "
+                       f"characters and {BODY_MAX_BYTES:,} bytes. Shorten it; nothing was sent",
+                       code="body-too-long")
+    # Checked with its leading blank lines, so the numbers are the file's; they hold no match.
+    checked, lines = hostcli.check_body(text.rstrip())
+    return checked.lstrip(), [f"line {n}: redacted a credential-shaped value" for n in lines]
 
 
 # ---------------------------------------------------------------------------
