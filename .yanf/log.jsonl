@@ -696,3 +696,9 @@
 {"ts": "2026-12-08T14:53:27Z", "actor": "Grant McNaught", "event": "review", "ref": "T-060", "result": "PASS"}
 {"ts": "2026-12-08T14:53:57Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-060", "pr": "https://github.com/gmcnaught/YANF/pull/27", "created": true}
 {"ts": "2026-12-08T14:53:58Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-060", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-08T15:04:25Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-059", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T15:09:07Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-059", "frm": "in-verify", "to": "in-progress", "why": "harness-engineer re-review: not blocking; apply escape-pair unquoted header value and correct the design note"}
+{"ts": "2026-12-08T15:12:58Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-059", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T15:18:30Z", "actor": "Grant McNaught", "event": "review", "ref": "T-059", "result": "PASS"}
+{"ts": "2026-12-08T15:21:01Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-059", "pr": "https://github.com/gmcnaught/YANF/pull/28", "created": true}
+{"ts": "2026-12-08T15:21:01Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-059", "frm": "in-verify", "to": "in-pr", "why": null}
