@@ -1,5 +1,73 @@
 # Changelog
 
+## 0.4.0 — 2026-12-08
+
+### PM loop on GitHub Issues, by hand (M4, first slices)
+- **`yanf tracker comment <ref> --body-file <path|-> [--key K]`:** posts a
+  comment on an epic's or task's issue. With `--key`, a later call with the
+  same key edits that comment.
+- **`yanf report digest [--since]`:** project facts since a time, from
+  local files and the audit log: what needs a person, what moved, what is
+  stale, epic progress, new intake. `moved_summary` has one entry per
+  artifact.
+- **`yanf report post --body-file <path|-> --date D`:** one digest comment
+  per day on a pinned issue labelled `yanf-digest`; a second post the same
+  day edits it.
+- **Skill `yanf-sdlc:pm-pass` and role `pm-pass`:** one PM pass run by
+  hand: read the digest, comment on stuck tasks, post the day's digest.
+- `tracker sync` creates no issue for an artifact that is already done.
+
+### Guardrails on public writes
+- **Outgoing-body check** on every comment and digest: refuses host tokens,
+  keys of five other services, private key blocks, URLs carrying a user or
+  password, and credential query parameters (`secret-in-body`); redacts
+  bare credentials and authorization headers with a warning; limits of
+  60,000 characters and 120,000 bytes, checked again after redaction.
+- **Markers match only the posting account's comments.** Another account's
+  comment that carries a marker is ignored and counted in a warning. The
+  account is read once, before any write.
+- **`--body-file` is standard input or a regular file in the temp directory
+  outside the project**, at most 1 MiB; anything else exits 2 `usage`
+  without showing the path.
+- Other people's comments can no longer stop a post by making the redacted
+  comment list unreadable.
+- The merge hook also denies merges through `gh api` and `glab api`, with
+  any id in place of the number.
+
+### Forge
+- `forge open` creates the native GitHub stack; its failures reach the
+  inbox.
+- `forge restack` syncs a dependent branch GitHub already rewrote, and moves
+  a dependent whose pull request already merged to done.
+- `forge preflight` reports base-branch protection from GitHub rulesets.
+
+### Fixes
+- The suite passes under a symlinked `TMPDIR` (the macOS default).
+
+### Changed behaviour
+- `--body-file` no longer accepts a file inside the project, also when run
+  by hand.
+- With `tracker = "github"`, `/yanf:run` syncs to the repository without a
+  separate stop.
+- Keyed comments and `report post` exit 1 `gh-failed` under a GitHub App
+  installation token, such as Actions' `GITHUB_TOKEN`: it cannot read the
+  account.
+
+### Known gaps
+- **The pass's command limits are instructions, not hook-enforced.** Only
+  the body-file location and the body checks are enforced by the engine. A
+  file redirected into standard input is not detected (I-039).
+- **Not exercised against GitHub:** a marker comment by a second account
+  (unit tests only), and the `pm-pass` role itself (passes so far ran with
+  a stand-in agent following its charter).
+- **Redacted host output:** a credential query value is hidden only up to
+  its first quote, backslash or angle bracket. The same value is refused in
+  an outgoing body.
+- **The URL-credentials pattern is slow** on some long inputs, about 2s at
+  60,000 characters (I-038).
+- No unattended schedule, `tracker pull`, proposals or watch stage yet.
+- Jira tracker still deferred (T-005).
+
 ## 0.3.0 — 2026-12-03
 
 ### Trackers and code hosts (M3)
