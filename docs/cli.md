@@ -209,6 +209,7 @@ Data keys:
 | `log_last_event_at` | The `ts` of the last readable log event, or `null` |
 | `needs_you` | The items `yanf inbox --json` returns, unchanged |
 | `moved` | Status changes in the window, oldest first, as `{ref, title, from, to, at}`; one row per move. From `advance` events, and from a PRD's `gate-approve` event (`from: in-review`, `to: approved`). A task's plan approval changes no status and is not listed. `title` is from the artifact's current file, `null` if the file is gone |
+| `moved_summary` | One entry per artifact in `moved`, as `{ref, title, from, to, moves, last_at}`: `from` is the `from` of its first move in the window (may be `null`, as in `moved`), `to` the `to` of its last, `moves` how many rows it has in `moved`, `last_at` the `at` of its last move, `title` as in `moved`. Ordered by `last_at`, oldest first; artifacts whose last moves share a time keep the order of those rows in `moved`. Built from the rows of `moved` only. An artifact that left a status and came back has `from` equal to `to` |
 | `unblocked` | Open tasks whose dependencies are all `done`, where at least one of them moved to `done` in the window, as `{ref, title, depends_on}` |
 | `stale` | In-progress tasks not updated for `[pm] stale_days` days (default 3), as `{ref, title, age_days}` |
 | `epics` | Each epic that was not already `done` before the window: `ref`, `status`, `done`, `total`, `percent` (an integer) and `done_since` (its tasks that moved to `done` in the window and still are). `total` counts every task of the epic except `discarded` and `archived` ones |
@@ -217,13 +218,24 @@ Data keys:
 | `warnings` | Empty, or the warning below |
 
 Without `--json` the same facts are printed under the headings `NEEDS YOU`,
-`MOVED` (moves, then unblocked tasks), `AT RISK (stale)`, `NEW INTAKE` and
-`EPICS`. A section with nothing in it prints `none`.
+`MOVED` (`moved_summary`, then unblocked tasks), `AT RISK (stale)`,
+`NEW INTAKE` and `EPICS`. A section with nothing in it prints `none`.
+
+`MOVED` prints one line per artifact, from `moved_summary`, not one per
+move (`<count>` is `1 move` or `<n> moves`):
+
+| Case | Line |
+|---|---|
+| `from` differs from `to` | `<ref> <title>: <from> → <to>`, plus ` (<count>)` after more than one move |
+| `from` equals `to` | `<ref> <title>: back to <to> (<count>)`, always with the count |
+| `from` is `null` | `<ref> <title>: <to>`, plus ` (<count>)` after more than one move |
+
+The single moves and their times are in `moved` (`--json`).
 
 The log is read line by line. A line that isn't a JSON object is skipped, the
 command still exits 0, and `warnings` holds
 `skipped N unreadable line(s) in .yanf/log.jsonl` (printed as a `!` line in
-the text output). With no log file, `moved` and `unblocked` are empty and
+the text output). With no log file, `moved`, `moved_summary` and `unblocked` are empty and
 `log_last_event_at` is `null`.
 
 ## Trackers
