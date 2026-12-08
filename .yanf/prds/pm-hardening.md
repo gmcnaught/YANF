@@ -1,12 +1,14 @@
 ---
 name: pm-hardening
 title: "Harden public tracker writes: own-comment markers, wider secret check, body-file limit, digest summary"
-status: in-review
+status: approved
 created: 2026-12-08T07:59:37Z
-updated: 2026-12-08T08:03:06Z
-approved_by:
-approved_at:
+updated: 2026-12-08T12:33:53Z
+approved_by: gmcnaught
+approved_at: 2026-12-08T12:33:53Z
 intake: I-036
+approved_via: chat
+approved_quote: Approve prd/pm-hardenin
 ---
 
 # PRD: Harden public tracker writes: own-comment markers, wider secret check, body-file limit, digest summary

@@ -658,3 +658,10 @@
 {"ts": "2026-12-08T08:03:06Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-036", "frm": "triaged", "to": "promoted", "why": "prd/pm-hardening"}
 {"ts": "2026-12-08T08:03:06Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-037", "frm": "new", "to": "triaged", "why": "found in verify and the owner's check of prd/pm-digest; public writes are live"}
 {"ts": "2026-12-08T08:03:06Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-037", "frm": "triaged", "to": "promoted", "why": "prd/pm-hardening"}
+{"ts": "2026-12-08T12:33:53Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/pm-hardening", "by": "gmcnaught", "via": "chat", "quote": "Approve prd/pm-hardenin"}
+{"ts": "2026-12-08T12:37:42Z", "actor": "Grant McNaught", "event": "new", "ref": "epic/pm-hardening", "type": "epic"}
+{"ts": "2026-12-08T12:38:44Z", "actor": "Grant McNaught", "event": "new", "ref": "T-058", "type": "task"}
+{"ts": "2026-12-08T12:38:53Z", "actor": "Grant McNaught", "event": "new", "ref": "T-059", "type": "task"}
+{"ts": "2026-12-08T12:38:53Z", "actor": "Grant McNaught", "event": "new", "ref": "T-060", "type": "task"}
+{"ts": "2026-12-08T12:38:53Z", "actor": "Grant McNaught", "event": "new", "ref": "T-061", "type": "task"}
+{"ts": "2026-12-08T12:38:57Z", "actor": "Grant McNaught", "event": "new", "ref": "T-062", "type": "task"}
