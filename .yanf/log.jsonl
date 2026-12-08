@@ -573,3 +573,8 @@
 {"ts": "2026-12-08T01:39:48Z", "actor": "Grant McNaught", "event": "new", "ref": "prd/pm-digest", "type": "prd"}
 {"ts": "2026-12-08T01:43:44Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/pm-digest", "frm": "draft", "to": "in-review", "why": null}
 {"ts": "2026-12-08T01:43:44Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-002", "frm": "triaged", "to": "promoted", "why": "promoted to prd/pm-digest (first M4 slice)"}
+{"ts": "2026-12-08T02:29:37Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-048", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-08T02:29:38Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-049", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-08T02:29:40Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-050", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-08T02:29:40Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/m3-followups", "frm": "in-progress", "to": "done", "why": "rollup from T-050"}
+{"ts": "2026-12-08T02:29:44Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/m3-followups", "frm": "approved", "to": "done", "why": "epic/m3-followups done: PRs 10, 11, 12 merged"}
