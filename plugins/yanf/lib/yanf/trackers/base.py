@@ -21,6 +21,12 @@ has one. `action` is `created`, `updated` or `appended`. With `key`, a tracker
 that can find its earlier comment for that key replaces it, so a repeated call
 leaves one comment. The caller passes `body_md` through
 `common.outgoing_body` first; an adapter never sends text that hasn't been.
+
+`post_digest(date, body_md)` stores the digest written for `date` (a checked
+`YYYY-MM-DD`), one per date: posting again for the same date replaces it. It
+returns `{tracker, date, action}` with `action` `created` or `updated`, plus
+where it went (`issue` and `url`, or `path`) and, when there are any,
+`warnings`. `body_md` has passed `common.outgoing_body`, as for `comment`.
 """
 
 from typing import Protocol
@@ -40,6 +46,8 @@ class Tracker(Protocol):
     def create_task(self, task, parent_ref: str | None) -> str | None: ...
 
     def comment(self, art, body_md: str, key: str | None = None) -> dict: ...
+
+    def post_digest(self, date: str, body_md: str) -> dict: ...
 
     def transition(self, art, status: str) -> None: ...
 
