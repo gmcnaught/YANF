@@ -1,11 +1,13 @@
 ---
 name: extend-role-overlays
 title: "Add verify steps with [[extend]], checked by the engine"
-status: in-review
+status: approved
 created: 2026-12-08T17:34:28Z
-updated: 2026-12-08T17:54:01Z
-approved_by:
-approved_at:
+updated: 2026-12-08T19:40:48Z
+approved_by: Grant McNaught
+approved_at: 2026-12-08T19:40:48Z
+approved_via: chat
+approved_quote: approve all 13 PRDs
 ---
 
 # PRD: Add verify steps with [[extend]], checked by the engine
