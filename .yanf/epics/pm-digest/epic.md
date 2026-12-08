@@ -2,9 +2,9 @@
 name: pm-digest
 title: "PM loop, first slice: tracker comments and a daily digest on GitHub Issues"
 prd: pm-digest
-status: in-progress
+status: done
 created: 2026-12-08T02:34:08Z
-updated: 2026-12-08T02:38:31Z
+updated: 2026-12-08T07:43:17Z
 tracker_ref:
 ---
 
