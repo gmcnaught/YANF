@@ -650,3 +650,67 @@
 {"ts": "2026-12-08T07:46:51Z", "actor": "Grant McNaught", "event": "report-post", "tracker": "github", "date": "2026-12-08", "action": "updated", "issue": 23}
 {"ts": "2026-12-08T07:47:02Z", "actor": "Grant McNaught", "event": "new", "ref": "I-037", "type": "intake"}
 {"ts": "2026-12-08T07:47:02Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/pm-digest", "frm": "approved", "to": "done", "why": "owner's check passed on gmcnaught/YANF: sync created issues 21 and 22; pass posted the digest on pinned issue 23; a second pass the same day updated that comment (1 comment)"}
+{"ts": "2026-12-08T07:59:37Z", "actor": "Grant McNaught", "event": "new", "ref": "prd/pm-hardening", "type": "prd"}
+{"ts": "2026-12-08T08:03:06Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/pm-hardening", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-08T08:03:06Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-035", "frm": "new", "to": "triaged", "why": "found in verify and the owner's check of prd/pm-digest; public writes are live"}
+{"ts": "2026-12-08T08:03:06Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-035", "frm": "triaged", "to": "promoted", "why": "prd/pm-hardening"}
+{"ts": "2026-12-08T08:03:06Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-036", "frm": "new", "to": "triaged", "why": "found in verify and the owner's check of prd/pm-digest; public writes are live"}
+{"ts": "2026-12-08T08:03:06Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-036", "frm": "triaged", "to": "promoted", "why": "prd/pm-hardening"}
+{"ts": "2026-12-08T08:03:06Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-037", "frm": "new", "to": "triaged", "why": "found in verify and the owner's check of prd/pm-digest; public writes are live"}
+{"ts": "2026-12-08T08:03:06Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-037", "frm": "triaged", "to": "promoted", "why": "prd/pm-hardening"}
+{"ts": "2026-12-08T12:33:53Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/pm-hardening", "by": "gmcnaught", "via": "chat", "quote": "Approve prd/pm-hardenin"}
+{"ts": "2026-12-08T12:37:42Z", "actor": "Grant McNaught", "event": "new", "ref": "epic/pm-hardening", "type": "epic"}
+{"ts": "2026-12-08T12:38:44Z", "actor": "Grant McNaught", "event": "new", "ref": "T-058", "type": "task"}
+{"ts": "2026-12-08T12:38:53Z", "actor": "Grant McNaught", "event": "new", "ref": "T-059", "type": "task"}
+{"ts": "2026-12-08T12:38:53Z", "actor": "Grant McNaught", "event": "new", "ref": "T-060", "type": "task"}
+{"ts": "2026-12-08T12:38:53Z", "actor": "Grant McNaught", "event": "new", "ref": "T-061", "type": "task"}
+{"ts": "2026-12-08T12:38:57Z", "actor": "Grant McNaught", "event": "new", "ref": "T-062", "type": "task"}
+{"ts": "2026-12-08T12:53:19Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-061", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-08T12:53:19Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/pm-hardening", "frm": "open", "to": "in-progress", "why": "rollup from T-061"}
+{"ts": "2026-12-08T12:56:23Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-061", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T12:59:13Z", "actor": "Grant McNaught", "event": "review", "ref": "T-061", "result": "PASS"}
+{"ts": "2026-12-08T12:59:44Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-061", "pr": "https://github.com/gmcnaught/YANF/pull/25", "created": true}
+{"ts": "2026-12-08T12:59:45Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-061", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-08T14:01:12Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-061", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-08T14:01:51Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-058", "by": "gmcnaught", "via": "chat", "quote": "Approve T-058, T-059, T-060, T-062"}
+{"ts": "2026-12-08T14:01:52Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-059", "by": "gmcnaught", "via": "chat", "quote": "Approve T-058, T-059, T-060, T-062"}
+{"ts": "2026-12-08T14:01:53Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-060", "by": "gmcnaught", "via": "chat", "quote": "Approve T-058, T-059, T-060, T-062"}
+{"ts": "2026-12-08T14:01:54Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-062", "by": "gmcnaught", "via": "chat", "quote": "Approve T-058, T-059, T-060, T-062"}
+{"ts": "2026-12-08T14:01:56Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-058", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-08T14:13:12Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-058", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T14:19:48Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-058", "frm": "in-verify", "to": "in-progress", "why": "harness-engineer: two medium test gaps (caller-limit test bypassable; no test for stdout in account-lookup error text)"}
+{"ts": "2026-12-08T14:24:10Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-058", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T14:26:25Z", "actor": "Grant McNaught", "event": "review", "ref": "T-058", "result": "PASS"}
+{"ts": "2026-12-08T14:26:55Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-058", "pr": "https://github.com/gmcnaught/YANF/pull/26", "created": true}
+{"ts": "2026-12-08T14:26:56Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-058", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-08T14:27:00Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-059", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-08T14:27:01Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-060", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-08T14:35:14Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-060", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T14:37:57Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-059", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T14:38:50Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-060", "frm": "in-verify", "to": "in-progress", "why": "harness-engineer: dot-dot test fails under a deep TMPDIR; FIFO regression would hang; residuals undocumented; no size bound"}
+{"ts": "2026-12-08T14:42:34Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-060", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T14:43:18Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-058", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-08T14:47:24Z", "actor": "Grant McNaught", "event": "report-post", "tracker": "github", "date": "2026-12-08", "action": "updated", "issue": 23}
+{"ts": "2026-12-08T14:52:36Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-059", "frm": "in-verify", "to": "in-progress", "why": "harness-engineer would block: check_body no longer refuses credential query values starting with a quote, backslash or angle bracket; redact regressions"}
+{"ts": "2026-12-08T14:52:56Z", "actor": "Grant McNaught", "event": "new", "ref": "I-038", "type": "intake"}
+{"ts": "2026-12-08T14:53:27Z", "actor": "Grant McNaught", "event": "review", "ref": "T-060", "result": "PASS"}
+{"ts": "2026-12-08T14:53:57Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-060", "pr": "https://github.com/gmcnaught/YANF/pull/27", "created": true}
+{"ts": "2026-12-08T14:53:58Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-060", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-08T15:04:25Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-059", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T15:09:07Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-059", "frm": "in-verify", "to": "in-progress", "why": "harness-engineer re-review: not blocking; apply escape-pair unquoted header value and correct the design note"}
+{"ts": "2026-12-08T15:12:58Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-059", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T15:18:30Z", "actor": "Grant McNaught", "event": "review", "ref": "T-059", "result": "PASS"}
+{"ts": "2026-12-08T15:21:01Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-059", "pr": "https://github.com/gmcnaught/YANF/pull/28", "created": true}
+{"ts": "2026-12-08T15:21:01Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-059", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-08T15:35:25Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-059", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-08T15:35:26Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-060", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-08T15:35:32Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-062", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-08T15:39:38Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-062", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T15:42:32Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-062", "frm": "in-verify", "to": "in-progress", "why": "harness-engineer: enforcement claim overstated; no rule against redirecting a file into standard input"}
+{"ts": "2026-12-08T15:42:32Z", "actor": "Grant McNaught", "event": "new", "ref": "I-039", "type": "intake"}
+{"ts": "2026-12-08T15:45:21Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-062", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T15:47:56Z", "actor": "Grant McNaught", "event": "review", "ref": "T-062", "result": "PASS"}
+{"ts": "2026-12-08T15:48:27Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-062", "pr": "https://github.com/gmcnaught/YANF/pull/29", "created": true}
+{"ts": "2026-12-08T15:48:28Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-062", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-08T16:37:43Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-062", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-08T16:37:44Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/pm-hardening", "frm": "in-progress", "to": "done", "why": "rollup from T-062"}

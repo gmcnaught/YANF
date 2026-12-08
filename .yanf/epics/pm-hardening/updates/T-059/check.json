@@ -1,0 +1,35 @@
+{
+  "suite": "default",
+  "ran_at": "2026-12-08T15:20:40Z",
+  "ok": true,
+  "total_seconds": 115.15,
+  "budget_seconds": 120,
+  "over_budget": false,
+  "checks": [
+    {
+      "name": "validate",
+      "command": "python3 plugins/yanf/bin/yanf validate",
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 0.19
+    },
+    {
+      "name": "components",
+      "command": "python3 plugins/yanf/bin/yanf components",
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 0.09
+    },
+    {
+      "name": "test",
+      "command": "python3 tests/parallel.py",
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 114.88
+    }
+  ],
+  "cwd": "/Users/gmcnaught/projects/YANF/.yanf/worktrees/T-059",
+  "head": "184a771b1b37e11d6f67b8bbba50ce6bf261abea0ab3803b0f3c748e6f9d0b39",
+  "branch": "yanf/pm-hardening/T-059",
+  "clean": true
+}
