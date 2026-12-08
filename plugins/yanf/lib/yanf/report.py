@@ -82,6 +82,7 @@ def digest(repo, since=None):
             done_in_window.add(ref)
     moved.sort(key=lambda pair: pair[0])  # stable: the log's order within one second
     moved = [row for _, row in moved]
+    moved_summary = _summarize(moved)
 
     tasks = repo.all("task")
     status = {t.ref: t.status for t in tasks}
@@ -121,6 +122,7 @@ def digest(repo, since=None):
         "log_last_event_at": entries[-1].get("ts") if entries else None,
         "needs_you": inbox.items(repo),
         "moved": moved,
+        "moved_summary": moved_summary,
         "unblocked": unblocked,
         "stale": stale,
         "epics": epics,
@@ -129,6 +131,30 @@ def digest(repo, since=None):
         "warnings": [f"skipped {skipped} unreadable line(s) in .yanf/log.jsonl"] if skipped else [],
     }
     return Result(data=data, render=_render)
+
+
+def _summarize(moved):
+    """One entry per ref in `moved` (rows sorted by time): first `from`, last `to`, how many moves.
+
+    Ordered by each ref's last row. `moved` is already in time order (parsed times, the log's
+    order within a tie), so the position of the last row is the order by `last_at`.
+    """
+    by_ref, last_row = {}, {}
+    for n, row in enumerate(moved):
+        entry = by_ref.setdefault(row["ref"], {"ref": row["ref"], "title": row["title"], "from": row["from"],
+                                               "to": None, "moves": 0, "last_at": None})
+        entry["to"], entry["last_at"] = row["to"], row["at"]
+        entry["moves"] += 1
+        last_row[row["ref"]] = n
+    return sorted(by_ref.values(), key=lambda entry: last_row[entry["ref"]])
+
+
+def _moved_line(s):
+    count = "1 move" if s["moves"] == 1 else f"{s['moves']} moves"
+    if s["from"] is not None and s["from"] == s["to"]:
+        return f"{_name(s)}: back to {s['to']} ({count})"
+    line = f"{_name(s)}: " + (f"{s['from']} → " if s["from"] is not None else "") + f"{s['to']}"
+    return line + (f" ({count})" if s["moves"] > 1 else "")
 
 
 def _days(n):
@@ -143,8 +169,7 @@ def _render(result):
     d = result.data
     sections = [
         ("NEEDS YOU", [f"[{i['kind']}] {_name(i)} — {i['why']} ({_days(i['age_days'])})" for i in d["needs_you"]]),
-        ("MOVED", [f"{_name(m)}: " + (f"{m['from']} → " if m["from"] else "") + f"{m['to']} ({m['at']})"
-                   for m in d["moved"]]
+        ("MOVED", [_moved_line(s) for s in d["moved_summary"]]
          + [f"{_name(u)}: unblocked ({', '.join(u['depends_on'])} done)" for u in d["unblocked"]]),
         ("AT RISK (stale)", [f"{_name(s)}: no update for {s['age_days']} days" for s in d["stale"]]),
         ("NEW INTAKE", [f"{_name(i)} ({i['kind']}, {_days(i['age_days'])})" for i in d["intake_new"]]),
