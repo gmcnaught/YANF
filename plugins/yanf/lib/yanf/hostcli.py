@@ -94,12 +94,43 @@ _URL_USERINFO = re.compile(r"\b([A-Za-z][A-Za-z0-9+.-]*://)[^\s/?#]+@")
 # then decides whether the secret looks like a credential.
 _BARE_USERINFO = re.compile(r"(?<![\w.%+:/@-])([\w.%+-]+):([^\s/:]+)@(?=[A-Za-z0-9])")
 _TOKEN_USERS = {"x-access-token", "oauth2", "x-oauth-basic", "gitlab-ci-token", "x-token-auth", "token"}
-_QUERY_TOKEN = re.compile(r"([?&](?:access_token|private_token|oauth_token|token|password)=)[^&\s#]+", re.I)
-# Header values stay on their line: [ \t], never \s.
+# A query value ends at `&`, `#` or whitespace, and at a quote, a backslash or an angle bracket:
+# in a host's JSON the value is inside a string, and running through its closing quote would
+# take the rest of the reply with it. The first names match a value of any length; the others
+# are also ordinary words (`?secret=no`), so their value is at least 8 characters.
+_QUERY_VALUE = r"""[^&\s#"'\\<>]"""
+_QUERY_TOKEN = re.compile(
+    r"([?&](?:access_token|private_token|oauth_token|token|password)=)" + _QUERY_VALUE + "+"
+    r"|([?&](?:api_key|apikey|secret|client_secret)=)" + _QUERY_VALUE + "{8,}", re.I)
+# Header values stay on their line: [ \t], never \s. The name and the value may each be quoted
+# (`"Authorization": "Bearer x"`, as JSON or a Python dict prints a header); the quotes are kept.
 _AUTH_HEADER = re.compile(
-    r"\b((?:authorization|private-token|job-token|x-gitlab-token)[ \t]*:[ \t]*)"
+    r"\b((?:authorization|private-token|job-token|x-gitlab-token)[\"']?[ \t]*:[ \t]*[\"']?)"
     r"(?:(digest[ \t]+)[^\r\n]*|((?:bearer|token|basic)[ \t]+)?[^\s\"',;]+)",
     re.I)
+
+# Keys of other services. Every repeat below is over one character class and is followed by
+# something outside it (or is a fixed count), and a pattern starts at most once in a run of its
+# own characters, so none backtracks over a long input more than once.
+#
+# `sk-…` keys don't start mid-word or mid-path: `task-sk-01`, `tests/sk-proj-fixture.py` and a
+# branch `yanf/sk-rotate-…` are ordinary. An OpenAI key has no fixed shape past its prefix, so
+# it must be long and hold a digit (`sk-learn-pipeline-refactor-notes` has none).
+_SK_START = r"(?<![A-Za-z0-9_/-])sk-"
+_ANTHROPIC_KEY = re.compile(_SK_START + r"ant-[A-Za-z0-9_-]{20,}")
+_OPENAI_KEY = re.compile(_SK_START + r"(?:proj-)?(?=[A-Za-z0-9_-]*[0-9])[A-Za-z0-9_-]{32,}")
+_AWS_KEY_ID = re.compile(r"(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])")
+_SLACK_TOKEN = re.compile(r"xox[bpars]-[A-Za-z0-9-]{10,}")
+_GOOGLE_KEY = re.compile(r"AIza[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])")
+_KEYS = (_ANTHROPIC_KEY, _OPENAI_KEY, _AWS_KEY_ID, _SLACK_TOKEN, _GOOGLE_KEY)
+# A PEM private key, any label (`RSA `, `EC `, `OPENSSH `, `ENCRYPTED `, or none). The match is
+# the BEGIN line, and runs on through the END line of the same label only when everything
+# between them is base64, whitespace or a backslash (JSON's `\n`). Anything else between them
+# (a quote, a brace, prose) leaves the match at the header: a BEGIN in one comment of a host's
+# JSON list and an END in a later one are never joined. `-` is outside the class, so the run
+# stops at the first dash and is walked back at most once.
+_PEM_KEY = re.compile(r"-----BEGIN ([A-Z0-9 ]{0,40})PRIVATE KEY-----"
+                      r"(?:[A-Za-z0-9+/=\s\\]*-----END \1PRIVATE KEY-----)?")
 
 
 def _bare(m):
@@ -116,15 +147,23 @@ def _header(m):
     return m.group(1) + (m.group(2) or m.group(3) or "") + REDACTED
 
 
+def _query(m):
+    return (m.group(1) or m.group(2)) + REDACTED
+
+
 def redact(text):
-    """Replace token-shaped strings, URL userinfo, token query parameters and
-    authorization header values with `[redacted]`."""
+    """Replace token-shaped strings, API keys, PEM private keys, URL userinfo, credential
+    query parameters and authorization header values with `[redacted]`."""
     if not text:
         return text
+    # First, while the block is still only base64: a later replacement inside it would end it.
+    text = _PEM_KEY.sub(REDACTED, text)
     text = _URL_USERINFO.sub(lambda m: m.group(1) + REDACTED + "@", text)
     text = _BARE_USERINFO.sub(_bare, text)
-    text = _QUERY_TOKEN.sub(lambda m: m.group(1) + REDACTED, text)
+    text = _QUERY_TOKEN.sub(_query, text)
     text = _AUTH_HEADER.sub(_header, text)
+    for pattern in _KEYS:
+        text = pattern.sub(REDACTED, text)
     return _TOKEN.sub(REDACTED, text)
 
 
@@ -135,7 +174,7 @@ def redact(text):
 # public issue can't be unsent; so the same patterns are split in two.
 
 # Refused: nothing ordinary looks like these.
-_STRICT = (_TOKEN, _URL_USERINFO, _QUERY_TOKEN)
+_STRICT = (_TOKEN, *_KEYS, _PEM_KEY, _URL_USERINFO, _QUERY_TOKEN)
 
 
 def _line(text, pos):
@@ -152,19 +191,21 @@ def _lines(numbers):
 def check_body(text):
     """Check text before it is sent to a host; return `(text, warn_lines)`.
 
-    A token (`TOKEN_PREFIXES`), a URL with userinfo (`scheme://…@`) or a token query
-    parameter raises YanfFail `secret-in-body`, naming the 1-based line numbers and never
-    the matched text. An authorization-header value, and a bare `user:secret@host` that
-    `_bare` judges a credential, also match ordinary prose, so they don't refuse: each is
-    replaced with `[redacted]`, and `warn_lines` holds the line numbers. Pure: runs nothing.
+    A token (`TOKEN_PREFIXES`) or another service's API key (`_KEYS`), a PEM private key
+    header, a URL with userinfo (`scheme://…@`) or a credential query parameter raises
+    YanfFail `secret-in-body`, naming the 1-based line numbers (a PEM key's is its BEGIN
+    line) and never the matched text. An authorization-header value, quoted or not, and a
+    bare `user:secret@host` that `_bare` judges a credential, also match ordinary prose, so
+    they don't refuse: each is replaced with `[redacted]`, and `warn_lines` holds the line
+    numbers. Pure: runs nothing.
     """
     text = text or ""
     refused = sorted({_line(text, m.start()) for pattern in _STRICT for m in pattern.finditer(text)})
     if refused:
-        raise YanfFail(f"the body has credential-shaped text on {_lines(refused)} (a token, a URL carrying a "
-                       "user or password, or a token query parameter); nothing was sent. Rewrite "
-                       f"{'that line' if len(refused) == 1 else 'those lines'} and run it again",
-                       code="secret-in-body")
+        raise YanfFail(f"the body has credential-shaped text on {_lines(refused)} (a token or API key, a "
+                       "private key, a URL carrying a user or password, or a credential query parameter); "
+                       f"nothing was sent. Rewrite {'that line' if len(refused) == 1 else 'those lines'} "
+                       "and run it again", code="secret-in-body")
     warned = set()
 
     def loose(replace):

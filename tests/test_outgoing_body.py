@@ -191,5 +191,216 @@ class OutgoingBodyTest(unittest.TestCase):
         self.assertNotIn("principal-reviewer", " ".join(warnings))
 
 
+# -- T-059: more credential formats (PRD pm-hardening R2, R3) ------------------------------
+#
+# Every value is put together when the module loads, from parts that are not credentials on
+# their own, so no line of this file holds one.
+
+B64 = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo" + "/+0123456789abcdefghijklmnopq=="
+PEM_LABELS = ("", "RSA ", "EC ", "OPENSSH ", "ENCRYPTED ")
+
+
+def pem_header(label="", end=False):
+    return "-----" + ("END " if end else "BEGIN ") + label + "PRIVATE " + "KEY-----"
+
+
+def pem_block(label="", sep="\n"):
+    return sep.join([pem_header(label), B64, B64[:40], pem_header(label, end=True)])
+
+
+def new_tokens():
+    """name -> a credential in one of T-059's token formats (nothing around it)."""
+    eight = "a1B2c3D4"
+    rows = {
+        "anthropic key": "sk-" + "ant-" + "api03-" + eight * 2,  # 22 past the prefix
+        "anthropic key of exactly 20": "sk-" + "ant-" + "abcdefghij" * 2,  # needs no digit
+        "openai key": "sk-" + eight * 4,
+        "openai project key": "sk-" + "proj-" + eight * 4,
+        "openai key with dashes and underscores": "sk-" + "svcacct-" + "aB_cD-e9" * 4,
+        "aws access key id": "AKIA" + "A1B2C3D4" * 2,
+        "aws temporary access key id": "ASIA" + "Z9Y8X7W6" * 2,
+        "google api key": "AIza" + "Sy" + "a1B2c3D4e5_" * 3,
+    }
+    for kind in "bpars":
+        rows[f"slack xox{kind} token"] = "xox" + kind + "-" + "1234567890"
+    rows["slack token with parts"] = "xox" + "b-" + "12345-67890-" + eight
+    return rows
+
+
+def new_query_parameters():
+    """name -> (the parameter with its `=`, its value)."""
+    return {name: (name + "=", TAIL[:8]) for name in ("api_key", "apikey", "secret", "client_secret")}
+
+
+def new_refused():
+    """name -> (a line `check_body` refuses, the part that must never be shown)."""
+    rows = {name: (f"the key is {value} for now", value) for name, value in new_tokens().items()}
+    for label in PEM_LABELS:
+        rows[f"pem header ({label.strip() or 'no label'})"] = (pem_header(label), pem_header(label))
+    for name, (param, value) in new_query_parameters().items():
+        rows[f"{name} query parameter"] = (f"GET https://example.com/x?a=1&{param}{value}&b=2", value)
+        rows[f"{name} query parameter, upper case"] = (f"https://example.com/x?{param.upper()}{value}", value)
+    return rows
+
+
+# Text that looks a little like one of the formats and is none of them (the task's list first).
+ORDINARY = (
+    "task-sk-01",
+    "AKIAH",
+    "risk-averse",
+    PR_URL,
+    "the secret is to split the task",
+    "https://example.com/list?secretary=1",
+    "yanf/sk-rotate-anthropic-key-handling/T-061",
+    "tests/sk-proj-fixture-generator-helper.py",
+    "sk-learn-pipeline-refactor-notes",
+    "sk-" + "ant-" + "short1",  # under 20 past the prefix
+    "sk-" + "abcdefgh" * 5,  # long enough, no digit
+    "sk-" + "a1B2c3D4" * 3,  # a digit, under 32
+    "ask-" + "a1B2c3D4" * 4,  # `sk-` inside a word
+    "path/sk-" + "a1B2c3D4" * 4,
+    "x_sk-" + "ant-" + "a1B2c3D4" * 4,
+    "AKIA" + "A1B2C3D4" * 2 + "E",  # 17 after the prefix
+    "AKIA" + "A1B2C3D4" + "A1B2C3D",  # 15
+    "XAKIA" + "A1B2C3D4" * 2,
+    "AKIA" + "a1b2c3d4" * 2,  # lower case
+    "ASIA" + "A1B2C3D4" * 2 + "x",
+    "xox" + "b-" + "123456789",  # 9
+    "xox" + "z-" + "1234567890",  # not a Slack kind
+    "AIza" + "a1B2c3D4" * 4,  # 32
+    "AIza" + "a1B2c3D4e" * 4,  # 36
+    "-----BEGIN CERTIFICATE-----",
+    "-----BEGIN PUBLIC KEY-----",
+    "the private key header is documented",
+    "https://example.com/x?secret=short12",  # 7 characters
+    "https://example.com/x?api_key=&next=1",
+    "https://example.com/x?apikeys=abcdefghij",
+    "https://example.com/x?my_secret=abcdefghij",
+    'the "authorization" setting',
+)
+
+
+class NewFormatsTest(unittest.TestCase):
+    """T-059: `check_body` refuses the new formats and leaves near misses alone."""
+
+    def refused(self, text):
+        with self.assertRaises(YanfFail) as cm:
+            hostcli.check_body(text)
+        self.assertEqual((cm.exception.code, cm.exception.exit_code), ("secret-in-body", 1))
+        return cm.exception
+
+    def test_each_new_format_is_refused_naming_the_line_and_never_the_text(self):
+        for name, (line, secret) in new_refused().items():
+            with self.subTest(name):
+                err = self.refused(f"first line\n\n{line}\nlast line")
+                self.assertRegex(err.message, r"\bline 3\b")
+                for shown in (err.message, str(err), str(err.as_dict())):
+                    self.assertNotIn(secret, shown)
+                for word in line.split():
+                    if len(word) > 5:
+                        self.assertNotIn(word, err.message)
+
+    def test_a_token_is_refused_wherever_it_sits_on_the_line(self):
+        for name, value in new_tokens().items():
+            for line in (value, f"({value})", f'"{value}"', f"key={value}", f"{value}.", f"a:{value},b"):
+                with self.subTest(name, line=line.replace(value, "<value>")):
+                    self.assertRegex(self.refused(f"a\n{line}").message, r"\bline 2\b")
+
+    def test_a_pem_block_is_refused_on_its_header_line(self):
+        for label in PEM_LABELS:
+            with self.subTest(label):
+                err = self.refused("the key:\n\n" + pem_block(label) + "\nend")
+                self.assertRegex(err.message, r"\bline 3\b")
+                self.assertNotIn("lines", err.message)
+                self.assertNotIn(B64, err.message)
+
+    def test_the_message_names_the_kinds_in_words(self):
+        message = self.refused("x " + new_tokens()["aws access key id"]).message
+        for kind in ("a token or API key", "a private key", "a URL carrying a user or password",
+                     "a credential query parameter"):
+            self.assertIn(kind, message)
+        self.assertIn("nothing was sent", message)
+
+    def test_near_misses_pass_unchanged_with_no_warning(self):
+        for line in ORDINARY:
+            with self.subTest(line):
+                self.assertEqual(hostcli.check_body(f"a\n{line}\nb"), (f"a\n{line}\nb", []))
+        body = "\n".join(ORDINARY)
+        self.assertEqual(hostcli.check_body(body), (body, []))
+        self.assertEqual(common.outgoing_body(body), (body, []))
+
+    def test_a_query_value_ends_at_a_quote_a_backslash_or_an_angle_bracket(self):
+        # the short value before the stop is all there is to match: the old four take any length,
+        # the new four need 8
+        for stop in ('"', "'", "\\", "<", ">"):
+            with self.subTest(stop):
+                self.refused(f"x?token=ab{stop}cdefghijkl")
+                long = f"x?secret=ab{stop}cdefghijkl"
+                self.assertEqual(hostcli.check_body(long), (long, []))
+                self.refused(f"x?secret=abcdefgh{stop}")
+
+    def test_a_quoted_header_is_redacted_with_its_line(self):
+        value = "abc" + "123"
+        for name, line, sent in (
+            ("double quotes", f'"Authorization": "Bearer {value}"', '"Authorization": "Bearer [redacted]"'),
+            ("single quotes", f"'Authorization': 'Bearer {value}'", "'Authorization': 'Bearer [redacted]'"),
+            ("no space", f'{{"authorization":"token {value}"}}', '{"authorization":"token [redacted]"}'),
+            ("no scheme", f'"PRIVATE-TOKEN": "{value}",', '"PRIVATE-TOKEN": "[redacted]",'),
+            ("a quoted value only", f'Authorization: "Basic {value}"', 'Authorization: "Basic [redacted]"'),
+        ):
+            with self.subTest(name):
+                text, lines = hostcli.check_body(f"first\n{line}\nlast")
+                self.assertEqual((text, lines), (f"first\n{sent}\nlast", [2]))
+                self.assertNotIn(value, text)
+                self.assertEqual(hostcli.check_body(text), (text, []))  # nothing more to redact
+                self.assertEqual(hostcli.redact(line), sent)
+
+
+class SizeAfterRedactionTest(unittest.TestCase):
+    """T-059 (R3): the limits hold for the text that is sent, which redaction can lengthen."""
+
+    HEADER = "Authorization: Bearer x"  # 23 characters; sent as 32
+
+    def too_long(self, text):
+        with self.assertRaises(YanfFail) as cm:
+            common.outgoing_body(text)
+        self.assertEqual((cm.exception.code, cm.exception.exit_code), ("body-too-long", 1))
+        return cm.exception
+
+    def test_a_body_under_the_character_limit_that_redaction_takes_over_it_is_refused(self):
+        lines = [self.HEADER] * 100
+        body = "\n".join(lines + ["y" * (59_990 - len("\n".join(lines)) - 1)])
+        self.assertEqual(len(body), 59_990)
+        err = self.too_long(body)
+        self.assertIn("60,890", err.message)  # 100 values, 9 characters longer each
+        self.assertIn("redact", err.message)
+        self.assertIn("nothing was sent", err.message)
+        self.assertNotIn("Bearer", err.message)
+        self.assertNotIn("Authorization", err.message)
+
+    def test_a_body_under_the_byte_limit_that_redaction_takes_over_it_is_refused(self):
+        body = self.HEADER + "\n" + "€" * 39_990  # 119,994 bytes, 40,014 characters
+        self.assertLess(len(body.encode()), common.BODY_MAX_BYTES)
+        err = self.too_long(body)
+        self.assertIn("120,003", err.message)
+        self.assertIn("redact", err.message)
+
+    def test_a_redacted_body_still_within_both_limits_is_sent(self):
+        lines = [self.HEADER] * 100
+        body = "\n".join(lines + ["y" * (59_000 - len("\n".join(lines)) - 1)])
+        text, warnings = common.outgoing_body(body)
+        self.assertEqual(len(text), 59_900)
+        self.assertEqual(len(warnings), 100)
+        exact = self.HEADER + "\n" + "y" * (60_000 - 33)
+        self.assertEqual(len(common.outgoing_body(exact)[0]), 60_000)  # at the limit after redaction
+        self.too_long(exact + "y")
+
+    def test_a_secret_is_still_refused_before_the_second_size_check(self):
+        body = "\n".join([self.HEADER] * 100 + ["x " + new_tokens()["openai key"], "y" * 57_000])
+        with self.assertRaises(YanfFail) as cm:
+            common.outgoing_body(body)
+        self.assertEqual(cm.exception.code, "secret-in-body")
+
+
 if __name__ == "__main__":
     unittest.main()

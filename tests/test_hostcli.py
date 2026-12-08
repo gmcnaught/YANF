@@ -1,13 +1,17 @@
 """hostcli: running gh, glab and git with backoff, redaction and a push guard."""
 
 import ast
+import contextlib
+import json
 import os
 import subprocess
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
 import doubles
+import test_outgoing_body as rows  # T-059's credential rows: values built at run time (module, not its tests)
 from helpers import ProjectTest, init_project, template_project, template_steps
 
 from yanf import hooks, hostcli
@@ -860,6 +864,128 @@ class DoublesTest(unittest.TestCase):
             p = subprocess.run([cli, "auth", "status"], capture_output=True, text=True)
             self.assertEqual(p.returncode, 0)
             self.assertIn(doubles.SENTINEL, p.stdout)
+
+
+class NewFormatRedactionTest(unittest.TestCase):
+    """T-059 (PRD pm-hardening R2): `redact` covers more credential formats, a query value
+    stops at a quote, and a PEM block is redacted only as far as it is one."""
+
+    def test_each_new_token_format(self):
+        for name, value in rows.new_tokens().items():
+            with self.subTest(name):
+                self.assertEqual(hostcli.redact(f"key {value} end"), "key [redacted] end")
+                self.assertEqual(hostcli.redact(f'{{"body":"{value}"}}'), '{"body":"[redacted]"}')
+                self.assertEqual(hostcli.redact(value), "[redacted]")
+
+    def test_each_new_query_parameter(self):
+        for name, (param, value) in rows.new_query_parameters().items():
+            with self.subTest(name):
+                self.assertEqual(hostcli.redact(f"GET https://example.com/x?{param}{value}&b=2"),
+                                 f"GET https://example.com/x?{param}[redacted]&b=2")
+                self.assertEqual(hostcli.redact(f"/x?a=1&{param.upper()}{value}#top"),
+                                 f"/x?a=1&{param.upper()}[redacted]#top")
+                short = f"/x?{param}{value[:7]}"
+                self.assertEqual(hostcli.redact(short), short)
+
+    def test_each_pem_header_alone(self):
+        for label in rows.PEM_LABELS:
+            with self.subTest(label):
+                self.assertEqual(hostcli.redact(f"got {rows.pem_header(label)} here"), "got [redacted] here")
+
+    def test_a_pem_block_is_redacted_through_its_end_line(self):
+        for label in rows.PEM_LABELS:
+            for name, sep in (("lines", "\n"), ("crlf", "\r\n"), ("json escapes", "\\n"), ("one line", " ")):
+                with self.subTest(label, sep=name):
+                    out = hostcli.redact(f"key:{sep}{rows.pem_block(label, sep)}{sep}after")
+                    self.assertEqual(out, f"key:{sep}[redacted]{sep}after")
+        listed = json.dumps([{"id": 1, "body": rows.pem_block("RSA ") + "\n"}, {"id": 2, "body": "y"}],
+                            separators=(",", ":"))
+        self.assertEqual(json.loads(hostcli.redact(listed)),
+                         [{"id": 1, "body": "[redacted]\n"}, {"id": 2, "body": "y"}])
+
+    def test_a_pem_block_holding_anything_else_loses_its_header_only(self):
+        begin, end = rows.pem_header("RSA "), rows.pem_header("RSA ", end=True)
+        for name, between in (("a header line", "\nProc-Type: 4,ENCRYPTED\n" + rows.B64 + "\n"),
+                              ("prose", "\nnot a key at all.\n"),
+                              ("a dash", "\n" + rows.B64 + "-\n")):
+            with self.subTest(name):
+                self.assertEqual(hostcli.redact(begin + between + end), "[redacted]" + between + end)
+        other = rows.pem_header("EC ", end=True)  # the END of another label doesn't close it
+        self.assertEqual(hostcli.redact(f"{begin}\n{rows.B64}\n{other}"), f"[redacted]\n{rows.B64}\n{other}")
+        self.assertEqual(hostcli.redact(f"{begin}\n{rows.B64}\n"), f"[redacted]\n{rows.B64}\n")  # no END at all
+
+    def test_a_begin_and_an_end_in_two_comments_are_never_joined(self):
+        begin, end = rows.pem_header("RSA "), rows.pem_header("RSA ", end=True)
+        comments = [{"id": 1, "body": begin}, {"id": 2, "body": "QUJD\n" + end}, {"id": 3, "body": "last"}]
+        for name, dump in (("compact", {"separators": (",", ":")}), ("spaced", {})):
+            with self.subTest(name):
+                got = json.loads(hostcli.redact(json.dumps(comments, **dump)))
+                self.assertEqual(got, [{"id": 1, "body": "[redacted]"}, comments[1], comments[2]])
+        with self.subTest("other text between them"):
+            comments = [{"id": 1, "body": "see " + begin + " then"}, {"id": 2, "body": "and " + end}]
+            got = json.loads(hostcli.redact(json.dumps(comments, separators=(",", ":"))))
+            self.assertEqual(got, [{"id": 1, "body": "see [redacted] then"}, comments[1]])
+
+    def test_a_query_value_is_redacted_whole(self):
+        self.assertEqual(hostcli.redact("?token=AbC/dEf+gH=="), "?token=[redacted]")
+        self.assertEqual(hostcli.redact("?password=p@ss!w0rd"), "?password=[redacted]")
+        self.assertEqual(hostcli.redact("/x?secret=AbC/dEf+gH==&y=%20z"), "/x?secret=[redacted]&y=%20z")
+        self.assertEqual(hostcli.redact("?secretary=1"), "?secretary=1")
+
+    def test_a_query_value_stops_at_the_quote_that_closes_a_json_string(self):
+        for param in ("secret=abcdefgh", "token=x", "api_key=abcdefgh", "password=hunter2pw"):
+            with self.subTest(param):
+                listed = '[{"id":5,"body":"x?' + param + '"},{"id":6,"body":"y"}]'
+                name = param.split("=")[0]
+                self.assertEqual(json.loads(hostcli.redact(listed)),
+                                 [{"id": 5, "body": f"x?{name}=[redacted]"}, {"id": 6, "body": "y"}])
+        # the same inside an escaped quote, a single quote and an HTML attribute
+        self.assertEqual(hostcli.redact('{"body":"see \\"https://h/?token=abc\\" there"}'),
+                         '{"body":"see \\"https://h/?token=[redacted]\\" there"}')
+        self.assertEqual(hostcli.redact("<a href='https://h/?secret=abcdefgh'>x</a>"),
+                         "<a href='https://h/?secret=[redacted]'>x</a>")
+        self.assertEqual(hostcli.redact("<https://h/?token=abc> next"), "<https://h/?token=[redacted]> next")
+
+    def test_near_misses_are_left_alone(self):
+        for text in rows.ORDINARY:
+            with self.subTest(text):
+                self.assertEqual(hostcli.redact(text), text)
+
+    def test_long_adversarial_text_is_redacted_quickly(self):
+        # no pattern backtracks more than once over a run: each of these finishes in well under a
+        # second, and a pattern that went quadratic would take minutes
+        n = 100_000
+        begin, end = rows.pem_header("RSA "), rows.pem_header("RSA ", end=True)
+        texts = {
+            "a pem header and no end": begin + "A" * n,
+            "a pem header, a long run and a broken end": begin + "A\\n" * (n // 3) + end[:-1],
+            "pem headers with no end": (begin + "A" * 40 + "\n") * (n // 80),
+            "pem headers before one end": begin * (n // 40) + "A" * 40 + end,
+            "nested begins of another label": (rows.pem_header() + "QUJD ") * (n // 40) + end,
+            "dashes": "-" * n,
+            "begin with a long label": ("-----BEGIN " + "A " * 30) * (n // 80),
+            "sk- with no digit": "sk-" + "a" * n,
+            # `_` between the repeats keeps the older URL pattern out of it: on `a-a-a-…` that one
+            # is slow on its own (see the task's progress log), which is not what this row is for
+            "sk- repeated": "sk-_" * (n // 4),
+            "sk-proj- repeated": " sk-proj-" * (n // 9),
+            "sk-ant- repeated": "sk-ant-_" * (n // 8) + "!",
+            "xox just short, repeated": ("xoxb-" + "1" * 9 + " ") * (n // 15),
+            "AKIA repeated": "AKIA" * (n // 4),
+            "AIza repeated": "AIza" * (n // 4),
+            "query names": "?secret=" * (n // 8),
+            "ampersands": "&token=" * (n // 7) + "&" * n,
+            "a quoted header name and spaces": '"authorization"' + " " * n,
+            "quoted header names": '"authorization" ' * (n // 16),
+            "quotes": "authorization" + "'\"" * (n // 2),
+        }
+        for name, text in texts.items():
+            with self.subTest(name):
+                start = time.perf_counter()
+                hostcli.redact(text)
+                with contextlib.suppress(YanfFail):
+                    hostcli.check_body(text)
+                self.assertLess(time.perf_counter() - start, 5, name)
 
 
 if __name__ == "__main__":
