@@ -434,7 +434,8 @@ def next_actions(repo):
 
     if on("sync") and cfg.tracker != "markdown":
         for a in repo.all("epic") + repo.all("task"):
-            if a.status not in ("archived", "discarded") and not a.meta.get("tracker_ref"):
+            # done too: sync makes no issue for finished work, so the offer would never clear
+            if a.status not in ("done", "archived", "discarded") and not a.meta.get("tracker_ref"):
                 acts.append(_action(cfg, "sync", a.ref, f"not yet in {cfg.tracker}"))
 
     offered = []  # open tasks already offered for build in this pass

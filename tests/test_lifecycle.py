@@ -1,5 +1,6 @@
 import json
 import os
+import re
 
 import helpers
 from helpers import (
@@ -248,6 +249,29 @@ class IntakeAndStatusTest(ProjectTest):
     def test_markdown_tracker_sync_is_noop(self):
         self.ok("tracker", "preflight")
         self.assertEqual(self.ok("tracker", "sync")["created"], [])
+
+    def test_next_offers_no_sync_for_done_work(self):
+        # prd/pm-digest R6: sync makes no issue for done work, so the offer would never clear.
+        self.approved_prd("login")
+        self.ok("new", "epic", "login")
+        self.ok("new", "task", "login", "A")
+        self.ok("new", "task", "login", "B")
+        cfg = self.tmp / "yanf.toml"
+        cfg.write_text(cfg.read_text().replace('tracker = "markdown"', 'tracker = "github"'))
+
+        def set_status(name, status):
+            p = self.tmp / ".yanf/epics/login" / name
+            p.write_text(re.sub(r"^status: .*$", f"status: {status}", p.read_text(), count=1, flags=re.M))
+
+        def synced():
+            return [a["ref"] for a in self.ok("next") if a["stage"] == "sync"]
+
+        self.assertEqual(synced(), ["epic/login", "T-001", "T-002"])
+        set_status("T-001.md", "done")
+        self.assertEqual(synced(), ["epic/login", "T-002"])
+        set_status("T-002.md", "done")
+        set_status("epic.md", "done")
+        self.assertEqual(synced(), [])
 
     def test_unimplemented_tracker(self):
         cfg = self.tmp / "yanf.toml"
