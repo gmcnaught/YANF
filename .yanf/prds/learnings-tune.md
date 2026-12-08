@@ -1,9 +1,9 @@
 ---
 name: learnings-tune
 title: "Learnings: review feedback that stays with the project, and yanf tune to prune stale rules"
-status: draft
+status: in-review
 created: 2026-12-08T17:34:28Z
-updated: 2026-12-08T17:34:28Z
+updated: 2026-12-08T18:33:43Z
 approved_by:
 approved_at:
 ---
@@ -325,6 +325,39 @@ impact rules, dated from the commits that added them). `cli.py` is changed;
 it becomes high-impact if prd/pm-schedule lands first. Not changed:
 `hooks.py`, `hooks.json`, `risk.py`, agent files, `CLAUDE.md`, settings.
 
+### Decisions
+
+Decided by the owner on 2026-12-08, in chat ("accept the proposed defaults on all"): the
+proposed default of each open question. The requirements above already
+assume them.
+
+- **Q1: Is there one path for "add a learning", and is it the `proposed`
+  learning rather than a `proposal` artifact?** Design §9.1 routes it
+  through `yanf proposal accept`, and prd/pm-proposals keeps a `learning`
+  proposal kind that it refuses as `not-implemented`. Decided: a `proposed`
+  learning is itself the proposal. Any agent (the learn stage, the PM pass)
+  runs `yanf new learning …`; it lands in `yanf inbox` as
+  `approve-learning`; only a person activates it with
+  `yanf gate approve learning/<slug>`. The `learning` proposal kind is never
+  built: R9 rewords §5 and §9.1 and removes the kind from the proposal enum
+  if prd/pm-proposals has landed (a `schemas.py` change). On a `github`
+  project a learning drafted by a scheduled PM session is lost, because that
+  session never commits; the learn stage run by the conductor is the path
+  that works today. Not taken: build the `learning` proposal kind with an
+  applier that creates and activates the learning on `yanf proposal accept`;
+  that gives two ways to add a learning, costs about one or two more tasks,
+  makes this epic depend on prd/pm-proposals, and lets a scheduled PM
+  session propose one through the tracker.
+- **Q2: Should a hook deny an agent retiring or deleting a learning by
+  hand?** Decided: no hook change. An agent cannot activate a learning or
+  bring a retired one back (`approved_by`, `gate approve`, and the
+  retirement event in the log). What it can do is stop delivery, visibly: a
+  hand-set `retired` fails validation, a deleted approved learning is
+  reported as `learning-missing`, and both show in the state diff.
+  Not taken: add `retired_by`, `retired_at` and a learning's `status` to
+  the edit rule in `hooks.py`; that adds one high-impact file and one task
+  to this epic (9 tasks), and still does not cover `rm`.
+
 ## Acceptance Criteria
 
 - [ ] `yanf new learning docs-with-cli --applies-to "plugins/yanf/lib/yanf/cli.py" --rule "…"`
@@ -562,29 +595,4 @@ it becomes high-impact if prd/pm-schedule lands first. Not changed:
 
 ## Open Questions
 
-- **Q1: Is there one path for "add a learning", and is it the `proposed`
-  learning rather than a `proposal` artifact?** Design §9.1 routes it
-  through `yanf proposal accept`, and prd/pm-proposals keeps a `learning`
-  proposal kind that it refuses as `not-implemented`. Proposed: a `proposed`
-  learning is itself the proposal. Any agent (the learn stage, the PM pass)
-  runs `yanf new learning …`; it lands in `yanf inbox` as
-  `approve-learning`; only a person activates it with
-  `yanf gate approve learning/<slug>`. The `learning` proposal kind is never
-  built: R9 rewords §5 and §9.1 and removes the kind from the proposal enum
-  if prd/pm-proposals has landed (a `schemas.py` change). On a `github`
-  project a learning drafted by a scheduled PM session is lost, because that
-  session never commits; the learn stage run by the conductor is the path
-  that works today. Alternative: build the `learning` proposal kind with an
-  applier that creates and activates the learning on `yanf proposal accept`;
-  that gives two ways to add a learning, costs about one or two more tasks,
-  makes this epic depend on prd/pm-proposals, and lets a scheduled PM
-  session propose one through the tracker.
-- **Q2: Should a hook deny an agent retiring or deleting a learning by
-  hand?** Proposed: no hook change. An agent cannot activate a learning or
-  bring a retired one back (`approved_by`, `gate approve`, and the
-  retirement event in the log). What it can do is stop delivery, visibly: a
-  hand-set `retired` fails validation, a deleted approved learning is
-  reported as `learning-missing`, and both show in the state diff.
-  Alternative: add `retired_by`, `retired_at` and a learning's `status` to
-  the edit rule in `hooks.py`; that adds one high-impact file and one task
-  to this epic (9 tasks), and still does not cover `rm`.
+None.

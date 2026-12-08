@@ -1,9 +1,9 @@
 ---
 name: variants-contracts
 title: "Contracts: edge tests that outlive rewrites, required at medium risk and above"
-status: draft
+status: in-review
 created: 2026-12-08T17:34:28Z
-updated: 2026-12-08T17:34:28Z
+updated: 2026-12-08T18:33:43Z
 approved_by:
 approved_at:
 ---
@@ -324,6 +324,14 @@ change, and `plan_approved_tier` keeps that from standing in for a
 high-tier approval. `cli.py` is changed too; it becomes high-impact if
 prd/pm-schedule lands first.
 
+### Decisions
+
+Decided by the owner on 2026-12-08, in chat ("accept the proposed defaults on all"): the
+proposed default of each open question. The requirements above already
+assume them.
+
+- **Q1: Where does a contract's command text live?** Decided: in `yanf.toml` under `[feedback.suites.contracts]`; the contract artifact names the checks (R4). An agent can draft a contract, but a person adds each command line, as for every other check. Not taken: the command text in the contract file, as §5's "the commands that run them" reads literally; contracts are then self-contained, but the engine would run agent-written shell commands, so activation would need a person's approval gate and a hook rule denying agent edits to an active contract's commands.
+
 ## Acceptance Criteria
 
 - [ ] `yanf new contract api-shape --title "…" --path "tests/e2e/**"
@@ -573,4 +581,4 @@ prd/pm-schedule lands first.
 
 ## Open Questions
 
-- **Q1: Where does a contract's command text live?** Proposed: in `yanf.toml` under `[feedback.suites.contracts]`; the contract artifact names the checks (R4). An agent can draft a contract, but a person adds each command line, as for every other check. Alternative: the command text in the contract file, as §5's "the commands that run them" reads literally; contracts are then self-contained, but the engine would run agent-written shell commands, so activation would need a person's approval gate and a hook rule denying agent edits to an active contract's commands.
+None.

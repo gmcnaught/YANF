@@ -1,9 +1,9 @@
 ---
 name: profiles-maintenance
 title: "Maintenance profile: approved low-risk bugs go to a pull request without a prompt"
-status: draft
+status: in-review
 created: 2026-12-08T17:34:27Z
-updated: 2026-12-08T17:34:27Z
+updated: 2026-12-08T18:33:43Z
 approved_by:
 approved_at:
 ---
@@ -276,6 +276,15 @@ no agent file. Medium-impact: `cli.py`, `config.py`, `inbox.py`,
 `packet.py`, `validate.py`, and the `run`, `intake` and new `plan-fix`
 skills.
 
+### Decisions
+
+Decided by the owner on 2026-12-08, in chat ("accept the proposed defaults on all"): the
+proposed default of each open question. The requirements above already
+assume them.
+
+- **Q1: May the maintenance profile take a triaged low-risk bug to a pull request with no approval of that bug by a person?** Decided: no. A person approves each bug once (`yanf gate approve I-NNN`, terminal or chat in an attended session), in place of promoting it and approving a PRD; "unprompted" then means no prompt, session or question between that approval and the pull request. Each bug takes two decisions by a person (approve the bug, merge), and text filed by a stranger never reaches a builder unapproved. Not taken: a standing approval. Approving `prd/maintenance` once makes every triaged bug eligible, and the tier rule (M4), `max_open` and the merge gate are the only controls. That reading fits the M4 milestone wording more literally; it would remove M1's approval and `approved_sha` from M3 and M5, drop the `approve-fix` inbox item, and let an agent's triage decision start work, which `yanf-sdlc:intake` today reserves for a person.
+- **Q2: Where does the unattended maintenance run execute?** Decided: a headless session on a machine that holds the project's control checkout, started by cron or launchd, with the settings in M8; lifecycle state stays in that checkout as it does for an interactive run. Not taken: a cloud scheduled session like the PM loop's (§9.1). That needs a way to carry `.yanf/` changes back from a fresh clone (a state branch and pull request, as `yanf pm commit` does for markdown projects), an allowlist that includes code edits, and a dependency on prd/pm-schedule. A further cost, from prd/pm-schedule's research: a cloud session's GitHub proxy refuses the GraphQL-backed `gh pr` and `gh stack` subcommands, which `yanf forge open` uses, so opening the pull request would need a different route there. It would add at least three tasks.
+
 ## Acceptance Criteria
 
 - [ ] `yanf gate approve I-001` on a triaged bug sets `approved_by`,
@@ -457,5 +466,4 @@ skills.
 
 ## Open Questions
 
-- **Q1: May the maintenance profile take a triaged low-risk bug to a pull request with no approval of that bug by a person?** Proposed: no. A person approves each bug once (`yanf gate approve I-NNN`, terminal or chat in an attended session), in place of promoting it and approving a PRD; "unprompted" then means no prompt, session or question between that approval and the pull request. Each bug takes two decisions by a person (approve the bug, merge), and text filed by a stranger never reaches a builder unapproved. Alternative: a standing approval. Approving `prd/maintenance` once makes every triaged bug eligible, and the tier rule (M4), `max_open` and the merge gate are the only controls. That reading fits the M4 milestone wording more literally; it would remove M1's approval and `approved_sha` from M3 and M5, drop the `approve-fix` inbox item, and let an agent's triage decision start work, which `yanf-sdlc:intake` today reserves for a person.
-- **Q2: Where does the unattended maintenance run execute?** Proposed: a headless session on a machine that holds the project's control checkout, started by cron or launchd, with the settings in M8; lifecycle state stays in that checkout as it does for an interactive run. Alternative: a cloud scheduled session like the PM loop's (§9.1). That needs a way to carry `.yanf/` changes back from a fresh clone (a state branch and pull request, as `yanf pm commit` does for markdown projects), an allowlist that includes code edits, and a dependency on prd/pm-schedule. A further cost, from prd/pm-schedule's research: a cloud session's GitHub proxy refuses the GraphQL-backed `gh pr` and `gh stack` subcommands, which `yanf forge open` uses, so opening the pull request would need a different route there. It would add at least three tasks.
+None.

@@ -1,9 +1,9 @@
 ---
 name: variants-decisions
 title: "Variants and decisions: build two designs of a contested task, compare on evidence, a person picks"
-status: draft
+status: in-review
 created: 2026-12-08T17:44:31Z
-updated: 2026-12-08T17:44:31Z
+updated: 2026-12-08T18:33:43Z
 approved_by:
 approved_at:
 ---
@@ -440,6 +440,14 @@ changed: `risk.py`, `hooks/hooks.json`, this repository's `yanf.toml`,
 is that `yanf gate approve` accepts a decision ref. `cli.py` is changed
 too; it becomes high-impact if prd/pm-schedule lands first.
 
+### Decisions
+
+Decided by the owner on 2026-12-08, in chat ("accept the proposed defaults on all"): the
+proposed default of each open question. The requirements above already
+assume them.
+
+- **Q1: Is PRD approval with `contested: true` enough approval for the extra runs?** Decided: yes. The approval packet and the approve command's output state the cost (one extra build run, one extra verify run, one compare run, one extra task file and tracker issue per contested PRD); approval stores `approved_variant_count: 2` and `approved_max_decisions: 1`, and the engine never builds more than the stored counts whatever `yanf.toml` says later; nothing else stops between approval and the choice. Not taken: every variant task also needs plan approval whatever its tier, which adds two inbox items per decision before any build and lets the owner stop the spend after seeing the briefs.
+
 ## Acceptance Criteria
 
 - [ ] `yanf new prd x --contested` creates a PRD with `contested: true`;
@@ -758,4 +766,4 @@ too; it becomes high-impact if prd/pm-schedule lands first.
 
 ## Open Questions
 
-- **Q1: Is PRD approval with `contested: true` enough approval for the extra runs?** Proposed: yes. The approval packet and the approve command's output state the cost (one extra build run, one extra verify run, one compare run, one extra task file and tracker issue per contested PRD); approval stores `approved_variant_count: 2` and `approved_max_decisions: 1`, and the engine never builds more than the stored counts whatever `yanf.toml` says later; nothing else stops between approval and the choice. Alternative: every variant task also needs plan approval whatever its tier, which adds two inbox items per decision before any build and lets the owner stop the spend after seeing the briefs.
+None.

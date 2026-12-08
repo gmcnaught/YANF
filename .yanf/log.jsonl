@@ -747,3 +747,11 @@
 {"ts": "2026-12-08T17:54:01Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/role-overlays", "frm": "draft", "to": "in-review", "why": null}
 {"ts": "2026-12-08T18:13:13Z", "actor": "Grant McNaught", "event": "new", "ref": "I-042", "type": "intake"}
 {"ts": "2026-12-08T18:13:13Z", "actor": "Grant McNaught", "event": "new", "ref": "I-043", "type": "intake"}
+{"ts": "2026-12-08T18:33:43Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/pm-schedule", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-08T18:33:43Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/watch-stage", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-08T18:33:43Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/profiles-maintenance", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-08T18:33:43Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/fixture-compare", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-08T18:33:43Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/learnings-tune", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-08T18:33:43Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/variants-contracts", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-08T18:33:43Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/variants-decisions", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-08T18:33:43Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/role-proposals", "frm": "draft", "to": "in-review", "why": null}

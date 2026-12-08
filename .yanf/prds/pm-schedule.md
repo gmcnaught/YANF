@@ -1,9 +1,9 @@
 ---
 name: pm-schedule
 title: "PM loop on a schedule: enforced command allowlist and an unattended daily digest"
-status: draft
+status: in-review
 created: 2026-12-08T17:34:27Z
-updated: 2026-12-08T17:34:27Z
+updated: 2026-12-08T18:33:43Z
 approved_by:
 approved_at:
 ---
@@ -370,6 +370,15 @@ matcher. (3) R5 for `tracker preflight` and `tracker sync`. (4) R5 for
 architect splits `hooks.json` (R4) from it the count is 9. The estimate
 before the `pm-commit` cut was 11 to 12.
 
+### Decisions
+
+Decided by the owner on 2026-12-08, in chat ("accept the proposed defaults on all"): the
+proposed default of each open question. The requirements above already
+assume them.
+
+- **Q1: May the pass run daily on your claude.ai account, posting to GitHub as you through the Claude GitHub connection, with no token in the session?** Decided: yes. One cloud scheduled task, weekdays, one run a day, drawing on your subscription usage (model and time are yours to pick when you create it); a research-preview feature; GitHub access is the connection's scope on the one repository, with no `GH_TOKEN` and no network secret in the environment. Not taken: a GitHub Actions cron job running `claude -p`. That needs an Anthropic API key or OAuth token and a personal access token stored as repository secrets (Actions' own token cannot read `/user`, which prd/pm-hardening requires), bills per token, and would replace R3, R7's remote check and R10's steps with a workflow file; R5's REST work would no longer be required.
+- **Q2: Should `plugins/yanf/lib/yanf/cli.py` join the high-impact rule along with `hostcli.py`?** Decided: both, as I-038 asks. Every task that registers a command then has an impact floor of `high`: tier `medium` at low likelihood (harness-engineer in verify), tier `high` otherwise (plan approval, one at a time). Not taken: add `hostcli.py` only. Changes to `_read_body` and the `Result` contract then stay at the engine's `medium` floor, and R9 and its criterion name one file.
+
 ## Acceptance Criteria
 
 Hook rules (payload tests against `hooks.handle`):
@@ -641,5 +650,4 @@ Owner's checks, after the release that contains this slice:
 
 ## Open Questions
 
-- **Q1: May the pass run daily on your claude.ai account, posting to GitHub as you through the Claude GitHub connection, with no token in the session?** Proposed: yes. One cloud scheduled task, weekdays, one run a day, drawing on your subscription usage (model and time are yours to pick when you create it); a research-preview feature; GitHub access is the connection's scope on the one repository, with no `GH_TOKEN` and no network secret in the environment. Alternative: a GitHub Actions cron job running `claude -p`. That needs an Anthropic API key or OAuth token and a personal access token stored as repository secrets (Actions' own token cannot read `/user`, which prd/pm-hardening requires), bills per token, and would replace R3, R7's remote check and R10's steps with a workflow file; R5's REST work would no longer be required.
-- **Q2: Should `plugins/yanf/lib/yanf/cli.py` join the high-impact rule along with `hostcli.py`?** Proposed: both, as I-038 asks. Every task that registers a command then has an impact floor of `high`: tier `medium` at low likelihood (harness-engineer in verify), tier `high` otherwise (plan approval, one at a time). Alternative: add `hostcli.py` only. Changes to `_read_body` and the `Result` contract then stay at the engine's `medium` floor, and R9 and its criterion name one file.
+None.

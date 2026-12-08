@@ -1,9 +1,9 @@
 ---
 name: watch-stage
 title: "Watch stage: follow a merged task's CI on main and report main's health"
-status: draft
+status: in-review
 created: 2026-12-08T17:34:27Z
-updated: 2026-12-08T17:34:27Z
+updated: 2026-12-08T18:33:43Z
 approved_by:
 approved_at:
 ---
@@ -268,6 +268,18 @@ record, R1 and R6; (4) restack, R5; (5) inbox kinds and `watch ack`, R7;
 conductor skill, R8; (8) template, YANF's `yanf.toml` and documentation,
 R10. Tasks 1, 6 and 8 touch high-impact files.
 
+### Decisions
+
+Decided by the owner on 2026-12-08, in chat ("accept the proposed defaults on all"): the
+proposed default of each open question. The requirements above already
+assume them.
+
+- **Q1: Is GitHub-only acceptable for this slice?** Decided: yes; on
+  GitLab the stage does nothing and says `not-implemented`, as
+  `branch_protection` does. Not taken: build the GitLab pipeline call
+  now, tested only against a fake `glab`; adds about one task, taking the
+  epic to nine, with no owner's check possible.
+
 ## Acceptance Criteria
 
 Tests run in-process against the fake `gh` unless a line says otherwise.
@@ -458,8 +470,4 @@ Tests run in-process against the fake `gh` unless a line says otherwise.
 
 ## Open Questions
 
-- **Q1: Is GitHub-only acceptable for this slice?** Proposed: yes; on
-  GitLab the stage does nothing and says `not-implemented`, as
-  `branch_protection` does. Alternative: build the GitLab pipeline call
-  now, tested only against a fake `glab`; adds about one task, taking the
-  epic to nine, with no owner's check possible.
+None.

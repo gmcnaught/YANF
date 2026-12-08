@@ -1,9 +1,9 @@
 ---
 name: fixture-compare
 title: "Fixture repos: run two bindings of a stage side by side and compare the outputs"
-status: draft
+status: in-review
 created: 2026-12-08T17:34:28Z
-updated: 2026-12-08T17:34:28Z
+updated: 2026-12-08T18:33:43Z
 approved_by:
 approved_at:
 ---
@@ -297,6 +297,14 @@ rule (`plugins/yanf/lib/**`, `plugins/*/skills/**`): `cli.py`,
 and the new skill. Conditional: if an R9 hook test fails, `hooks.py`
 changes and that task is high impact.
 
+### Decisions
+
+Decided by the owner on 2026-12-08, in chat ("accept the proposed defaults on all"): the
+proposed default of each open question. The requirements above already
+assume them.
+
+- **Q1: May one comparison spend two run dispatches plus one scoring dispatch per fixture, with one retry of each, up to 5 fixtures (15 agent runs planned; at most 20 run dispatches and 10 scoring dispatches, 30 in all)?** Decided: yes; `setup` returns the counts as `agent_runs`, the skill shows them before the first dispatch, and a person started it. Not taken: a lower fixture cap, no retries, or a confirmation prompt before dispatch; that changes R3's limit and `agent_runs`, and R8 step 1.
+
 ## Acceptance Criteria
 
 - [ ] `yanf compare fixtures --json` in this repository lists `textkit`
@@ -499,4 +507,4 @@ changes and that task is high impact.
 
 ## Open Questions
 
-- **Q1: May one comparison spend two run dispatches plus one scoring dispatch per fixture, with one retry of each, up to 5 fixtures (15 agent runs planned; at most 20 run dispatches and 10 scoring dispatches, 30 in all)?** Proposed: yes; `setup` returns the counts as `agent_runs`, the skill shows them before the first dispatch, and a person started it. Alternative: a lower fixture cap, no retries, or a confirmation prompt before dispatch; that changes R3's limit and `agent_runs`, and R8 step 1.
+None.

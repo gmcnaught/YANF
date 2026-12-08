@@ -1,9 +1,9 @@
 ---
 name: role-proposals
 title: "Role proposals: the PM loop proposes a role or overlay from a cluster of findings"
-status: draft
+status: in-review
 created: 2026-12-08T17:34:28Z
-updated: 2026-12-08T17:34:28Z
+updated: 2026-12-08T18:33:43Z
 approved_by:
 approved_at:
 ---
@@ -372,6 +372,14 @@ kinds and `proposal new` on `markdown`; the GitHub data line and pull
 validation; the two appliers and the `role new` description rule; the
 `pm-pass` skill and charter; documentation and the end-to-end test.
 
+### Decisions
+
+Decided by the owner on 2026-12-08, in chat ("accept the proposed defaults on all"): the
+proposed default of each open question. The requirements above already
+assume them.
+
+- **Q1: Should `yanf review record` refuse a finding without a severity and a category?** Decided: yes, exit 2 (R2), so every new report is countable; a project that swapped in its own verify skill must update its finding lines before its next verify, so refusing is the costlier option for such a project. Not taken: record it as `uncategorized` with a warning; nothing breaks, and category clusters stay empty for any reviewer that ignores the format.
+
 ## Acceptance Criteria
 
 - [ ] `yanf review record T --verdict FAIL --finding "[high] [security] src/a.py:4 — x"`
@@ -629,4 +637,4 @@ validation; the two appliers and the `role new` description rule; the
 
 ## Open Questions
 
-- **Q1: Should `yanf review record` refuse a finding without a severity and a category?** Proposed: yes, exit 2 (R2), so every new report is countable; a project that swapped in its own verify skill must update its finding lines before its next verify, so refusing is the costlier option for such a project. Alternative: record it as `uncategorized` with a warning; nothing breaks, and category clusters stay empty for any reviewer that ignores the format.
+None.
