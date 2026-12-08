@@ -20,3 +20,23 @@ def read(config, limit=None):
     lines = path.read_text(encoding="utf-8").splitlines()
     entries = [json.loads(ln) for ln in lines if ln.strip()]
     return entries[-limit:] if limit else entries
+
+
+def read_tolerant(config):
+    """Like read, but skips lines that aren't a JSON object. Returns (entries, lines skipped)."""
+    path = config.state_dir / "log.jsonl"
+    if not path.is_file():
+        return [], 0
+    entries, skipped = [], 0
+    for ln in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not ln.strip():
+            continue
+        try:
+            entry = json.loads(ln)
+        except ValueError:
+            entry = None
+        if isinstance(entry, dict):
+            entries.append(entry)
+        else:
+            skipped += 1
+    return entries, skipped
