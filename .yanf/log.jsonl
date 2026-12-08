@@ -745,3 +745,5 @@
 {"ts": "2026-12-08T17:53:36Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/profiles", "frm": "draft", "to": "in-review", "why": null}
 {"ts": "2026-12-08T17:54:01Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/extend-role-overlays", "frm": "draft", "to": "in-review", "why": null}
 {"ts": "2026-12-08T17:54:01Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/role-overlays", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-08T18:13:13Z", "actor": "Grant McNaught", "event": "new", "ref": "I-042", "type": "intake"}
+{"ts": "2026-12-08T18:13:13Z", "actor": "Grant McNaught", "event": "new", "ref": "I-043", "type": "intake"}
