@@ -85,6 +85,16 @@ class HookTest(ProjectTest):
             ("gh api repos/o/r/pulls/9/merge", "deny"),  # a GET: accepted false positive
             ("glab api -X PUT projects/1/merge_requests/9/merge", "deny"),
             ("glab api --method PUT /projects/o%2Fr/merge_requests/9/merge", "deny"),
+            # REST with a shell variable or a placeholder where the number goes
+            ("gh api -X PUT repos/o/r/pulls/$N/merge", "deny"),
+            ("gh api -X PUT repos/o/r/pulls/${N}/merge", "deny"),
+            ("gh api -X PUT repos/o/r/pulls/{n}/merge", "deny"),
+            ("gh api -X PUT repos/o/r/pulls/$N/merge-async", "deny"),
+            ("gh api -X PUT repos/o/r/pulls/${N}/merge-async", "deny"),
+            ("gh api -X PUT repos/o/r/pulls/{n}/merge-async", "deny"),
+            ("glab api -X PUT projects/1/merge_requests/$N/merge", "deny"),
+            ("glab api -X PUT projects/1/merge_requests/${N}/merge", "deny"),
+            ("glab api -X PUT projects/1/merge_requests/{n}/merge", "deny"),
             # GraphQL
             (mutation % "mergePullRequest", "deny"),
             (mutation % "enqueuePullRequest", "deny"),
