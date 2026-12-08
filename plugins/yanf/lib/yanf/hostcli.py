@@ -84,7 +84,12 @@ TOKEN_PREFIXES = ("github_pat_", "ghp_", "gho_", "ghs_", "ghu_", "ghr_",
 # A token is at least 8 characters past its prefix (so a branch named
 # `fix-glpat-check` survives) and doesn't start mid-word. Newer GitLab tokens carry dotted parts
 # (glpat-<id>.<n>.<secret>); a trailing full stop is not part of the token.
-_TOKEN = re.compile(r"(?<![A-Za-z0-9])(?:" + "|".join(map(re.escape, TOKEN_PREFIXES)) + r")"
+#
+# In a host's JSON a token at the start of a line follows the two characters `\n`, and one after
+# a non-ASCII letter follows `é`: the letter that ends the escape is not the middle of a
+# word. So a token or key also starts right after a JSON escape (`\n`, `\r`, `\t`, `\uXXXX`).
+_AFTER_ESCAPE = r"(?<=\\[nrt])|(?<=\\u[0-9A-Fa-f]{4})"
+_TOKEN = re.compile(r"(?:(?<![A-Za-z0-9])|" + _AFTER_ESCAPE + ")(?:" + "|".join(map(re.escape, TOKEN_PREFIXES)) + r")"
                     r"(?:[A-Za-z0-9_-]|\.(?=[A-Za-z0-9_-])){8,}")
 # scheme://userinfo@ — greedy up to the last @ before the host, so a password
 # containing @ is covered too.
@@ -94,19 +99,50 @@ _URL_USERINFO = re.compile(r"\b([A-Za-z][A-Za-z0-9+.-]*://)[^\s/?#]+@")
 # then decides whether the secret looks like a credential.
 _BARE_USERINFO = re.compile(r"(?<![\w.%+:/@-])([\w.%+-]+):([^\s/:]+)@(?=[A-Za-z0-9])")
 _TOKEN_USERS = {"x-access-token", "oauth2", "x-oauth-basic", "gitlab-ci-token", "x-token-auth", "token"}
-# A query value ends at `&`, `#` or whitespace, and at a quote, a backslash or an angle bracket:
-# in a host's JSON the value is inside a string, and running through its closing quote would
-# take the rest of the reply with it. The first names match a value of any length; the others
-# are also ordinary words (`?secret=no`), so their value is at least 8 characters.
+# Credential query parameters. The first names take a value of any length; the others are also
+# ordinary words (`?secret=no`), so their value is at least 8 characters.
+_QUERY_NAMES = r"(?:access_token|private_token|oauth_token|token|password)"
+_QUERY_NAMES_8 = r"(?:api_key|apikey|secret|client_secret)"
+# What `redact` replaces. An unquoted value ends at `&`, `#` or whitespace, and at a quote, a
+# backslash or an angle bracket: in a host's JSON the value is inside a string, and running
+# through that string's closing quote would take the rest of the reply with it. A value in
+# quotes of its own (`?token="abc"`, `?token='abc'`) is replaced with its quotes, when nothing
+# in it could be JSON structure: after a JSON string's closing quote comes `,`, `:`, `}`, `]` or
+# whitespace, and none of those is allowed inside. Known limits, left visible: what follows a
+# quote inside a value (the `"b` of `?password=a"b`), and a value that starts with an angle
+# bracket or a backslash (`?token=<abc>`, `?token=\abc`).
 _QUERY_VALUE = r"""[^&\s#"'\\<>]"""
-_QUERY_TOKEN = re.compile(
-    r"([?&](?:access_token|private_token|oauth_token|token|password)=)" + _QUERY_VALUE + "+"
-    r"|([?&](?:api_key|apikey|secret|client_secret)=)" + _QUERY_VALUE + "{8,}", re.I)
+_QUOTED_VALUE = r"""[^&\s#\\<>,:{}\[\]"']"""
+
+
+def _query_value(count):
+    return ('(?:"' + _QUOTED_VALUE + count + '"' + "|'" + _QUOTED_VALUE + count + "'|" + _QUERY_VALUE + count + ")")
+
+
+_QUERY_TOKEN = re.compile(r"([?&]" + _QUERY_NAMES + "=)" + _query_value("+")
+                          + r"|([?&]" + _QUERY_NAMES_8 + "=)" + _query_value("{8,}"), re.I)
+# What `check_body` refuses. Nothing is replaced there, so JSON is no concern and it must not
+# refuse less than `redact` leaves alone: the first names with any value at all, whatever its
+# first character (a quote, `<`, a backslash, `"$TOK`); the others with 8 value characters,
+# after a quote or not.
+_QUERY_REFUSED = re.compile(r"[?&]" + _QUERY_NAMES + r"=[^&\s#]"
+                            r"|[?&]" + _QUERY_NAMES_8 + r"=[\"']?" + _QUERY_VALUE + "{8,}", re.I)
 # Header values stay on their line: [ \t], never \s. The name and the value may each be quoted
 # (`"Authorization": "Bearer x"`, as JSON or a Python dict prints a header); the quotes are kept.
+# With neither quoted, the match is what it always was. The quoted forms are written so that
+# replacing the value can't break a host's JSON (`redact` runs over it before it is parsed):
+# - a quoted name needs a quoted value: `{"authorization": {…}}` or `"authorization":null}` is a
+#   JSON key with a value that isn't a string, and is left alone;
+# - a quoted value doesn't start with `}`, `]` or `:` (nor, like any value, with `,` or
+#   whitespace): a quote followed by one of those is the closing quote of a JSON string that
+#   ends in `…Authorization:`;
+# - a quoted value ends at a backslash as well as at a quote, and a quoted Digest value ends at
+#   its own quote, a double quote or a backslash, not at the end of the line.
 _AUTH_HEADER = re.compile(
-    r"\b((?:authorization|private-token|job-token|x-gitlab-token)[\"']?[ \t]*:[ \t]*[\"']?)"
-    r"(?:(digest[ \t]+)[^\r\n]*|((?:bearer|token|basic)[ \t]+)?[^\s\"',;]+)",
+    r"\b((?:authorization|private-token|job-token|x-gitlab-token)(?P<nq>[\"'])?[ \t]*:[ \t]*(?P<vq>[\"'])?)"
+    r"(?(nq)(?(vq)|(?!)))"
+    r"(?:(?P<digest>digest[ \t]+)(?(vq)(?:(?!(?P=vq))[^\r\n\\\"])*|[^\r\n]*)"
+    r"|(?P<scheme>(?:bearer|token|basic)[ \t]+)?(?(vq)(?![}\]:])[^\s\"',;\\]+|[^\s\"',;]+))",
     re.I)
 
 # Keys of other services. Every repeat below is over one character class and is followed by
@@ -116,21 +152,30 @@ _AUTH_HEADER = re.compile(
 # `sk-…` keys don't start mid-word or mid-path: `task-sk-01`, `tests/sk-proj-fixture.py` and a
 # branch `yanf/sk-rotate-…` are ordinary. An OpenAI key has no fixed shape past its prefix, so
 # it must be long and hold a digit (`sk-learn-pipeline-refactor-notes` has none).
-_SK_START = r"(?<![A-Za-z0-9_/-])sk-"
+# Like a token, a key also starts right after a JSON escape (`_AFTER_ESCAPE`).
+_SK_START = r"(?:(?<![A-Za-z0-9_/-])|" + _AFTER_ESCAPE + ")sk-"
 _ANTHROPIC_KEY = re.compile(_SK_START + r"ant-[A-Za-z0-9_-]{20,}")
 _OPENAI_KEY = re.compile(_SK_START + r"(?:proj-)?(?=[A-Za-z0-9_-]*[0-9])[A-Za-z0-9_-]{32,}")
-_AWS_KEY_ID = re.compile(r"(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])")
+_AWS_KEY_ID = re.compile(r"(?:(?<![A-Za-z0-9])|" + _AFTER_ESCAPE + r")(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])")
 _SLACK_TOKEN = re.compile(r"xox[bpars]-[A-Za-z0-9-]{10,}")
 _GOOGLE_KEY = re.compile(r"AIza[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])")
 _KEYS = (_ANTHROPIC_KEY, _OPENAI_KEY, _AWS_KEY_ID, _SLACK_TOKEN, _GOOGLE_KEY)
-# A PEM private key, any label (`RSA `, `EC `, `OPENSSH `, `ENCRYPTED `, or none). The match is
-# the BEGIN line, and runs on through the END line of the same label only when everything
-# between them is base64, whitespace or a backslash (JSON's `\n`). Anything else between them
-# (a quote, a brace, prose) leaves the match at the header: a BEGIN in one comment of a host's
-# JSON list and an END in a later one are never joined. `-` is outside the class, so the run
-# stops at the first dash and is walked back at most once.
-_PEM_KEY = re.compile(r"-----BEGIN ([A-Z0-9 ]{0,40})PRIVATE KEY-----"
-                      r"(?:[A-Za-z0-9+/=\s\\]*-----END \1PRIVATE KEY-----)?")
+# A PEM private key, any label (`RSA `, `EC `, `OPENSSH `, `ENCRYPTED `, or none), or a PGP
+# private key block. `check_body` refuses on the BEGIN line.
+_PEM_BEGIN = r"-----BEGIN ([A-Z0-9 ]{0,40})PRIVATE KEY(?: BLOCK)?-----"
+_PEM_HEADER = re.compile(_PEM_BEGIN)
+# What `redact` replaces: the BEGIN line, and
+# - on through the END line of the same label, when everything between them is base64,
+#   whitespace or a backslash (JSON's `\n`). `-` is outside that class, so the run stops at the
+#   first dash and is walked back at most once;
+# - otherwise (no END line, or the END of another label) the lines of base64 that follow it
+#   directly: runs of 16 or more base64 characters, each after whitespace or a JSON `\n` / `\r`.
+#   A quote, a brace or a word of prose ends it.
+# Either way the match stays inside one JSON string: a BEGIN in one comment of a host's list and
+# an END in a later one are never joined. A key with header lines after BEGIN (`Proc-Type: …`)
+# loses its BEGIN line only.
+_PEM_KEY = re.compile(_PEM_BEGIN + r"(?:[A-Za-z0-9+/=\s\\]*-----END \1PRIVATE KEY(?: BLOCK)?-----"
+                      r"|(?:(?:\\[nr]|\s)+[A-Za-z0-9+/=]{16,})*)")
 
 
 def _bare(m):
@@ -144,7 +189,7 @@ def _bare(m):
 
 
 def _header(m):
-    return m.group(1) + (m.group(2) or m.group(3) or "") + REDACTED
+    return m.group(1) + (m.group("digest") or m.group("scheme") or "") + REDACTED
 
 
 def _query(m):
@@ -174,7 +219,7 @@ def redact(text):
 # public issue can't be unsent; so the same patterns are split in two.
 
 # Refused: nothing ordinary looks like these.
-_STRICT = (_TOKEN, *_KEYS, _PEM_KEY, _URL_USERINFO, _QUERY_TOKEN)
+_STRICT = (_TOKEN, *_KEYS, _PEM_HEADER, _URL_USERINFO, _QUERY_REFUSED)
 
 
 def _line(text, pos):

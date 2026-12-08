@@ -208,6 +208,33 @@ def pem_block(label="", sep="\n"):
     return sep.join([pem_header(label), B64, B64[:40], pem_header(label, end=True)])
 
 
+def pgp_header(end=False):
+    return "-----" + ("END " if end else "BEGIN ") + "PGP PRIVATE " + "KEY BLOCK-----"
+
+
+def pgp_block(sep="\n"):
+    return sep.join([pgp_header(), "", B64, B64[:40], "=AbCd", pgp_header(end=True)])
+
+
+def refused_query_forms():
+    """Query parameters `check_body` refuses whatever the value starts with: it refused each
+    of the first seven before T-059, and `redact`'s narrower value must not let them through."""
+    return (
+        '?token="abc"',
+        "?token='abc'",
+        "?token=<abc>",
+        "?token=\\abc",
+        '&access_token="x"',
+        'curl "https://h/x?token="$TOK',
+        "?private_token='" + TAIL + "'",
+        '?password="',
+        "?oauth_token=>",
+        '?secret="' + TAIL[:8] + '"',
+        "?api_key='" + TAIL[:8] + "'",
+        '&client_secret="' + TAIL[:8],
+    )
+
+
 def new_tokens():
     """name -> a credential in one of T-059's token formats (nothing around it)."""
     eight = "a1B2c3D4"
@@ -237,6 +264,7 @@ def new_refused():
     rows = {name: (f"the key is {value} for now", value) for name, value in new_tokens().items()}
     for label in PEM_LABELS:
         rows[f"pem header ({label.strip() or 'no label'})"] = (pem_header(label), pem_header(label))
+    rows["pgp private key block header"] = (pgp_header(), pgp_header())
     for name, (param, value) in new_query_parameters().items():
         rows[f"{name} query parameter"] = (f"GET https://example.com/x?a=1&{param}{value}&b=2", value)
         rows[f"{name} query parameter, upper case"] = (f"https://example.com/x?{param.upper()}{value}", value)
@@ -277,6 +305,16 @@ ORDINARY = (
     "https://example.com/x?apikeys=abcdefghij",
     "https://example.com/x?my_secret=abcdefghij",
     'the "authorization" setting',
+    "https://example.com/x?token=&next=1",  # no value at all
+    "https://example.com/x?token=#top",
+    "run it with ?password= and a value",
+    'https://example.com/x?secret="short12"',  # 7 characters in quotes
+    "https://example.com/x?secret=<abcdefghij>",
+    "-----BEGIN PGP PUBLIC KEY BLOCK-----",
+    '{"authorization": {"scheme": 1}}',  # a quoted name needs a quoted value
+    '{"private-token":null}',
+    "the title ends in Authorization:\"}",  # that quote closes a JSON string
+    "then authorization: ':x'",
 )
 
 
@@ -338,6 +376,36 @@ class NewFormatsTest(unittest.TestCase):
                 long = f"x?secret=ab{stop}cdefghijkl"
                 self.assertEqual(hostcli.check_body(long), (long, []))
                 self.refused(f"x?secret=abcdefgh{stop}")
+
+    def test_a_query_parameter_is_refused_whatever_its_value_starts_with(self):
+        for form in refused_query_forms():
+            with self.subTest(form):
+                err = self.refused(f"first\n{form}\nlast")
+                self.assertRegex(err.message, r"\bline 2\b")
+                self.assertNotIn(form, err.message)
+
+    def test_check_body_refuses_every_query_value_redact_replaces(self):
+        # the refusal is never narrower than the redaction, for any first character of the value
+        for name in ("token", "access_token", "private_token", "oauth_token", "password",
+                     "api_key", "apikey", "secret", "client_secret"):
+            for first in ('"', "'", "<", ">", "\\", "a", "/", "%", "=", "{", "$", "é"):
+                text = f"x?{name}={first}" + TAIL[:8] + (first if first in "\"'" else "")
+                with self.subTest(name, first=first):
+                    if hostcli.redact(text) != text or name in ("token", "access_token", "private_token",
+                                                                "oauth_token", "password"):
+                        self.refused(text)
+
+    def test_a_quoted_digest_value_is_redacted_to_its_quote(self):
+        for name, line, sent in (
+            ("both quoted", "'Authorization': 'Digest abc' and more", "'Authorization': 'Digest [redacted]' and more"),
+            ("value quoted", "Authorization: 'Digest abc' tail", "Authorization: 'Digest [redacted]' tail"),
+            ("double quotes holding single ones", "\"Authorization\": \"Digest username='bob', response='abc'\" x",
+             '"Authorization": "Digest [redacted]" x'),
+            ("unquoted, as before", 'Authorization: Digest username="bob", response="abc"',
+             "Authorization: Digest [redacted]"),
+        ):
+            with self.subTest(name):
+                self.assertEqual(hostcli.check_body(f"first\n{line}\nlast"), (f"first\n{sent}\nlast", [2]))
 
     def test_a_quoted_header_is_redacted_with_its_line(self):
         value = "abc" + "123"

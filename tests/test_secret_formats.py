@@ -40,8 +40,11 @@ def refused_bodies():
     out = {name: (f"stuck on review:\nthe key is {tokens[name]}\nmore\n", [tokens[name]], 2) for name in names}
     out["pem header (no label)"] = (f"a\nb\n{rows.pem_header()}\n", [rows.pem_header()], 3)
     out["pem block (RSA)"] = ("the key:\n" + rows.pem_block("RSA ") + "\n", [rows.pem_header("RSA "), rows.B64], 2)
+    out["pgp private key block"] = (f"a\n{rows.pgp_block()}\n", [rows.pgp_header(), rows.B64], 2)
     for name, (param, value) in rows.new_query_parameters().items():
         out[f"{name} query parameter"] = (f"GET https://example.com/x?a=1&{param}{value}\n", [value], 1)
+    # refused before T-059 too: a value that starts with a quote must stay refused
+    out["token query parameter, quoted value"] = ('see x?token="' + rows.TAIL + '"\n', [rows.TAIL], 1)
     return out
 
 
@@ -138,7 +141,8 @@ class RefusedRows:
                 code, text = self.run_with("\n".join(lines) + "\n", as_json=False)
             self.assertEqual(code, 1, text)
             self.assertIn("credential-shaped text", text)
-            self.assertRegex(text, rf"\blines 1, 2, .* and {len(lines)}\b")
+            every = ", ".join(str(n) for n in range(1, len(lines)))
+            self.assertIn(f"on lines {every} and {len(lines)} (", text)  # each line, and no other
             for _, hidden, _ in bodies.values():
                 for part in hidden[:1]:
                     self.assertNotIn(part, text)

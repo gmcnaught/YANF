@@ -907,12 +907,118 @@ class NewFormatRedactionTest(unittest.TestCase):
         begin, end = rows.pem_header("RSA "), rows.pem_header("RSA ", end=True)
         for name, between in (("a header line", "\nProc-Type: 4,ENCRYPTED\n" + rows.B64 + "\n"),
                               ("prose", "\nnot a key at all.\n"),
-                              ("a dash", "\n" + rows.B64 + "-\n")):
+                              ("a brace", " {" + rows.B64 + "} ")):
             with self.subTest(name):
                 self.assertEqual(hostcli.redact(begin + between + end), "[redacted]" + between + end)
+
+    def test_a_pem_key_with_no_matching_end_loses_the_base64_lines_after_its_header(self):
+        begin, end = rows.pem_header("RSA "), rows.pem_header("RSA ", end=True)
+        b64 = rows.B64
         other = rows.pem_header("EC ", end=True)  # the END of another label doesn't close it
-        self.assertEqual(hostcli.redact(f"{begin}\n{rows.B64}\n{other}"), f"[redacted]\n{rows.B64}\n{other}")
-        self.assertEqual(hostcli.redact(f"{begin}\n{rows.B64}\n"), f"[redacted]\n{rows.B64}\n")  # no END at all
+        for name, text, want in (
+            ("another label's end", f"{begin}\n{b64}\n{other}", f"[redacted]\n{other}"),
+            ("no end", f"{begin}\n{b64}\n{b64[:40]}\n", "[redacted]\n"),
+            ("no end, crlf", f"{begin}\r\n{b64}\r\n{b64[:16]}", "[redacted]"),
+            ("no end, json escapes", f'{{"body":"{begin}\\n{b64}\\r\\n{b64}"}}', '{"body":"[redacted]"}'),
+            ("a dash after the base64", f"{begin}\n{b64}-\n{end}", f"[redacted]-\n{end}"),
+            ("prose after the base64", f"{begin}\n{b64}\nand that was the key", "[redacted]\nand that was the key"),
+            ("a short run is not base64 lines", f"{begin}\n{b64[:15]}\n{b64}", f"[redacted]\n{b64[:15]}\n{b64}"),
+            ("base64 on the header's own line", f"{begin}{b64}", f"[redacted]{b64}"),
+        ):
+            with self.subTest(name):
+                self.assertEqual(hostcli.redact(text), want)
+        listed = json.dumps([{"id": 1, "body": f"{begin}\n{b64}\n{b64}"}, {"id": 2, "body": b64}], separators=(",", ":"))
+        self.assertEqual(json.loads(hostcli.redact(listed)), [{"id": 1, "body": "[redacted]"}, {"id": 2, "body": b64}])
+
+    def test_a_pgp_private_key_block(self):
+        self.assertEqual(hostcli.redact(f"got {rows.pgp_header()} here"), "got [redacted] here")
+        for name, sep in (("lines", "\n"), ("json escapes", "\\n")):
+            with self.subTest(name):
+                self.assertEqual(hostcli.redact(f"key:{sep}{rows.pgp_block(sep)}{sep}after"),
+                                 f"key:{sep}[redacted]{sep}after")
+        public = "-----BEGIN PGP PUBLIC KEY BLOCK-----"
+        self.assertEqual(hostcli.redact(public), public)
+
+    def test_a_key_right_after_a_json_escape(self):
+        values = {name: rows.new_tokens()[name] for name in ("aws access key id", "aws temporary access key id",
+                                                             "anthropic key", "openai key", "openai project key")}
+        values["github token"] = "ghp_" + rows.TAIL
+        values["gitlab token"] = "glpat-" + rows.TAIL
+        for name, value in values.items():
+            for before in ("line one\n", "a\r\n", "col\t", "café", "café \n", "日本"):
+                for ascii_only in (True, False):
+                    with self.subTest(name, before=before, ascii=ascii_only):
+                        listed = json.dumps([{"id": 1, "body": before + value}, {"id": 2, "body": "y"}],
+                                            ensure_ascii=ascii_only, separators=(",", ":"))
+                        out = hostcli.redact(listed)
+                        self.assertNotIn(value, out)
+                        self.assertEqual(json.loads(out), [{"id": 1, "body": before + "[redacted]"},
+                                                           {"id": 2, "body": "y"}])
+        # in text that isn't JSON, a key after a letter is still the middle of a word
+        for text in ("task" + values["openai key"], "x" + values["aws access key id"], "my" + values["github token"]):
+            with self.subTest(text[:6]):
+                self.assertEqual(hostcli.redact(text), text)
+
+    def test_a_quoted_query_value_is_redacted_with_its_quotes(self):
+        eight = rows.TAIL[:8]
+        for text, want in (
+            ('?token="abc"', "?token=[redacted]"),
+            ("?token='abc'", "?token=[redacted]"),
+            ('see x?password="hunter2" now', "see x?password=[redacted] now"),
+            (f'?secret="{eight}"&b=1', "?secret=[redacted]&b=1"),
+            (f"?api_key='{eight}'", "?api_key=[redacted]"),
+            ('?secret="short12"', '?secret="short12"'),  # the new names need 8
+        ):
+            with self.subTest(text):
+                self.assertEqual(hostcli.redact(text), want)
+
+    def test_known_limits_of_a_query_value(self):
+        # What stays visible, by design (design §7): `redact` runs over a host's JSON, where a
+        # quote ends the string the value is in. `check_body` refuses all of these.
+        for text, want in (
+            ('?password=a"b', '?password=[redacted]"b'),  # the tail after a quote inside the value
+            ("?token=<abc>", "?token=<abc>"),  # a value that starts with an angle bracket
+            ("?token=\\abc", "?token=\\abc"),  # or with a backslash
+            ('?token="a,b"', '?token="a,b"'),  # a quoted value holding JSON structure
+            ('?token="abc', '?token="abc'),  # an opening quote with no closing one
+        ):
+            with self.subTest(text):
+                self.assertEqual(hostcli.redact(text), want)
+                with self.assertRaises(YanfFail):
+                    hostcli.check_body(text)
+
+    def test_a_json_string_ending_in_a_header_name_still_parses(self):
+        for name, dump in (("compact", {"separators": (",", ":")}), ("spaced", {})):
+            for end in ("Authorization:", "authorization: ", "see PRIVATE-TOKEN:", "'Authorization':",
+                        "'authorization': '", "x-gitlab-token :"):
+                with self.subTest(name, end=end):
+                    items = [{"number": 1, "title": "about " + end, "body": end}, {"number": 2, "end": end},
+                             {"number": 3, "body": [end, {end: end}]}]
+                    listed = json.dumps(items, **dump)
+                    self.assertEqual(hostcli.redact(listed), listed)
+
+    def test_json_keys_named_like_a_header(self):
+        for value in ({"scheme": 1}, None, 12345, True, ["a"], "", "}x", ":x"):
+            with self.subTest(repr(value)):
+                for dump in ({"separators": (",", ":")}, {}):
+                    listed = json.dumps([{"authorization": value, "id": 1}, {"id": 2}], **dump)
+                    self.assertEqual(hostcli.redact(listed), listed)
+        listed = json.dumps([{"authorization": "Bearer abc", "private-token": "xyz", "id": 1}, {"id": 2}])
+        self.assertEqual(json.loads(hostcli.redact(listed)),
+                         [{"authorization": "Bearer [redacted]", "private-token": "[redacted]", "id": 1}, {"id": 2}])
+
+    def test_a_quoted_digest_value_inside_json_still_parses(self):
+        for body, want in (
+            ("'Authorization': 'Digest abc'", "'Authorization': 'Digest [redacted]'"),
+            ("Authorization: 'Digest abc' and more", "Authorization: 'Digest [redacted]' and more"),
+            ("'Authorization': 'Digest abc", "'Authorization': 'Digest [redacted]"),  # never closed
+            ('\'Authorization\': \'Digest username="bob"\'', "'Authorization': 'Digest [redacted]\"bob\"'"),
+        ):
+            for dump in ({"separators": (",", ":")}, {}):
+                with self.subTest(body, **dump):
+                    listed = json.dumps([{"number": 1, "body": body}, {"number": 2, "body": "ours"}], **dump)
+                    self.assertEqual(json.loads(hostcli.redact(listed)),
+                                     [{"number": 1, "body": want}, {"number": 2, "body": "ours"}])
 
     def test_a_begin_and_an_end_in_two_comments_are_never_joined(self):
         begin, end = rows.pem_header("RSA "), rows.pem_header("RSA ", end=True)
@@ -952,8 +1058,9 @@ class NewFormatRedactionTest(unittest.TestCase):
                 self.assertEqual(hostcli.redact(text), text)
 
     def test_long_adversarial_text_is_redacted_quickly(self):
-        # no pattern backtracks more than once over a run: each of these finishes in well under a
-        # second, and a pattern that went quadratic would take minutes
+        # no pattern backtracks more than once over a run: each of these takes a fraction of a
+        # second (most of it `check_body` counting lines), and a pattern that went quadratic
+        # takes several seconds at this length
         n = 100_000
         begin, end = rows.pem_header("RSA "), rows.pem_header("RSA ", end=True)
         texts = {
@@ -978,6 +1085,30 @@ class NewFormatRedactionTest(unittest.TestCase):
             "a quoted header name and spaces": '"authorization"' + " " * n,
             "quoted header names": '"authorization" ' * (n // 16),
             "quotes": "authorization" + "'\"" * (n // 2),
+            # the base64 lines after a header with no END
+            "pem header and base64 lines": begin + ("\n" + "A" * 64) * (n // 65),
+            "pem header and lines just short": begin + ("\n" + "A" * 15) * (n // 16),
+            "pem header and spaces": begin + " " * n,
+            "pem header and json newlines": begin + "\\n" * (n // 2),
+            "pem header, newlines, one short run": begin + "\n" * n + "A" * 15,
+            "pem headers each with a line": (begin + "\n" + "A" * 16 + "\n") * (n // 50),
+            "pgp headers": rows.pgp_header() * (n // 40),
+            # the quoted header forms
+            "a quoted digest value never closed": "'authorization': 'digest " + "a" * n,
+            "quoted digest values": "authorization: 'digest a' " * (n // 26),
+            "a quoted name, a colon and spaces": "'authorization' : " * (n // 18) + " " * n,
+            "quoted names with no quoted value": '"authorization":1,' * (n // 18),
+            "a quoted value of backslashes": 'authorization: "' + "\\" * n,
+            "a quoted bearer value": '"authorization": "bearer ' + "a" * n,
+            # quoted query values
+            "a quoted query value never closed": '?token="' + "a" * n,
+            "quoted query values": "?token='a" * (n // 9),
+            "a quoted secret never closed": "?secret='" + "a" * n,
+            "query quotes": "?token=" + "\"'" * (n // 2),
+            # tokens and keys after a JSON escape
+            "escapes before sk-": "\\nsk-" * (n // 5),
+            "unicode escapes before AKIA": "\\u00e9AKIA" * (n // 10),
+            "escapes before a token prefix": "\\tghp_" * (n // 6),
         }
         for name, text in texts.items():
             with self.subTest(name):
@@ -985,7 +1116,7 @@ class NewFormatRedactionTest(unittest.TestCase):
                 hostcli.redact(text)
                 with contextlib.suppress(YanfFail):
                     hostcli.check_body(text)
-                self.assertLess(time.perf_counter() - start, 5, name)
+                self.assertLess(time.perf_counter() - start, 2, name)
 
 
 if __name__ == "__main__":
