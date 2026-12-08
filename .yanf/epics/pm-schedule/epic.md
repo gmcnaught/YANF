@@ -38,7 +38,8 @@ branch would hold T-110's code only and couldn't be restacked, so its plan is
 approved once T-106 is on `main` and T-110 has merged or been restacked onto
 it.
 
-**What later epics can depend on.** One task: T-111.
+**What later epics can depend on.** One task: T-111. Later epics that build on
+this one: role-proposals (its T-162 extends T-106's allowlist).
 
 ## Approach
 **Reuse.** The GitHub calls go through `GitHubTracker._gh` and `_api`; the
@@ -204,8 +205,11 @@ These must keep passing. An implementer may edit only what is named here.
 5. **Approve T-111 once T-106 is on `main` and T-110 has merged or been
    restacked onto it.**
 6. **Release once T-111 has merged**, within the other epics' limits: not
-   between the merges of T-079 and T-081, nor of T-072 and T-075. Update the
-   plugins and restart running sessions.
+   between the merges of T-079 and T-081, nor of T-072 and T-075. Don't release
+   T-106's allowlist together with role-proposals' T-163 (the pass's clusters
+   step) without its T-162, which adds `report clusters` to the allowlist:
+   the hook would deny that step and end the pass. Update the plugins and
+   restart running sessions.
 7. **Local check of the release.** In an ordinary session: a web fetch and a
    subagent work as before, and a subagent other than `pm-pass` can run
    `git status`. Then ask the `yanf-sdlc:pm-pass` agent to run `git status`:
