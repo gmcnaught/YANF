@@ -712,3 +712,5 @@
 {"ts": "2026-12-08T15:47:56Z", "actor": "Grant McNaught", "event": "review", "ref": "T-062", "result": "PASS"}
 {"ts": "2026-12-08T15:48:27Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-062", "pr": "https://github.com/gmcnaught/YANF/pull/29", "created": true}
 {"ts": "2026-12-08T15:48:28Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-062", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-08T16:37:43Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-062", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-08T16:37:44Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/pm-hardening", "frm": "in-progress", "to": "done", "why": "rollup from T-062"}

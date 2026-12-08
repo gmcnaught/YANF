@@ -2,9 +2,9 @@
 name: pm-hardening
 title: "Harden public tracker writes: own-comment markers, wider secret check, body-file limit, digest summary"
 prd: pm-hardening
-status: in-progress
+status: done
 created: 2026-12-08T12:37:42Z
-updated: 2026-12-08T12:53:19Z
+updated: 2026-12-08T16:37:44Z
 tracker_ref:
 ---
 
