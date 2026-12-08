@@ -4,7 +4,7 @@ import re
 
 from . import log
 from .errors import YanfFail
-from .util import check_name
+from .util import check_name, check_value
 
 AGENT_TEMPLATE = """---
 name: {slot}
@@ -41,6 +41,7 @@ description: Working knowledge for the {slot} role in this project. Use when act
 
 
 def new(config, slot, description=None):
+    check_value(description, "--description")  # it goes to the agent file's frontmatter
     check_name(slot, "role slot")
     root = config.root
     agent = root / ".claude" / "agents" / f"{slot}.md"

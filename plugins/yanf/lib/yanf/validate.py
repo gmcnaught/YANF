@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from . import risk as risk_mod
 from .schemas import PLACEHOLDER_MARKERS, SCHEMAS
-from .util import NAME_RE, parse_iso
+from .util import NAME_RE, has_refused, parse_iso
 
 _CHECKBOX = re.compile(r"^\s*[-*]\s*\[[ xX]\]\s+\S", re.M)
 _BULLET = re.compile(r"^\s*([-*]|\d+\.)\s+\S", re.M)
@@ -46,6 +46,7 @@ def validate_artifact(art, repo):
             out.append(issue(ref, "unknown-type", f"'{f}' has type {kind!r}, which validate has no check for"))
         elif not check(v):
             out.append(issue(ref, "bad-value", f"'{f}' is {v!r}; expected {_FIELD_DESC[kind]}"))
+    out += _refused(art)
     for f in ("created", "updated", "approved_at"):
         if m.get(f) and parse_iso(m[f]) is None:
             out.append(issue(ref, "bad-date", f"'{f}' must be ISO 8601 UTC like 2026-01-31T12:00:00Z"))
@@ -71,6 +72,55 @@ def validate_artifact(art, repo):
     if art.type == "task":
         out += _risk(art, repo)
     return out
+
+
+_LINE_END = re.compile(r"(\r\n|\r|\n)")
+_FIELD_LINE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):")
+
+
+def _refused(art):
+    """`bad-value` for each frontmatter value on disk that holds a refused character.
+
+    A file made by hand can hold what the commands and the writer refuse. Loading it doesn't
+    fail; this reports it. Values are never shown.
+    """
+    out = []
+    for key, val in art.meta.items():
+        if any(has_refused(v) for v in (val if isinstance(val, list) else [val])):
+            out.append(issue(art.ref, "bad-value",
+                             f"'{key}' holds a control character; write the value on one line, without it"))
+    where = _carriage_return(art.path)
+    if where:
+        out.append(issue(art.ref, "bad-value",
+                         f"{where} ends with a carriage return, which reads as a line break; remove it "
+                         "(or use the same line end for every line of the file)"))
+    return out
+
+
+def _carriage_return(path):
+    """Where the file's frontmatter has a carriage return, or None.
+
+    Files are read with newline translation, which turns a carriage return into a line break:
+    the loaded values never show one. So this reads the bytes. A file whose every line ends
+    with a carriage return and a line feed isn't reported.
+    """
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return None  # not on disk (yet): nothing to look at
+    if b"\r" not in raw:
+        return None
+    parts = _LINE_END.split(raw.decode("utf-8", errors="replace"))
+    lines, ends = parts[0::2], parts[1::2]
+    if all(e == "\r\n" for e in ends) or lines[0] != "---":
+        return None
+    for n, (line, end) in enumerate(zip(lines, ends)):
+        if n > 0 and line.startswith("---"):
+            break  # the frontmatter's closing line: the body follows
+        if "\r" in end:
+            m = _FIELD_LINE.match(line)
+            return f"'{m.group(1)}'" if m else f"frontmatter line {n + 1}"
+    return None
 
 
 def _is_url(v):

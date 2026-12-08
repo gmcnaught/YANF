@@ -9,6 +9,28 @@ from .errors import YanfError
 
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 
+# Characters no frontmatter value may hold: a line break in one starts a new line, so the value
+# could add a field. U+0000 to U+001F (line feed, carriage return and tab among them), U+007F,
+# U+0085, U+2028 and U+2029.
+REFUSED_CHARS = re.compile("[\x00-\x1f\x7f\x85  ]")
+
+
+def has_refused(value):
+    """Whether a value is text holding a refused character."""
+    return isinstance(value, str) and REFUSED_CHARS.search(value) is not None
+
+
+def check_value(value, what):
+    """Refuse a value that goes to frontmatter and holds a refused character (exit 2).
+
+    `what` names where it came from (an option, YANF_ACTOR, a field); the value is never shown.
+    Call it on the text as given, before anything strips it.
+    """
+    if has_refused(value):
+        raise YanfError(f"{what} holds a line break or another control character; give it on one line",
+                        code="bad-value")
+    return value
+
 
 def now_iso():
     """Current UTC time as ISO 8601. YANF_NOW overrides it (tests, replays)."""
@@ -36,24 +58,40 @@ def age_days(iso, ref_iso=None):
     return max(0, (ref - t).days)
 
 
-def actor():
+def actor(check=False):
     """Who is running this command, for the log and for approvals.
 
     YANF_ACTOR wins (agents and scheduled runs set it), then git user.name,
-    then the OS user.
+    then the OS user. With `check`, a name that holds a refused character is
+    refused (exit 2 `bad-value`): commands that write the name to frontmatter
+    ask for that before they do anything else.
     """
+    name, given, what = _actor()
+    if check:
+        check_value(given, what)
+    return name
+
+
+def _actor():
+    """(the name, its text as given, what to call where it came from)."""
     env = os.environ.get("YANF_ACTOR")
     if env:
-        return env
+        return env, env, "YANF_ACTOR"
     try:
         out = subprocess.run(
             ["git", "config", "user.name"], capture_output=True, text=True, timeout=5
         )
         if out.returncode == 0 and out.stdout.strip():
-            return out.stdout.strip()
+            given = out.stdout
+            for end in ("\r\n", "\n"):  # the one line end git prints after the name
+                if given.endswith(end):
+                    given = given[: -len(end)]
+                    break
+            return out.stdout.strip(), given, "git's user.name"
     except (OSError, subprocess.SubprocessError):
         pass
-    return os.environ.get("USER") or "unknown"
+    user = os.environ.get("USER") or "unknown"
+    return user, user, "USER"
 
 
 def check_name(name, what="name"):

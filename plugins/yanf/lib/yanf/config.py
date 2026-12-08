@@ -91,10 +91,17 @@ class Config:
     def __init__(self, root, raw):
         self.root = Path(root)
         self.raw = raw
-        # Where the command was invoked from: a task worktree, or the root itself.
-        # Checks run here; state is always read and written under root.
+
+    @property
+    def work_dir(self):
+        """Where the command was invoked from: a task worktree, or the root itself.
+
+        Checks run here; state is always read and written under root. Computed when asked
+        for, not when the configuration is loaded: it starts two git processes, and few
+        commands use it.
+        """
         cwd_top = toplevel(os.getcwd())
-        self.work_dir = cwd_top if cwd_top and main_worktree(cwd_top) == self.root else self.root
+        return cwd_top if cwd_top and main_worktree(cwd_top) == self.root else self.root
 
     @classmethod
     def load(cls, root):
