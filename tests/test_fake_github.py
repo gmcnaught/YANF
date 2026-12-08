@@ -44,8 +44,10 @@ class CommentTest(FakeGitHubTest):
         self.assertNotEqual(a["id"], b["id"])
         self.assertNotEqual(a["html_url"], b["html_url"])
         got = self.gh.comments(7)
-        self.assertEqual(got, [{"id": a["id"], "body": "one", "author": self.gh.login, "url": a["html_url"]},
-                               {"id": b["id"], "body": "two", "author": self.gh.login, "url": b["html_url"]}])
+        self.assertEqual(got, [{"id": a["id"], "body": "one", "author": self.gh.login, "author_id": 7,
+                                "url": a["html_url"]},
+                               {"id": b["id"], "body": "two", "author": self.gh.login, "author_id": 7,
+                                "url": b["html_url"]}])
         self.assertEqual(self.gh.comments(8), [])
 
     def test_ids_come_from_the_scripted_sequence(self):
@@ -111,11 +113,18 @@ class ListTest(FakeGitHubTest):
         r = self.page(7, 1)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout), [
-            {"id": 5, "body": "hello", "user": {"login": "octocat"},
+            {"id": 5, "body": "hello", "user": {"login": "octocat", "id": 9},
              "html_url": "https://github.com/o/r/issues/7#issuecomment-5"},
-            {"id": a["id"], "body": "edited", "user": {"login": self.gh.login}, "html_url": a["html_url"]},
+            {"id": a["id"], "body": "edited", "user": {"login": self.gh.login, "id": 7}, "html_url": a["html_url"]},
         ])
         self.assertEqual(len(self.gh.comments(7)), 1)  # `extra` is served, not kept
+
+    def test_an_extra_takes_an_author_id_and_its_body_is_served_unchanged(self):
+        body = 'Authorization: Bearer a"b\n?token=x"'
+        self.gh.serve_comments(7, extra=[{"id": 5, "body": body, "author": "old-name", "author_id": 7},
+                                         {"id": 6, "body": "theirs"}])
+        self.assertEqual([(c["body"], c["user"]) for c in json.loads(self.page(7, 1).stdout)],
+                         [(body, {"login": "old-name", "id": 7}), ("theirs", {"login": "someone-else", "id": 9})])
 
     def test_150_comments_are_two_pages(self):
         extra = [{"id": i, "body": f"filler {i}"} for i in range(1, 151)]
@@ -145,6 +154,42 @@ class ListTest(FakeGitHubTest):
         self.assertIn("HTTP 404", r.stderr)
         self.gh.fail_comments(7, "gh: API rate limit exceeded (HTTP 403)\n", code=4)
         self.assertEqual(self.page(7, 1).returncode, 4)
+
+
+class AccountTest(FakeGitHubTest):
+    def user(self, *more):
+        return self.run_gh("api", "user", *more)
+
+    def test_the_account_is_id_7_by_default_and_answers_with_a_hostname_too(self):
+        self.hosts.script("gh", ["api"], stdout="4242\n")  # GitHubTest's catch-all: the longer prefix wins
+        self.gh.serve_account()
+        for more in ((), ("--hostname", "ghe.example.com")):
+            r = self.user(*more)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(json.loads(r.stdout), {"login": "yanf-test", "id": 7})
+
+    def test_another_account_is_the_author_of_what_the_double_adds(self):
+        self.gh.serve_account(id=12, login="renamed")
+        self.assertEqual(json.loads(self.user().stdout), {"login": "renamed", "id": 12})
+        self.gh.serve_comments(7)
+        self.add(7, "one")
+        self.assertEqual([(c["author"], c["author_id"]) for c in self.gh.comments(7)], [("renamed", 12)])
+        self.gh.serve_comments(7)
+        self.assertEqual(json.loads(self.page(7, 1).stdout)[0]["user"], {"login": "renamed", "id": 12})
+
+    def test_a_reply_without_an_id_is_served_as_given(self):
+        for reply in ("{}", '{"login": "x"}', "not json"):
+            self.gh.serve_account(reply=reply)
+            self.assertEqual(self.user().stdout, reply)
+        self.assertEqual((self.gh.account_id, self.gh.login), (7, "yanf-test"))
+
+    def test_a_failed_account_read_is_a_non_zero_exit_with_the_reason(self):
+        self.gh.fail_account("gh: Resource not accessible by integration (HTTP 403)\n")
+        r = self.user()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("HTTP 403", r.stderr)
+        self.gh.fail_account("gh: Bad credentials (HTTP 401)\n", code=4)
+        self.assertEqual(self.user().returncode, 4)
 
 
 class DigestTest(FakeGitHubTest):

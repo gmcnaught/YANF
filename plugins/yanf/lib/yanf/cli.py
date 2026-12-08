@@ -676,7 +676,9 @@ def _tracker_comment(repo, tr, args):
         raise YanfFail(f"{art.ref} is a {art.type}; only epics and tasks take tracker comments",
                        code="bad-type", ref=art.ref)
     body, warnings = tracker_common.outgoing_body(_read_body(args.body_file))
-    res = {**tr.comment(art, body, key=key), "warnings": warnings}
+    res = tr.comment(art, body, key=key)
+    warnings = warnings + list(res.get("warnings") or [])  # the body check's, then the adapter's
+    res = {**res, "warnings": warnings}
     log.record(repo.config, "tracker-comment", ref=art.ref, tracker=tr.name, action=res["action"], key=key)
 
     def render(r):

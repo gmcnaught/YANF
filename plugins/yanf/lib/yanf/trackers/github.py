@@ -1,8 +1,12 @@
 """GitHub Issues tracker (design §7): mirrors epics and tasks through `gh`.
 
 `.yanf/` stays the source of truth; nothing flows back. Every `gh` call goes
-through `hostcli.run`, which retries rate limits and maps auth and network
-failures to `auth` and `unreachable`.
+through `hostcli`, which retries rate limits and maps auth and network
+failures to `auth` and `unreachable`: `hostcli.run`, which redacts what it
+returns, for all but two. The comment-list read and the `gh api user` read are
+parsed from unredacted output (`hostcli.run_for_parse`, through `_gh_raw`), so
+no one's comment can break the JSON; what they return is compared and never
+shown.
 
 `sync` makes one read (`gh issue list --label yanf-ref …`), then only the
 writes needed:
@@ -24,7 +28,9 @@ remote URL itself never reaches an issue, a label, the log or an error.
 
 `comment` writes text a person or agent wrote: one comment on the artifact's
 issue, or with a key one comment per key, found again by a hidden marker on its
-first line. The text has passed `common.outgoing_body` (size, credentials)
+first line. A marker counts only on a comment written by the account `gh` is
+authenticated as, compared by id (`_account_id`, the first call); anyone else's
+comment carrying it is left alone and counted in `warnings`. The text has passed `common.outgoing_body` (size, credentials)
 before it gets here; it travels as argv, which `hostcli.run` does not redact.
 
 `post_digest` writes a day's digest the same way: one comment per date on the
@@ -140,7 +146,23 @@ def _managed(label):
 
 
 def _reason(r):
+    """Why a call failed, for an error message. A `hostcli.Completed` is redacted, so its
+    stdout may stand in for an empty stderr; anything else (a `hostcli.Unredacted` from
+    `_gh_raw`) gives its stderr or exit code only, whichever name the caller used."""
+    if not isinstance(r, hostcli.Completed):
+        return _raw_reason(r)
     return (r.stderr.strip() or r.stdout.strip() or f"exit {r.code}")[:500]
+
+
+def _raw_reason(r):
+    """`_reason` for a `_gh_raw` call: the (redacted) stderr or the exit code, never stdout."""
+    return (r.stderr.strip() or f"exit {r.code}")[:500]
+
+
+def ignored_warnings(count):
+    """The `warnings` lines for `count` marker comments written by other accounts: the count
+    only, never their text or authors."""
+    return [f"ignored {count} comment(s) by other accounts carrying this marker"] if count else []
 
 
 class GitHubTracker:
@@ -157,6 +179,17 @@ class GitHubTracker:
 
     def _gh(self, *args):
         return hostcli.run(["gh", *args], cwd=self.repo.root)
+
+    def _gh_raw(self, *args):
+        """`_gh` for a reply that is parsed: stdout comes back as `gh` printed it, unredacted
+        (`hostcli.run_for_parse`), so text in it can't break the JSON.
+
+        Only `_comments` and `_account_id` call this. What they read from stdout is compared,
+        never shown: nothing from it goes into a result, an error, the log or stderr, except
+        a comment's id (an int) and its URL (through `hostcli.redact`). Error text is built
+        with `_raw_reason`, from the redacted stderr.
+        """
+        return hostcli.run_for_parse(["gh", *args], cwd=self.repo.root)
 
     def _gh_ok(self, what, *args):
         r = self._gh(*args)
@@ -522,16 +555,20 @@ class GitHubTracker:
 
         `body_md` has already passed `common.outgoing_body`. Without `key` every call adds
         a comment. With it, the comment's first line is the hidden marker
-        `<!-- yanf-note:<key> -->`, and a comment already carrying that marker (by any
-        author) is edited instead.
+        `<!-- yanf-note:<key> -->`, and a comment already carrying that marker, written by
+        the account `gh` is authenticated as, is edited instead. That account is read first
+        (`_account_id`), before any comment call; without `key` it isn't read. `warnings`
+        counts the marker comments by other accounts, which are left alone.
         """
         number = self._issue_number(art)  # before any call: `not-synced` runs nothing
         remote = self.remote()
         if key is None:
-            action, url = "created", self._add_comment(remote, number, body_md)
+            action, url, ignored = "created", self._add_comment(remote, number, body_md), 0
         else:
-            action, url = self._upsert_marked(remote, number, NOTE_MARKER.format(key=key), body_md)
-        return {"ref": art.ref, "tracker": self.name, "tracker_ref": str(number), "action": action, "url": url}
+            account = self._account_id(remote)
+            action, url, ignored = self._upsert_marked(remote, number, NOTE_MARKER.format(key=key), body_md, account)
+        return {"ref": art.ref, "tracker": self.name, "tracker_ref": str(number), "action": action, "url": url,
+                "warnings": ignored_warnings(ignored)}
 
     def _issue_number(self, art):
         key = art.meta.get("tracker_ref")
@@ -549,21 +586,53 @@ class GitHubTracker:
         host = [] if remote.host == "github.com" else ["--hostname", remote.host]
         return f"repos/{remote.owner}/{remote.name}", host
 
+    def _account_id(self, remote):
+        """The id of the account `gh` is authenticated as on the remote's host: one
+        `gh api user` call. A marker comment is ours only when its author has this id (a
+        login changes on a rename; the id doesn't).
+
+        `auth`, `unreachable` and `rate-limited` come from `hostcli`. Any other failure, or
+        a reply without an integer `id`, is `gh-failed`: a GitHub App installation token
+        (Actions' `GITHUB_TOKEN`) gets a 403 here and isn't supported. Callers run this
+        before any write, so a failure posts and creates nothing.
+        """
+        _, host = self._api(remote)
+        r = self._gh_raw("api", "user", *host)
+        if not r.ok:
+            raise YanfFail("gh couldn't read the account it is authenticated as, so nothing was posted (yanf "
+                           "edits only that account's own comments; a GitHub App installation token, such as "
+                           f"Actions' GITHUB_TOKEN, can't read it and isn't supported): {_raw_reason(r)}",
+                           code="gh-failed")
+        try:
+            data = json.loads(r.stdout or "null")
+        except ValueError:
+            data = None
+        account = data.get("id") if isinstance(data, dict) else None
+        if type(account) is not int:  # a bool is an int in Python
+            raise YanfFail("gh didn't return the id of the account it is authenticated as, so nothing was posted",
+                           code="gh-failed")
+        return account
+
     def _missing_issue(self, r, remote, number):
         if "HTTP 404" in f"{r.stderr}\n{r.stdout}":
             raise YanfFail(f"issue #{number} isn't in {remote.path} (deleted or transferred?); nothing was "
                            f"posted and no issue was created in its place", code="not-found")
 
     def _comments(self, remote, number):
-        """The issue's comments, oldest first. Refuses past MAX_COMMENTS; any failure raises."""
+        """The issue's comments, oldest first. Refuses past MAX_COMMENTS; any failure raises.
+
+        Parsed from unredacted output (`_gh_raw`): the bodies are other people's text and may
+        hold anything. They are for comparing a first line with a marker, and nothing else:
+        never put one in a result, an error, the log or stderr.
+        """
         api, host = self._api(remote)
         out, total = [], 0
         for page in range(1, MAX_COMMENTS // COMMENTS_PAGE + 2):
-            r = self._gh("api", f"{api}/issues/{number}/comments?per_page={COMMENTS_PAGE}&page={page}", *host)
+            r = self._gh_raw("api", f"{api}/issues/{number}/comments?per_page={COMMENTS_PAGE}&page={page}", *host)
             if not r.ok:
                 self._missing_issue(r, remote, number)
                 raise YanfFail(f"gh couldn't read the comments on issue #{number}, so nothing was posted: "
-                               f"{_reason(r)}", code="gh-failed")
+                               f"{_raw_reason(r)}", code="gh-failed")
             try:
                 items = json.loads(r.stdout or "null")
             except ValueError:
@@ -599,26 +668,42 @@ class GitHubTracker:
             raise YanfFail(f"gh couldn't comment on issue #{number}: {_reason(r)}", code="gh-failed")
         return self._comment_url(r)
 
-    def _upsert_marked(self, remote, number, marker, body):
-        """Keep one comment per marker on issue `number`: `(action, url)`.
+    def _upsert_marked(self, remote, number, marker, body, account_id):
+        """Keep one comment per marker on issue `number`: `(action, url, ignored)`.
 
-        The comment is `marker`, a newline, then `body`. The first comment, by any author,
-        whose first line (stripped) is the marker is edited (`updated`); with none, one is
-        added (`created`). If the read fails, nothing is written, so a retry can't add a
-        second comment.
+        The comment is `marker`, a newline, then `body`. A comment is ours when its first
+        line (stripped) is the marker and its author's `user.id` is the int `account_id`
+        (`_account_id`). The first of ours is edited (`updated`); with none, one is added
+        (`created`). A marker comment by anyone else (another id, no `user`, no id) is never
+        edited and never a reason to fail: `ignored` counts every one of them, those listed
+        after ours too. If the read fails, nothing is written, so a retry can't add a second
+        comment.
+
+        The listed comments come from unredacted output (`_comments`). Only two values leave
+        this function: the comment's id (an int, into the edit's path) and, when the edit's
+        reply carries no URL, the listed `html_url`, through `hostcli.redact`.
         """
         api, host = self._api(remote)
         text = f"{marker}\n{body}"
+        ours, ignored = None, 0
         for c in self._comments(remote, number):
             first = str(c.get("body") or "").split("\n", 1)[0].strip()
-            if first != marker or not isinstance(c.get("id"), int):
+            if first != marker:
                 continue
-            r = self._gh("api", f"{api}/issues/comments/{c['id']}", *host, "--method", "PATCH", "-f", f"body={text}")
-            if not r.ok:
-                raise YanfFail(f"gh couldn't edit the comment on issue #{number}: {_reason(r)}", code="gh-failed")
-            listed = c.get("html_url")
-            return "updated", self._comment_url(r) or (listed if isinstance(listed, str) else None)
-        return "created", self._add_comment(remote, number, text)
+            user = c.get("user")
+            author = user.get("id") if isinstance(user, dict) else None
+            if type(author) is not int or author != account_id:  # a bool is an int in Python
+                ignored += 1
+            elif ours is None and type(c.get("id")) is int:
+                ours = c
+        if ours is None:
+            return "created", self._add_comment(remote, number, text), ignored
+        r = self._gh("api", f"{api}/issues/comments/{ours['id']}", *host, "--method", "PATCH", "-f", f"body={text}")
+        if not r.ok:
+            raise YanfFail(f"gh couldn't edit the comment on issue #{number}: {_reason(r)}", code="gh-failed")
+        listed = ours.get("html_url")
+        listed = hostcli.redact(listed) if isinstance(listed, str) and listed else None
+        return "updated", self._comment_url(r) or listed, ignored
 
     # -- the digest issue ----------------------------------------------------------------
 
@@ -628,9 +713,13 @@ class GitHubTracker:
         `body_md` has already passed `common.outgoing_body`. With no open digest issue one
         is created, labelled and pinned (`issue_created`); closed ones are never reused. With
         several open, the lowest number is used. The comment's first line is the hidden
-        marker `<!-- yanf-digest:<date> -->`; a comment already carrying it is edited.
+        marker `<!-- yanf-digest:<date> -->`; a comment already carrying it, written by the
+        account `gh` is authenticated as, is edited. That account is read first
+        (`_account_id`), so when it can't be read no issue, label or pin is created.
+        `warnings` counts the marker comments by other accounts, which are left alone.
         """
         remote = self.remote()
+        account = self._account_id(remote)  # before any other call
         warnings = []
         numbers = self._digest_issues(remote)
         created = not numbers
@@ -642,7 +731,8 @@ class GitHubTracker:
                 others = ", ".join(f"#{n}" for n in numbers[1:])
                 warnings.append(f"{len(numbers)} open issues are labelled `{DIGEST_LABEL}`; using #{number}, the "
                                 f"lowest (close or unlabel {others})")
-        action, url = self._upsert_marked(remote, number, DIGEST_MARKER.format(date=date), body_md)
+        action, url, ignored = self._upsert_marked(remote, number, DIGEST_MARKER.format(date=date), body_md, account)
+        warnings += ignored_warnings(ignored)
         return {"tracker": self.name, "date": date, "action": action, "issue": number, "url": url,
                 "issue_created": created, "warnings": warnings}
 

@@ -13,12 +13,15 @@ import json
 from unittest import mock
 
 import helpers  # noqa: F401  (every test module imports it: it installs the subprocess guard)
-from fake_github import GitHubTest
+from fake_github import GitHubTest, redactable_texts
 from helpers import ProjectTest
 from yanf import cli, hostcli
 from yanf.trackers import github
 
 API = "repos/o/r"
+ACCOUNT_CALL = ["api", "user"]  # T-058: the first call of a keyed comment
+ME = 7  # the id the fake answers `gh api user` with
+IGNORED = "ignored {} comment(s) by other accounts carrying this marker"
 ISSUE = 7
 TAIL = "a1B2c3D4e5F6g7H8"
 PR_URL = "https://github.com/o/r/pull/5"
@@ -187,8 +190,10 @@ class CreateTest(CommentCase):
         host = ["--hostname", "ghe.example.com"]
         text = marker("k") + "\n"
         self.assertEqual(self.calls(), [
+            [*ACCOUNT_CALL, *host],
             [*self.page_call(1), *host],
             ["api", f"{API}/issues/{ISSUE}/comments", *host, "--method", "POST", "-f", f"body={text}one"],
+            [*ACCOUNT_CALL, *host],
             [*self.page_call(1), *host],
             ["api", f"{API}/issues/comments/7001", *host, "--method", "PATCH", "-f", f"body={text}two"],
         ])
@@ -198,49 +203,57 @@ class CreateTest(CommentCase):
 class KeyTest(CommentCase):
     def test_the_same_key_twice_leaves_one_comment_holding_the_second_body(self):
         first = self.commented("first diagnosis", "--key", "stuck-2026-12-08")
-        self.assertEqual(self.calls(), [self.page_call(1), self.add_call(marker("stuck-2026-12-08") + "\nfirst diagnosis")])
+        self.assertEqual(self.calls(), [ACCOUNT_CALL, self.page_call(1),
+                                        self.add_call(marker("stuck-2026-12-08") + "\nfirst diagnosis")])
         self.assertEqual((first["action"], first["url"]), ("created", self.gh.comment_url(ISSUE, 7001)))
 
         self.gh.serve_comments(ISSUE)
         self.mark()
         second = self.commented("second diagnosis", "--key", "stuck-2026-12-08")
-        self.assertEqual(self.calls(), [self.page_call(1),
+        self.assertEqual(self.calls(), [ACCOUNT_CALL, self.page_call(1),
                                         self.edit_call(7001, marker("stuck-2026-12-08") + "\nsecond diagnosis")])
         self.assertEqual((second["action"], second["url"]), ("updated", self.gh.comment_url(ISSUE, 7001)))
         self.assertEqual(self.bodies(), [marker("stuck-2026-12-08") + "\nsecond diagnosis"])
 
-    def test_another_authors_comment_carrying_the_marker_is_the_one_edited(self):
-        theirs = {"id": 900, "body": marker("stuck") + "\r\nwritten by someone else", "author": "octocat"}
+    def test_another_accounts_comment_carrying_the_marker_is_left_alone_and_counted(self):
+        theirs = {"id": 900, "body": marker("stuck") + "\r\nwritten by someone else", "author": "octocat",
+                  "author_id": 9}
         self.gh.serve_comments(ISSUE, extra=[{"id": 899, "body": "unrelated"}, theirs])
         data = self.commented("ours now", "--key", "stuck")
-        self.assertEqual(self.calls(), [self.page_call(1), self.edit_call(900, marker("stuck") + "\nours now")])
-        self.assertEqual((data["action"], data["url"]), ("updated", self.gh.comment_url(ISSUE, 900)))
-        self.assertEqual(self.bodies(), [])  # nothing was added
+        self.assertEqual(self.calls(), [ACCOUNT_CALL, self.page_call(1),
+                                        self.add_call(marker("stuck") + "\nours now")])
+        self.assertFalse([c for c in self.calls() if "PATCH" in c])
+        self.assertEqual((data["action"], data["url"]), ("created", self.gh.comment_url(ISSUE, 7001)))
+        self.assertEqual(data["warnings"], [IGNORED.format(1)])
+        self.assertEqual(self.bodies(), [marker("stuck") + "\nours now"])  # ours was added beside theirs
 
     def test_the_first_comment_with_the_marker_is_edited_when_several_carry_it(self):
-        extra = [{"id": 902, "body": marker("k") + "\nlater"}, {"id": 901, "body": "  " + marker("k") + "  \nearlier"}]
+        extra = [{"id": 902, "body": marker("k") + "\nlater", "author_id": ME},
+                 {"id": 901, "body": "  " + marker("k") + "  \nearlier", "author_id": ME}]
         self.gh.serve_comments(ISSUE, extra=extra)
         self.commented("new", "--key", "k")
         self.assertEqual(self.writes(), [self.edit_call(901, marker("k") + "\nnew")])
 
     def test_only_a_first_line_that_is_exactly_the_marker_counts(self):
-        extra = [{"id": 901, "body": "see below\n" + marker("stuck")},  # not the first line
-                 {"id": 902, "body": marker("stuck-2") + "\nanother key"},
-                 {"id": 903, "body": marker("stuck") + " and more\nnot the whole line"},
-                 {"id": 904, "body": ""}, {"id": 905, "body": None}]
+        extra = [{"id": 901, "body": "see below\n" + marker("stuck"), "author_id": ME},  # not the first line
+                 {"id": 902, "body": marker("stuck-2") + "\nanother key", "author_id": ME},
+                 {"id": 903, "body": marker("stuck") + " and more\nnot the whole line", "author_id": ME},
+                 {"id": 904, "body": "", "author_id": ME}, {"id": 905, "body": None, "author_id": ME}]
         self.gh.serve_comments(ISSUE, extra=extra)
         data = self.commented("ours", "--key", "stuck")
         self.assertEqual(self.writes(), [self.add_call(marker("stuck") + "\nours")])
         self.assertEqual(data["action"], "created")
 
     def test_the_marker_is_found_on_a_later_page(self):
-        self.gh.serve_comments(ISSUE, extra=[{"id": 2150, "body": marker("k") + "\nold"}])
+        self.gh.serve_comments(ISSUE, extra=[{"id": 2150, "body": marker("k") + "\nold", "author_id": ME}])
         filler = [{"id": 2000 + i, "body": f"comment {i}"} for i in range(100)]
-        last = [{"id": 2150, "body": marker("k") + "\nold", "html_url": self.gh.comment_url(ISSUE, 2150)}]
+        last = [{"id": 2150, "body": marker("k") + "\nold", "html_url": self.gh.comment_url(ISSUE, 2150),
+                 "user": {"login": self.gh.login, "id": ME}}]
         self.hosts.script("gh", self.page_call(1), stdout=json.dumps(filler))
         self.hosts.script("gh", self.page_call(2), stdout=json.dumps(last))
         data = self.commented("new", "--key", "k")
-        self.assertEqual(self.calls(), [self.page_call(1), self.page_call(2), self.edit_call(2150, marker("k") + "\nnew")])
+        self.assertEqual(self.calls(), [ACCOUNT_CALL, self.page_call(1), self.page_call(2),
+                                        self.edit_call(2150, marker("k") + "\nnew")])
         self.assertEqual(data["action"], "updated")
 
     def test_a_key_of_64_allowed_characters_is_accepted(self):
@@ -356,7 +369,7 @@ class FailureTest(CommentCase):
         res = self.fails("tracker", "comment", "T-001", "--body-file", self.body_file("stuck"), "--key", "stuck",
                          error="not-found")
         self.assertIn(f"#{ISSUE}", res["errors"][0]["message"])
-        self.assertEqual(self.calls(), [self.page_call(1)])
+        self.assertEqual(self.calls(), [ACCOUNT_CALL, self.page_call(1)])
         self.assertEqual(self.gh.issues(), {})
         self.assertEqual(self.bodies(), [])
 
@@ -373,7 +386,7 @@ class FailureTest(CommentCase):
         self.fails("tracker", "comment", "T-001", "--body-file", self.body_file("stuck"), "--key", "stuck",
                    error="rate-limited")
         self.assertEqual(self.clock.sleeps, [2, 4, 8])
-        self.assertEqual(self.calls(), [self.page_call(1)] * 4)
+        self.assertEqual(self.calls(), [ACCOUNT_CALL, *([self.page_call(1)] * 4)])
 
     def test_a_rate_limited_add_is_retried_then_fails(self):
         self.gh.script_comment_adds(ISSUE, [{"code": 1, "stderr": "HTTP 429: API rate limit exceeded\n"}] * 4)
@@ -394,12 +407,12 @@ class FailureTest(CommentCase):
         res = self.fails("tracker", "comment", "T-001", "--body-file", self.body_file("stuck"), "--key", "stuck",
                          error="too-many-comments")
         self.assertIn("500", res["errors"][0]["message"])
-        self.assertEqual(self.calls(), [self.page_call(k) for k in range(1, 7)])
+        self.assertEqual(self.calls(), [ACCOUNT_CALL, *(self.page_call(k) for k in range(1, 7))])
 
     def test_exactly_500_comments_are_read_and_the_comment_is_added(self):
         self.assertEqual(self.pages(500), 6)
         data = self.commented("stuck", "--key", "stuck")
-        self.assertEqual(self.calls(), [*(self.page_call(k) for k in range(1, 7)),
+        self.assertEqual(self.calls(), [ACCOUNT_CALL, *(self.page_call(k) for k in range(1, 7)),
                                         self.add_call(marker("stuck") + "\nstuck")])
         self.assertEqual(data["action"], "created")
 
@@ -407,7 +420,7 @@ class FailureTest(CommentCase):
         self.gh.fail_comments(ISSUE, "HTTP 500: Server Error\n")
         self.fails("tracker", "comment", "T-001", "--body-file", self.body_file("stuck"), "--key", "stuck",
                    error="gh-failed")
-        self.assertEqual(self.calls(), [self.page_call(1)])
+        self.assertEqual(self.calls(), [ACCOUNT_CALL, self.page_call(1)])
 
     def test_a_read_that_is_not_a_list_exits_1_and_adds_nothing(self):
         # issue 8's pages aren't scripted, so GitHubTest's catch-all `gh api` answers "4242"
@@ -420,7 +433,7 @@ class FailureTest(CommentCase):
                 self.mark()
                 self.fails("tracker", "comment", "T-002", "--body-file", self.body_file("stuck"), "--key", "stuck",
                            error="gh-failed")
-                self.assertEqual(self.calls(), [self.page_call(1, n=8)])
+                self.assertEqual(self.calls(), [ACCOUNT_CALL, self.page_call(1, n=8)])
 
     def test_a_failed_edit_exits_1_and_does_not_add_instead(self):
         self.commented("first", "--key", "stuck")
@@ -429,7 +442,8 @@ class FailureTest(CommentCase):
         self.mark()
         self.fails("tracker", "comment", "T-001", "--body-file", self.body_file("second"), "--key", "stuck",
                    error="gh-failed")
-        self.assertEqual(self.calls(), [self.page_call(1), self.edit_call(7001, marker("stuck") + "\nsecond")])
+        self.assertEqual(self.calls(), [ACCOUNT_CALL, self.page_call(1),
+                                        self.edit_call(7001, marker("stuck") + "\nsecond")])
         self.assertEqual(self.bodies(), [marker("stuck") + "\nfirst"])
 
     def test_unauthenticated_gh_is_auth_and_changes_no_local_file(self):
@@ -441,7 +455,7 @@ class FailureTest(CommentCase):
             with self.subTest(args=args):
                 self.fails("tracker", "comment", "T-001", "--body-file", self.body_file("stuck"), *args, error="auth")
         self.assertEqual(self.state(), before)
-        self.assertEqual(self.calls(), [self.add_call("stuck"), self.page_call(1)])
+        self.assertEqual(self.calls(), [self.add_call("stuck"), ACCOUNT_CALL, self.page_call(1)])
         self.assertEqual(self.bodies(), [])
 
     def test_jira_is_not_implemented(self):
@@ -457,6 +471,228 @@ class FailureTest(CommentCase):
                 self.fails("tracker", *argv, code=2, error="usage")
         self.assertEqual(self.calls(), [])
         self.assertEqual(self.meta("T-001")["tracker_ref"], str(ISSUE))
+
+
+class OwnCommentTest(CommentCase):
+    """T-058 (PRD pm-hardening R1): a marker counts only on a comment written by the account
+    `gh` is authenticated as (id 7 in the fake); a stranger's extra has author id 9."""
+
+    def keyed(self, extra, text="new", key="k"):
+        self.gh.serve_comments(ISSUE, extra=extra)
+        self.mark()
+        return self.commented(text, "--key", key)
+
+    def test_the_accounts_own_marker_comment_is_edited(self):
+        data = self.keyed([{"id": 900, "body": marker("k") + "\nold", "author_id": ME}])
+        self.assertEqual(self.calls(), [ACCOUNT_CALL, self.page_call(1), self.edit_call(900, marker("k") + "\nnew")])
+        self.assertEqual(data, {"ref": "T-001", "tracker": "github", "tracker_ref": str(ISSUE), "action": "updated",
+                                "url": self.gh.comment_url(ISSUE, 900), "warnings": []})
+
+    def test_others_marker_comments_before_and_after_ours_are_all_counted(self):
+        data = self.keyed([{"id": 901, "body": marker("k") + "\ntheirs"},
+                           {"id": 902, "body": marker("k") + "\nours", "author_id": ME},
+                           {"id": 903, "body": marker("k") + "\ntheirs too", "author": "octocat", "author_id": 11},
+                           {"id": 904, "body": marker("other") + "\nanother key"}, {"id": 905, "body": "no marker"}])
+        self.assertEqual(self.writes(), [self.edit_call(902, marker("k") + "\nnew")])
+        self.assertEqual((data["action"], data["warnings"]), ("updated", [IGNORED.format(2)]))
+
+    def test_a_comment_by_the_account_under_an_earlier_login_is_still_edited(self):
+        data = self.keyed([{"id": 900, "body": marker("k") + "\nold", "author": "name-before-the-rename",
+                            "author_id": ME}])
+        self.assertEqual(self.writes(), [self.edit_call(900, marker("k") + "\nnew")])
+        self.assertEqual((data["action"], data["warnings"]), ("updated", []))
+
+    def test_the_accounts_login_on_another_id_is_not_ours(self):
+        data = self.keyed([{"id": 900, "body": marker("k") + "\nold", "author": self.gh.login, "author_id": 9}])
+        self.assertEqual(self.writes(), [self.add_call(marker("k") + "\nnew")])
+        self.assertEqual((data["action"], data["warnings"]), ("created", [IGNORED.format(1)]))
+
+    def test_a_marker_comment_without_an_integer_author_id_is_never_ours(self):
+        users = (None, "yanf-test", {}, {"login": "yanf-test"}, {"id": None}, {"id": "7"}, {"id": 7.0}, {"id": True},
+                 {"id": [7]}, [7])
+        items = [{"id": 900 + i, "body": marker("k") + "\nold", "user": user} for i, user in enumerate(users)]
+        items.append({"id": 950, "body": marker("k") + "\nno user key"})
+        self.hosts.script("gh", self.page_call(1), stdout=json.dumps(items))
+        data = self.commented("new", "--key", "k")
+        self.assertEqual(self.calls(), [ACCOUNT_CALL, self.page_call(1), self.add_call(marker("k") + "\nnew")])
+        self.assertEqual((data["action"], data["warnings"]), ("created", [IGNORED.format(len(users) + 1)]))
+
+    def test_a_boolean_author_id_does_not_match_account_1(self):
+        self.gh.serve_account(id=1)
+        items = [{"id": 900, "body": marker("k") + "\nold", "user": {"login": "x", "id": True}},
+                 {"id": 901, "body": marker("k") + "\nmine", "user": {"login": "y", "id": 1}}]
+        self.hosts.script("gh", self.page_call(1), stdout=json.dumps(items))
+        data = self.commented("new", "--key", "k")
+        self.assertEqual(self.writes(), [self.edit_call(901, marker("k") + "\nnew")])
+        self.assertEqual((data["action"], data["warnings"]), ("updated", [IGNORED.format(1)]))
+
+    def test_without_a_key_the_account_is_not_read(self):
+        self.gh.fail_account("gh: Resource not accessible by integration (HTTP 403)\n")
+        data = self.commented("a note")
+        self.assertEqual(self.calls(), [self.add_call("a note")])
+        self.assertEqual((data["action"], data["warnings"]), ("created", []))
+
+    def test_the_warning_follows_the_body_checks_and_neither_output_names_the_ignored_comments(self):
+        theirs = [{"id": 900 + i, "body": f"{marker('k')}\nSTRANGERWORDS {i}", "author": "octocat-the-stranger",
+                   "author_id": 4000 + i} for i in range(2)]
+        body = "Verify failed.\nreviewer:principal-reviewer@yanf-sdlc asked for a test\n"
+        path = self.body_file(body)
+        for as_json in (True, False):
+            with self.subTest(json=as_json):
+                self.gh.serve_comments(ISSUE, extra=theirs)
+                code, text = self.raw("tracker", "comment", "T-001", "--body-file", path, "--key", "k",
+                                      as_json=as_json)
+                self.assertEqual(code, 0, text)
+                for hidden in ("STRANGERWORDS", "octocat", "4000", "4001"):
+                    self.assertNotIn(hidden, text)
+                if as_json:
+                    self.assertEqual(json.loads(text)["data"]["warnings"],
+                                     ["line 2: redacted a credential-shaped value", IGNORED.format(2)])
+                else:
+                    self.assertIn("  ! line 2: redacted a credential-shaped value\n  ! " + IGNORED.format(2), text)
+        log = (self.tmp / ".yanf/log.jsonl").read_text()
+        for hidden in ("STRANGERWORDS", "octocat", "4000"):
+            self.assertNotIn(hidden, log)
+
+    def stranger_rows(self):
+        """(name, the comment another account wrote, what must never be shown)"""
+        return [(name, f"STRANGERWORDS {text}", ("STRANGERWORDS", *text.split("\n")))
+                for name, text in redactable_texts().items()]
+
+    def test_a_strangers_comment_holding_redactable_text_does_not_stop_the_edit(self):
+        for i, (name, theirs, hidden) in enumerate(self.stranger_rows()):
+            with self.subTest(name):
+                self.gh.serve_comments(ISSUE, extra=[{"id": 100 + i, "body": theirs},
+                                                     {"id": 900, "body": marker("k") + "\nold", "author_id": ME}])
+                self.mark()
+                code, text = self.raw("tracker", "comment", "T-001", "--body-file", self.body_file("new"),
+                                      "--key", "k")
+                self.assertEqual(code, 0, text)
+                self.assertEqual(json.loads(text)["data"]["action"], "updated")
+                self.assertEqual(self.writes(), [self.edit_call(900, marker("k") + "\nnew")])
+                for part in hidden:
+                    self.assertNotIn(part, text)
+                    self.assertNotIn(part, (self.tmp / ".yanf/log.jsonl").read_text())
+
+    def test_strangers_marker_comments_holding_redactable_text_are_counted_and_never_shown(self):
+        rows = self.stranger_rows()
+        extra = [{"id": 100 + i, "body": f"{marker('k')}\n{theirs}"} for i, (_, theirs, _) in enumerate(rows)]
+        extra.append({"id": 900, "body": marker("k") + "\nold", "author_id": ME})
+        self.gh.serve_comments(ISSUE, extra=extra)
+        code, text = self.raw("tracker", "comment", "T-001", "--body-file", self.body_file("new"), "--key", "k",
+                              as_json=False)
+        self.assertEqual(code, 0, text)
+        self.assertIn("comment updated", text)
+        self.assertIn("  ! " + IGNORED.format(len(rows)), text)
+        self.assertEqual(self.writes(), [self.edit_call(900, marker("k") + "\nnew")])
+        log = (self.tmp / ".yanf/log.jsonl").read_text()
+        for _, _, hidden in rows:
+            for part in hidden:
+                self.assertNotIn(part, text)
+                self.assertNotIn(part, log)
+
+    def test_a_listed_url_is_redacted_before_it_reaches_the_result(self):
+        # the edit's reply carries no URL, so the result falls back to the one in the (raw) list
+        token = "ghp_" + TAIL
+        items = [{"id": 900, "body": marker("k") + "\nold", "user": {"login": "x", "id": ME},
+                  "html_url": f"https://github.com/o/r/issues/7?token={token}#issuecomment-900"}]
+        self.hosts.script("gh", self.page_call(1), stdout=json.dumps(items))
+        self.hosts.script("gh", ["api", f"{API}/issues/comments/900"], stdout="{}")
+        code, text = self.raw("tracker", "comment", "T-001", "--body-file", self.body_file("new"), "--key", "k")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(json.loads(text)["data"]["url"],
+                         "https://github.com/o/r/issues/7?token=[redacted]#issuecomment-900")
+        self.assertNotIn(token, text)
+
+
+class AccountTest(CommentCase):
+    """T-058: the account read is the first call of a keyed comment; when it fails nothing is posted."""
+
+    def keyed_fails(self, error):
+        res = self.fails("tracker", "comment", "T-001", "--body-file", self.body_file("stuck"), "--key", "stuck",
+                         error=error)
+        self.assertEqual(self.bodies(), [])
+        self.assertNotIn("tracker-comment", (self.tmp / ".yanf/log.jsonl").read_text())
+        return res["errors"][0]["message"]
+
+    def test_an_auth_failure_is_auth_and_no_other_call_is_made(self):
+        self.gh.fail_account("gh: Bad credentials (HTTP 401)\n")
+        self.keyed_fails("auth")
+        self.assertEqual(self.calls(), [ACCOUNT_CALL])
+
+    def test_a_rate_limit_is_retried_then_fails_and_posts_nothing(self):
+        self.gh.fail_account("HTTP 429: API rate limit exceeded\n")
+        self.keyed_fails("rate-limited")
+        self.assertEqual(self.clock.sleeps, [2, 4, 8])
+        self.assertEqual(self.calls(), [ACCOUNT_CALL] * 4)
+
+    def test_an_unreachable_host_is_unreachable_and_posts_nothing(self):
+        self.gh.fail_account("error connecting to api.github.com: dial tcp: lookup api.github.com: no such host\n")
+        self.keyed_fails("unreachable")
+        self.assertEqual(self.calls(), [ACCOUNT_CALL])
+
+    def test_a_403_for_an_installation_token_is_gh_failed_and_posts_nothing(self):
+        self.hosts.script("gh", ACCOUNT_CALL, stdout='{"message": "STDOUTWORDS"}', code=1,
+                          stderr="gh: Resource not accessible by integration (HTTP 403)\n")
+        message = self.keyed_fails("gh-failed")
+        self.assertEqual(self.calls(), [ACCOUNT_CALL])
+        self.assertIn("Resource not accessible by integration", message)
+        self.assertIn("nothing was posted", message)
+        self.assertIn("installation token", message)
+        self.assertNotIn("STDOUTWORDS", message)
+
+    def test_a_reply_without_an_integer_id_is_gh_failed_and_makes_no_comment_call(self):
+        for reply in ("{}", '{"login": "x"}', '{"id": "7"}', '{"id": true}', '{"id": 7.5}', '{"id": null}',
+                      "not json STDOUTWORDS", "[7]", "7", ""):
+            with self.subTest(reply):
+                self.gh.serve_account(reply=reply)
+                self.mark()
+                message = self.keyed_fails("gh-failed")
+                self.assertEqual(self.calls(), [ACCOUNT_CALL])
+                self.assertIn("nothing was posted", message)
+                self.assertNotIn("STDOUTWORDS", message)
+
+    def keyed_output(self, as_json):
+        code, text = self.raw("tracker", "comment", "T-001", "--body-file", self.body_file("stuck"), "--key",
+                              "stuck", as_json=as_json)
+        self.assertEqual(code, 1, text)
+        return text
+
+    def test_a_failed_read_with_nothing_on_stderr_never_shows_its_stdout(self):
+        # the tracker's `_reason` falls back to stdout for an empty stderr; these two reads' stdout is raw
+        sentinel = "STDOUT" + "SENTINEL"
+        for name, call, reply in (("the account", ACCOUNT_CALL, f'{{"message": "{sentinel}"}}'),
+                                  ("the comment list", self.page_call(1), f'[{{"body": "{sentinel}"}}]')):
+            self.gh.serve_account()
+            self.hosts.script("gh", call, stdout=reply, stderr="", code=1)
+            for as_json in (True, False):
+                with self.subTest(name, json=as_json):
+                    text = self.keyed_output(as_json)
+                    self.assertNotIn(sentinel, text)
+                    self.assertIn("exit 1", text)
+                    if as_json:
+                        self.assertEqual(json.loads(text)["errors"][0]["code"], "gh-failed")
+        self.assertEqual(self.bodies(), [])
+        self.assertNotIn(sentinel, (self.tmp / ".yanf/log.jsonl").read_text())
+
+    def test_reason_leaves_stdout_out_of_anything_but_a_redacted_result(self):
+        self.assertEqual(github._reason(hostcli.Completed(1, "shown\n", "")), "shown")
+        self.assertEqual(github._reason(hostcli.Completed(1, "out", "err\n")), "err")
+        self.assertEqual(github._reason(hostcli.Completed(3, "", "")), "exit 3")
+        self.assertEqual(github._reason(hostcli.Unredacted(1, "never shown", "")), "exit 1")
+        self.assertEqual(github._reason(hostcli.Unredacted(1, "never shown", "err\n")), "err")
+        # anything that isn't a `Completed` is treated as raw
+        self.assertEqual(github._reason(mock.Mock(code=2, stdout="never shown", stderr="")), "exit 2")
+
+    def test_an_error_on_the_comment_read_never_carries_its_stdout(self):
+        for stderr, shown in (("HTTP 500: Server Error\n", "HTTP 500"), ("", "exit 1")):
+            with self.subTest(shown):
+                self.hosts.script("gh", self.page_call(1), stdout='[{"body": "STDOUTWORDS"}]', stderr=stderr, code=1)
+                self.mark()
+                message = self.keyed_fails("gh-failed")
+                self.assertEqual(self.calls(), [ACCOUNT_CALL, self.page_call(1)])
+                self.assertIn(shown, message)
+                self.assertNotIn("STDOUTWORDS", message)
 
 
 class MarkdownTest(ProjectTest):

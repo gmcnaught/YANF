@@ -6,7 +6,9 @@ This is the one place yanf runs a host CLI. It:
   then fails with code `rate-limited`;
 - maps authentication failures to `auth` and connection or DNS errors to
   `unreachable`, with the CLI's reason;
-- redacts tokens and URL credentials from everything it returns or raises;
+- redacts tokens and URL credentials from everything it returns or raises
+  (one exception: `run_for_parse` returns stdout as printed, for parsing only;
+  see its rule);
 - guards the only push yanf makes itself. Claude Code's hooks don't see it, so
   `push` refuses anything but the task's own branch to origin (from that
   branch, or from a named commit sha), never forced.
@@ -37,6 +39,23 @@ _MAX_REASON = 1000
 
 class Completed(NamedTuple):
     """A finished call: exit code and redacted output."""
+
+    code: int
+    stdout: str
+    stderr: str
+
+    @property
+    def ok(self):
+        return self.code == 0
+
+
+class Unredacted(NamedTuple):
+    """A finished `run_for_parse` call: exit code, stdout **as the host printed it** and
+    redacted stderr.
+
+    A type of its own, so code that builds a message from a `Completed` (whose stdout is
+    safe to show) can tell this one apart and leave its stdout out.
+    """
 
     code: int
     stdout: str
@@ -229,10 +248,40 @@ def run(argv, cwd=None, clock=None):
     return Completed(p.returncode, redact(p.stdout or ""), redact(p.stderr or ""))
 
 
-def _run_raw(argv, cwd, clock):
+def run_for_parse(argv, cwd=None, clock=None):
+    """Run a host CLI whose reply the caller parses: `Unredacted(code, stdout, stderr)`
+    with stdout **as the host printed it** and stderr redacted.
+
+    `run` redacts stdout, and redacting inside JSON can break it: one comment on a
+    public issue holding `Authorization: Digest x` or `?token=x"` made the whole
+    comment list unreadable. This reads the same way `run` does (the same retries,
+    and the same `no-cli`, `rate-limited`, `auth` and `unreachable` errors, with
+    redacted text) and leaves stdout alone.
+
+    The rule for callers: the raw stdout is for parsing and comparing only. Nothing
+    from it may go into a Result, an error message, the audit log or stderr, except
+    a value the caller has checked and passed through `redact` (an id, a URL). Build
+    error text from the returned stderr, never from stdout. The errors raised here
+    follow the same rule: their reason is the redacted stderr or the exit code,
+    never stdout.
+
+    Two calls use it, both in `trackers/github.py`: the comment-list read and the
+    `gh api user` read. Every other call uses `run`.
+    """
+    p = _run_raw(argv, cwd, clock, reason=_stderr_reason)
+    return Unredacted(p.returncode, p.stdout or "", redact(p.stderr or ""))
+
+
+def _stderr_reason(p):
+    """`_reason` without the fall-back to stdout, for a call whose stdout is never shown."""
+    return redact((p.stderr or "").strip() or f"exit {p.returncode}")[:_MAX_REASON]
+
+
+def _run_raw(argv, cwd, clock, reason=_reason):
     """`run` without redacting the output. Internal: callers compare the raw
     text and must never put it in a result or an error (raised errors are
-    still redacted)."""
+    still redacted). `reason` builds a raised error's text from the finished
+    process; the default is `run`'s."""
     argv = [str(a) for a in argv]
     if not argv:
         raise YanfError("hostcli.run needs a command", code="usage")
@@ -246,13 +295,13 @@ def _run_raw(argv, cwd, clock):
         if kind != "rate-limited":
             break
         if delay is None:
-            raise YanfFail(f"{name} is rate limited; gave up after {len(BACKOFF)} retries: {_reason(p)}",
+            raise YanfFail(f"{name} is rate limited; gave up after {len(BACKOFF)} retries: {reason(p)}",
                            code="rate-limited")
         clock.sleep(delay)
     if kind == "auth":
-        raise YanfFail(f"{name} is not authenticated: {_reason(p)}", code="auth")
+        raise YanfFail(f"{name} is not authenticated: {reason(p)}", code="auth")
     if kind == "unreachable":
-        raise YanfFail(f"{name} can't reach the host: {_reason(p)}", code="unreachable")
+        raise YanfFail(f"{name} can't reach the host: {reason(p)}", code="unreachable")
     return p
 
 
