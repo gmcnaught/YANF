@@ -1,11 +1,13 @@
 ---
 name: variants-contracts
 title: "Contracts: edge tests that outlive rewrites, required at medium risk and above"
-status: in-review
+status: approved
 created: 2026-12-08T17:34:28Z
-updated: 2026-12-08T18:33:43Z
-approved_by:
-approved_at:
+updated: 2026-12-08T19:40:57Z
+approved_by: Grant McNaught
+approved_at: 2026-12-08T19:40:57Z
+approved_via: chat
+approved_quote: approve all 13 PRDs
 ---
 
 # PRD: Contracts: edge tests that outlive rewrites, required at medium risk and above

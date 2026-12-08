@@ -1,11 +1,13 @@
 ---
 name: variants-decisions
 title: "Variants and decisions: build two designs of a contested task, compare on evidence, a person picks"
-status: in-review
+status: approved
 created: 2026-12-08T17:44:31Z
-updated: 2026-12-08T18:33:43Z
-approved_by:
-approved_at:
+updated: 2026-12-08T19:40:58Z
+approved_by: Grant McNaught
+approved_at: 2026-12-08T19:40:58Z
+approved_via: chat
+approved_quote: approve all 13 PRDs
 ---
 
 # PRD: Variants and decisions: build two designs of a contested task, compare on evidence, a person picks

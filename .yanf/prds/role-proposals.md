@@ -1,11 +1,13 @@
 ---
 name: role-proposals
 title: "Role proposals: the PM loop proposes a role or overlay from a cluster of findings"
-status: in-review
+status: approved
 created: 2026-12-08T17:34:28Z
-updated: 2026-12-08T18:33:43Z
-approved_by:
-approved_at:
+updated: 2026-12-08T19:40:59Z
+approved_by: Grant McNaught
+approved_at: 2026-12-08T19:40:59Z
+approved_via: chat
+approved_quote: approve all 13 PRDs
 ---
 
 # PRD: Role proposals: the PM loop proposes a role or overlay from a cluster of findings

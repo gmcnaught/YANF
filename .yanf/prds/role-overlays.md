@@ -1,11 +1,13 @@
 ---
 name: role-overlays
 title: "Role overlays: adapt a default role without forking it (yanf roles build)"
-status: in-review
+status: approved
 created: 2026-12-08T17:50:41Z
-updated: 2026-12-08T17:54:01Z
-approved_by:
-approved_at:
+updated: 2026-12-08T19:40:49Z
+approved_by: Grant McNaught
+approved_at: 2026-12-08T19:40:49Z
+approved_via: chat
+approved_quote: approve all 13 PRDs
 ---
 
 # PRD: Role overlays: adapt a default role without forking it (yanf roles build)

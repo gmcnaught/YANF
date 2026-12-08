@@ -1,11 +1,13 @@
 ---
 name: profiles-maintenance
 title: "Maintenance profile: approved low-risk bugs go to a pull request without a prompt"
-status: in-review
+status: approved
 created: 2026-12-08T17:34:27Z
-updated: 2026-12-08T18:33:43Z
-approved_by:
-approved_at:
+updated: 2026-12-08T19:40:54Z
+approved_by: Grant McNaught
+approved_at: 2026-12-08T19:40:54Z
+approved_via: chat
+approved_quote: approve all 13 PRDs
 ---
 
 # PRD: Maintenance profile: approved low-risk bugs go to a pull request without a prompt

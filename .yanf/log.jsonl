@@ -755,3 +755,16 @@
 {"ts": "2026-12-08T18:33:43Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/variants-contracts", "frm": "draft", "to": "in-review", "why": null}
 {"ts": "2026-12-08T18:33:43Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/variants-decisions", "frm": "draft", "to": "in-review", "why": null}
 {"ts": "2026-12-08T18:33:43Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/role-proposals", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-08T19:40:45Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/pm-proposals", "by": "Grant McNaught", "via": "chat", "quote": "approve all 13 PRDs"}
+{"ts": "2026-12-08T19:40:47Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/profiles", "by": "Grant McNaught", "via": "chat", "quote": "approve all 13 PRDs"}
+{"ts": "2026-12-08T19:40:48Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/extend-role-overlays", "by": "Grant McNaught", "via": "chat", "quote": "approve all 13 PRDs"}
+{"ts": "2026-12-08T19:40:49Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/role-overlays", "by": "Grant McNaught", "via": "chat", "quote": "approve all 13 PRDs"}
+{"ts": "2026-12-08T19:40:51Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/watch-stage", "by": "Grant McNaught", "via": "chat", "quote": "approve all 13 PRDs"}
+{"ts": "2026-12-08T19:40:52Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/learnings-tune", "by": "Grant McNaught", "via": "chat", "quote": "approve all 13 PRDs"}
+{"ts": "2026-12-08T19:40:53Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/pm-schedule", "by": "Grant McNaught", "via": "chat", "quote": "approve all 13 PRDs"}
+{"ts": "2026-12-08T19:40:54Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/profiles-maintenance", "by": "Grant McNaught", "via": "chat", "quote": "approve all 13 PRDs"}
+{"ts": "2026-12-08T19:40:55Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/discovery-profile", "by": "Grant McNaught", "via": "chat", "quote": "approve all 13 PRDs"}
+{"ts": "2026-12-08T19:40:56Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/fixture-compare", "by": "Grant McNaught", "via": "chat", "quote": "approve all 13 PRDs"}
+{"ts": "2026-12-08T19:40:57Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/variants-contracts", "by": "Grant McNaught", "via": "chat", "quote": "approve all 13 PRDs"}
+{"ts": "2026-12-08T19:40:58Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/variants-decisions", "by": "Grant McNaught", "via": "chat", "quote": "approve all 13 PRDs"}
+{"ts": "2026-12-08T19:40:59Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/role-proposals", "by": "Grant McNaught", "via": "chat", "quote": "approve all 13 PRDs"}

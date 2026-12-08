@@ -1,11 +1,13 @@
 ---
 name: discovery-profile
 title: "Discovery profile: prototype first, then write the PRD from what was learned"
-status: in-review
+status: approved
 created: 2026-12-08T17:34:28Z
-updated: 2026-12-08T17:52:55Z
-approved_by:
-approved_at:
+updated: 2026-12-08T19:40:55Z
+approved_by: Grant McNaught
+approved_at: 2026-12-08T19:40:55Z
+approved_via: chat
+approved_quote: approve all 13 PRDs
 ---
 
 # PRD: Discovery profile: prototype first, then write the PRD from what was learned

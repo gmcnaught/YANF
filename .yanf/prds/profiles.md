@@ -1,11 +1,13 @@
 ---
 name: profiles
 title: "Profiles: named overrides of stages and bindings in yanf.toml, selected per run"
-status: in-review
+status: approved
 created: 2026-12-08T17:49:45Z
-updated: 2026-12-08T17:53:36Z
-approved_by:
-approved_at:
+updated: 2026-12-08T19:40:47Z
+approved_by: Grant McNaught
+approved_at: 2026-12-08T19:40:47Z
+approved_via: chat
+approved_quote: approve all 13 PRDs
 ---
 
 # PRD: Profiles: named overrides of stages and bindings in yanf.toml, selected per run

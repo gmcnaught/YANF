@@ -1,11 +1,13 @@
 ---
 name: watch-stage
 title: "Watch stage: follow a merged task's CI on main and report main's health"
-status: in-review
+status: approved
 created: 2026-12-08T17:34:27Z
-updated: 2026-12-08T18:33:43Z
-approved_by:
-approved_at:
+updated: 2026-12-08T19:40:51Z
+approved_by: Grant McNaught
+approved_at: 2026-12-08T19:40:51Z
+approved_via: chat
+approved_quote: approve all 13 PRDs
 ---
 
 # PRD: Watch stage: follow a merged task's CI on main and report main's health

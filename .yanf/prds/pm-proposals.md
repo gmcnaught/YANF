@@ -1,11 +1,13 @@
 ---
 name: pm-proposals
 title: "PM loop: read the tracker back (tracker pull) and raise proposals a person accepts"
-status: in-review
+status: approved
 created: 2026-12-08T17:34:27Z
-updated: 2026-12-08T17:50:24Z
-approved_by:
-approved_at:
+updated: 2026-12-08T19:40:45Z
+approved_by: Grant McNaught
+approved_at: 2026-12-08T19:40:45Z
+approved_via: chat
+approved_quote: approve all 13 PRDs
 ---
 
 # PRD: PM loop: read the tracker back (tracker pull) and raise proposals a person accepts
