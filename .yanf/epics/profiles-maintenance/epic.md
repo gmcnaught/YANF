@@ -5,7 +5,7 @@ prd: profiles-maintenance
 status: open
 created: 2026-12-08T20:41:43Z
 updated: 2026-12-08T20:41:43Z
-tracker_ref:
+tracker_ref: "94"
 ---
 
 # Epic: Maintenance profile: approved low-risk bugs go to a pull request without a prompt

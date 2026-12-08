@@ -5,7 +5,7 @@ prd: pm-schedule
 status: open
 created: 2026-12-08T20:33:11Z
 updated: 2026-12-08T20:33:11Z
-tracker_ref:
+tracker_ref: "79"
 ---
 
 # Epic: PM loop on a schedule: enforced command allowlist and an unattended daily digest

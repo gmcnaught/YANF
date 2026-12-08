@@ -5,7 +5,7 @@ prd: pm-proposals
 status: open
 created: 2026-12-08T19:46:32Z
 updated: 2026-12-08T19:46:32Z
-tracker_ref:
+tracker_ref: "70"
 ---
 
 # Epic: PM loop: read the tracker back (tracker pull) and raise proposals a person accepts

@@ -5,7 +5,7 @@ prd: fixture-compare
 status: open
 created: 2026-12-08T21:00:15Z
 updated: 2026-12-08T21:00:15Z
-tracker_ref:
+tracker_ref: "52"
 ---
 
 # Epic: Fixture repos: run two bindings of a stage side by side and compare the outputs

@@ -5,7 +5,7 @@ prd: discovery-profile
 status: open
 created: 2026-12-08T20:53:21Z
 updated: 2026-12-08T20:53:21Z
-tracker_ref:
+tracker_ref: "35"
 ---
 
 # Epic: Discovery profile: prototype first, then write the PRD from what was learned

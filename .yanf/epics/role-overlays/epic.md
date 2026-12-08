@@ -5,7 +5,7 @@ prd: role-overlays
 status: open
 created: 2026-12-08T20:06:31Z
 updated: 2026-12-08T20:06:31Z
-tracker_ref:
+tracker_ref: "102"
 ---
 
 # Epic: Role overlays: adapt a default role without forking it

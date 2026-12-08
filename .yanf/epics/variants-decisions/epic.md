@@ -5,7 +5,7 @@ prd: variants-decisions
 status: open
 created: 2026-12-08T21:24:08Z
 updated: 2026-12-08T21:24:08Z
-tracker_ref:
+tracker_ref: "130"
 ---
 
 # Epic: Variants and decisions: build two designs of a contested task, compare on evidence, a person picks

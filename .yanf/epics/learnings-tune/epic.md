@@ -5,7 +5,7 @@ prd: learnings-tune
 status: open
 created: 2026-12-08T20:22:49Z
 updated: 2026-12-08T20:22:49Z
-tracker_ref:
+tracker_ref: "61"
 ---
 
 # Epic: Learnings: review feedback that stays with the project, and yanf tune to prune stale rules

@@ -5,7 +5,7 @@ prd: extend-role-overlays
 status: open
 created: 2026-12-08T20:00:32Z
 updated: 2026-12-08T20:00:32Z
-tracker_ref:
+tracker_ref: "45"
 ---
 
 # Epic: Add verify steps with [[extend]], checked by the engine

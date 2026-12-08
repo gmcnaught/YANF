@@ -5,7 +5,7 @@ prd: variants-contracts
 status: open
 created: 2026-12-08T21:10:40Z
 updated: 2026-12-08T21:10:40Z
-tracker_ref:
+tracker_ref: "120"
 ---
 
 # Epic: Contracts: edge tests that outlive rewrites, required at medium risk and above
