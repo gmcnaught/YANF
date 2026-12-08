@@ -1,5 +1,6 @@
 """hostcli: running gh, glab and git with backoff, redaction and a push guard."""
 
+import ast
 import os
 import subprocess
 import unittest
@@ -704,19 +705,130 @@ class RunForParseTest(unittest.TestCase):
             hostcli.run_for_parse([], clock=FailingClock())
         self.assertEqual(cm.exception.exit_code, 2)
 
-    def test_only_the_comment_list_and_the_account_read_use_it(self):
-        # a new caller is a new place unredacted host output could leak from: change this
-        # test with the harness engineer's review, not around it
-        engine = Path(hostcli.__file__).parent
-        uses = {str(p.relative_to(engine)): p.read_text(encoding="utf-8").count("run_for_parse(")
-                for p in engine.rglob("*.py")}
-        self.assertEqual({k: n for k, n in uses.items() if n},
-                         {"hostcli.py": 1, "trackers/github.py": 1})  # its definition; `_gh_raw`
-        tracker = (engine / "trackers/github.py").read_text(encoding="utf-8")
-        calls = [line.strip() for line in tracker.splitlines() if "self._gh_raw(" in line]
-        self.assertEqual(len(calls), 2, calls)
-        self.assertTrue(calls[0].startswith('r = self._gh_raw("api", "user"'), calls)
-        self.assertIn("/comments?per_page=", calls[1])
+    def test_it_returns_its_own_type_not_completed(self):
+        self.hosts.script("gh", ["api"], stdout=self.LISTED)
+        r = self.parse("api", "x")
+        self.assertIsInstance(r, hostcli.Unredacted)
+        self.assertNotIsInstance(r, hostcli.Completed)
+        self.assertIsInstance(hostcli.run(["gh", "api", "x"], clock=self.clock), hostcli.Completed)
+
+
+RAW_NAMES = ("run_for_parse", "_gh_raw", "_run_raw")  # every way to host output that isn't redacted
+LIB = Path(hostcli.__file__).parent.parent  # plugins/yanf/lib
+# (file, the function it is in, name) -> uses. Each is a direct call: `name(…)` or `x.name(…)`.
+RAW_CALLS = {
+    ("yanf/hostcli.py", "run", "_run_raw"): 1,
+    ("yanf/hostcli.py", "run_for_parse", "_run_raw"): 1,
+    ("yanf/hostcli.py", "_remote_urls", "_run_raw"): 1,  # the push guard's URL comparison
+    ("yanf/trackers/github.py", "GitHubTracker._gh_raw", "run_for_parse"): 1,
+    ("yanf/trackers/github.py", "GitHubTracker._account_id", "_gh_raw"): 1,
+    ("yanf/trackers/github.py", "GitHubTracker._comments", "_gh_raw"): 1,
+}
+RAW_DEFS = {("yanf/hostcli.py", "run_for_parse"), ("yanf/hostcli.py", "_run_raw"),
+            ("yanf/trackers/github.py", "GitHubTracker._gh_raw")}
+
+
+def raw_uses(sources):
+    """Where `{path: source}` reaches unredacted host output: `(calls, defs, problems)`.
+
+    `calls` counts direct calls of a RAW_NAMES name by `(path, enclosing function, name)` and
+    `defs` is where one is defined. `problems` is every other mention, each a way around the
+    count: an import of the name (aliased or not), the name read without being called (`raw =
+    self._gh_raw`), assigned or deleted, or the bare name as a string (`getattr(x, "_gh_raw")`).
+    """
+    calls, defs, problems = {}, set(), []
+
+    def visit(path, node, scope, called):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            inner = (*scope, node.name)
+            if node.name in RAW_NAMES:
+                defs.add((path, ".".join(inner)))
+            for child in ast.iter_child_nodes(node):
+                visit(path, child, inner, False)
+            return
+        where = ".".join(scope) or "<module>"
+        name = None
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                if alias.name.split(".")[-1] in RAW_NAMES or alias.asname in RAW_NAMES:
+                    problems.append(f"{path}: {where} imports {alias.name}")
+        elif isinstance(node, ast.Name):
+            name = node.id
+        elif isinstance(node, ast.Attribute):
+            name = node.attr
+        elif isinstance(node, ast.arg):
+            name = node.arg
+        elif isinstance(node, ast.keyword):
+            name = node.arg
+        elif isinstance(node, ast.Constant) and node.value in RAW_NAMES:
+            problems.append(f"{path}: {where} names {node.value} in a string")
+        if name in RAW_NAMES:
+            if called and isinstance(node.ctx, ast.Load):
+                calls[(path, where, name)] = calls.get((path, where, name), 0) + 1
+            else:
+                problems.append(f"{path}: {where} uses {name} without calling it directly")
+        for child in ast.iter_child_nodes(node):
+            visit(path, child, scope, isinstance(node, ast.Call) and child is node.func)
+
+    for path, source in sorted(sources.items()):
+        visit(path, ast.parse(source, filename=path), (), False)
+    return calls, defs, problems
+
+
+class RawCallersTest(unittest.TestCase):
+    """T-058: unredacted host output is read in a fixed set of places. A new one is a new
+    place another person's text, or a credential in it, could leak from: change RAW_CALLS
+    with the harness engineer's review, not around it."""
+
+    def test_the_engine_reaches_unredacted_output_only_where_listed(self):
+        sources = {p.relative_to(LIB).as_posix(): p.read_text(encoding="utf-8") for p in LIB.rglob("*.py")}
+        self.assertIn("yanf/trackers/github.py", sources)
+        calls, defs, problems = raw_uses(sources)
+        self.assertEqual(problems, [])
+        self.assertEqual(defs, RAW_DEFS)
+        self.assertEqual(calls, RAW_CALLS)
+
+    def test_the_two_tracker_reads_are_the_account_and_the_comment_list(self):
+        tree = ast.parse((LIB / "yanf/trackers/github.py").read_text(encoding="utf-8"))
+        args = {}
+        for fn in ast.walk(tree):
+            if isinstance(fn, ast.FunctionDef) and fn.name in ("_account_id", "_comments"):
+                for node in ast.walk(fn):
+                    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                            and node.func.attr == "_gh_raw":
+                        args.setdefault(fn.name, []).append(ast.unparse(ast.Tuple(node.args[:2])))
+        self.assertEqual(args["_account_id"], ["('api', 'user')"])
+        self.assertEqual(len(args["_comments"]), 1)
+        self.assertRegex(args["_comments"][0], r"^\('api', f'\{api\}/issues/\{number\}/comments\?per_page=")
+
+    def found(self, path, source):
+        """What the scan reports for the real engine with `source` added to `path`'s text."""
+        sources = {p.relative_to(LIB).as_posix(): p.read_text(encoding="utf-8") for p in LIB.rglob("*.py")}
+        sources[path] = sources[path] + "\n" + source
+        calls, defs, problems = raw_uses(sources)
+        return problems, calls != RAW_CALLS or defs != RAW_DEFS
+
+    def test_every_way_around_the_list_is_caught(self):
+        tracker, cli = "yanf/trackers/github.py", "yanf/cli.py"
+        for name, path, source, problem in (
+            ("an aliased import", tracker, "from .hostcli import run_for_parse as _rp\n", True),
+            ("an import under its own name", cli, "from .hostcli import run_for_parse\n", True),
+            ("an alias of the bound method", tracker, "def f(self):\n    raw = self._gh_raw\n    return raw('api')\n",
+             True),
+            ("a call from another module", cli, "def f(tr):\n    return tr._gh_raw('api', 'x')\n", False),
+            ("a new _run_raw caller", tracker, "def f():\n    return hostcli._run_raw(['gh'], None, None)\n", False),
+            ("a second call in an allowed function", tracker,
+             "class GitHubTracker(GitHubTracker):\n    def _comments(self):\n        return self._gh_raw('api')\n",
+             False),
+            ("getattr by name", cli, "def f(tr):\n    return getattr(tr, '_gh_raw')('api')\n", True),
+            ("passed as an argument", cli, "def f(tr, g):\n    return g(tr._gh_raw)\n", True),
+            ("a second definition", cli, "def run_for_parse(argv):\n    return argv\n", False),
+            ("rebinding the name", cli, "def f(tr, g):\n    tr._gh_raw = g\n", True),
+        ):
+            with self.subTest(name):
+                problems, differs = self.found(path, source)
+                self.assertEqual(bool(problems), problem, problems)
+                self.assertTrue(problems or differs)
 
 
 class DoublesTest(unittest.TestCase):
