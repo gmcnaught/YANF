@@ -292,7 +292,7 @@ from cron, CI or a terminal.
 | `yanf advance <ref> <status>` | Change an artifact's status; enforces allowed transitions; logs it |
 | `yanf gate check <ref>` / `gate approve <ref>` | Gate state; **approve is human-only** (see §8) |
 | `yanf deps <epic>` | Dependency order and parallel groups for an epic's tasks |
-| `yanf tracker preflight / sync / record` | Tracker adapter operations (§7). `pull` and `comment` are planned for the PM loop (§9.1) |
+| `yanf tracker preflight / sync / record / comment` | Tracker adapter operations (§7). `pull` is planned for the PM loop (§9.1) |
 | `yanf forge preflight / status / open / restack` | The code host (§7): pull request state and CI, opening a task's pull request, restacking after a merge. No merge command |
 | `yanf report standup / digest` | Material for the PM loop |
 | `yanf proposal new / accept / reject` | Record a proposed change to plan, priority or scope; **accept and reject are human-only** and apply or discard it through scripts |
@@ -448,7 +448,7 @@ class Tracker(Protocol):
     def record(self, art, key, replace=False) -> dict: ...     # save a tracker key on an epic or task
     def create_epic(self, epic) -> Ref: ...
     def create_task(self, task, parent: Ref) -> Ref: ...
-    def comment(self, ref: Ref, body_md: str) -> None: ...
+    def comment(self, art, body_md: str, key=None) -> dict: ... # ref, tracker, tracker_ref, action (and url)
     def transition(self, ref: Ref, status: str) -> None: ...   # canonical YANF status
     def get(self, ref: Ref) -> Issue: ...
     def is_approved(self, ref: Ref) -> Approval: ...           # who approved, when
@@ -461,8 +461,8 @@ after the item is created, so an interrupted sync keeps what it made.
 
 | Adapter | How it talks to the tracker |
 |---|---|
-| `markdown` | No-op: the local files are the record |
-| `github` (M3) | `gh` CLI, through `hostcli` (rate-limit retries after 2, 4 and 8 seconds; auth and network failures mapped to `auth` and `unreachable`; tokens and URL credentials redacted). One issue per epic and task, task issues linked to their epic as sub-issues (or listed in the epic's body when GitHub refuses), status and risk as `yanf:<status>` and `risk:<tier>` labels, closed when done, discarded or archived. Bodies carry the title, status, risk and a link; artifact text only with `[tracker] sync_bodies = true`, since issues are often wider-shared than the repository. `preflight` warns when the repository is public |
+| `markdown` | No-op: the local files are the record. `comment` appends to the artifact's `updates/<ref>/log.md` |
+| `github` (M3) | `gh` CLI, through `hostcli` (rate-limit retries after 2, 4 and 8 seconds; auth and network failures mapped to `auth` and `unreachable`; tokens and URL credentials redacted). One issue per epic and task, task issues linked to their epic as sub-issues (or listed in the epic's body when GitHub refuses), status and risk as `yanf:<status>` and `risk:<tier>` labels, closed when done, discarded or archived. Bodies carry the title, status, risk and a link; artifact text only with `[tracker] sync_bodies = true`, since issues are often wider-shared than the repository. `preflight` warns when the repository is public. `comment` is implemented (`yanf tracker comment`): it adds a comment to the artifact's issue, or with a key keeps one comment per key, found again by a hidden marker (`<!-- yanf-note:<key> -->`) on its first line and edited in place. The body is guarded: before any call it is checked for size and for credentials (`common.outgoing_body`, `hostcli.check_body`); a token, a URL with userinfo or a token query parameter refuses the comment, naming line numbers only, and the two looser patterns are sent redacted with a warning |
 | `jira` | **Deferred by the owner; not in M3's release.** `tracker = "jira"` exits 2 with `not-implemented`. The design stands: **ccpm-jira's approach**, through the Atlassian MCP connector. The script prints the operations as JSON (a `yanf-ref` search, then create, comment and transition, with ADF bodies already built), the agent performs them through MCP, then `yanf tracker record` saves the resulting keys |
 | `jira-rest` (optional) | Jira REST with an API token from the environment, for runs with no agent at all (CI, cron). Same operations, applied directly. Reserved; a later PRD |
 

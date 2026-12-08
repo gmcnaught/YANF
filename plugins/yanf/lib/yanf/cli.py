@@ -6,6 +6,7 @@ otherwise. Exit codes: 0 ok, 1 expected failure, 2 usage/environment error.
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -611,6 +612,10 @@ def cmd_hook(args):
 def cmd_tracker(args):
     repo = _repo(args)
     tr = get_tracker(repo)
+    if args.action == "comment":
+        return _tracker_comment(repo, tr, args)
+    if args.body_file is not None or args.note_key is not None:
+        raise YanfError(f"yanf tracker {args.action} takes no --body-file or --key", code="usage")
     if args.action != "record" and (args.ref is not None or args.key is not None):
         raise YanfError(f"yanf tracker {args.action} takes no ref or key", code="usage")
     if args.action == "preflight":
@@ -640,6 +645,45 @@ def cmd_tracker(args):
         return "\n".join(out + [f"  ! {w}" for w in res["warnings"]])
 
     return Result(data=res, next=nxt, render=render)
+
+
+COMMENT_USAGE = "usage: yanf tracker comment <ref> --body-file <path|-> [--key <key>]"
+NOTE_KEY = re.compile(r"[A-Za-z0-9._-]{1,64}")
+
+
+def _read_body(path):
+    """The text of `--body-file`: a file, or standard input for `-`. Unreadable is exit 2."""
+    try:
+        if path == "-":
+            return sys.stdin.read()
+        return Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as e:
+        why = e.strerror if isinstance(e, OSError) and e.strerror else "it isn't UTF-8 text"
+        shown = "standard input" if path == "-" else "the body file"  # not the path or its contents
+        raise YanfError(f"can't read {shown}: {why}", code="usage") from None
+
+
+def _tracker_comment(repo, tr, args):
+    """`yanf tracker comment`: everything is checked, the body last, before the tracker does anything."""
+    if args.ref is None or args.body_file is None or args.key is not None or args.replace:
+        raise YanfError(COMMENT_USAGE, code="usage")
+    key = args.note_key
+    if key is not None and not NOTE_KEY.fullmatch(key):
+        raise YanfError("--key must match [A-Za-z0-9._-]{1,64}: letters, digits, dot, underscore and hyphen",
+                        code="usage")
+    art = repo.get(normalize_ref(args.ref))
+    if art.type not in ("epic", "task"):
+        raise YanfFail(f"{art.ref} is a {art.type}; only epics and tasks take tracker comments",
+                       code="bad-type", ref=art.ref)
+    body, warnings = tracker_common.outgoing_body(_read_body(args.body_file))
+    res = {**tr.comment(art, body, key=key), "warnings": warnings}
+    log.record(repo.config, "tracker-comment", ref=art.ref, tracker=tr.name, action=res["action"], key=key)
+
+    def render(r):
+        out = [f"{res['ref']}: comment {res['action']}" + (f" ({res['url']})" if res.get("url") else "")]
+        return "\n".join(out + [f"  ! {w}" for w in warnings])
+
+    return Result(data=res, render=render)
 
 
 def cmd_forge(args):
@@ -807,10 +851,13 @@ def build_parser():
     s.add_argument("event", choices=["pre-tool-use", "subagent-stop"])
 
     s = sub.add_parser("tracker", parents=[common], help="tracker adapter operations")
-    s.add_argument("action", choices=["preflight", "sync", "record"])
-    s.add_argument("ref", nargs="?", help="record: the epic or task (T-001, epic/name)")
+    s.add_argument("action", choices=["preflight", "sync", "record", "comment"])
+    s.add_argument("ref", nargs="?", help="record, comment: the epic or task (T-001, epic/name)")
     s.add_argument("key", nargs="?", help="record: the tracker's key for it (PROJ-12, an issue number)")
     s.add_argument("--replace", action="store_true", help="record: change a key that is already recorded")
+    s.add_argument("--body-file", dest="body_file", help="comment: the file holding the text; - reads standard input")
+    s.add_argument("--key", dest="note_key", metavar="KEY",
+                   help="comment: keep one comment per key, replacing the last one posted with it ([A-Za-z0-9._-]{1,64})")
 
     s = sub.add_parser("forge", parents=[common], help="code host: preflight, pull request status, open, restack")
     s.add_argument("action", choices=["preflight", "status", "open", "restack"])
