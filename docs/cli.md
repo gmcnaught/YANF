@@ -130,8 +130,28 @@ make the same transitions by hand (`done` removes the worktree).
 where `yanf.toml` lives, holds the lifecycle state. Run `yanf` from inside a
 worktree and it reads and writes the control checkout's state; `yanf check`
 runs against the worktree's code, using the control checkout's `[feedback]`,
-so a branch can't change the checks it's judged by. When a task is done or discarded, its
-worktree is removed if it has no uncommitted changes. The branch is kept.
+so a branch can't change the checks it's judged by.
+
+When a task is done or discarded, its worktree is removed with a plain
+`git worktree remove`, never a forced one. No branch or other ref is deleted.
+The worktree is kept when:
+
+- its path, or `.yanf/worktrees` itself, is a symlink;
+- it isn't a worktree of this repository registered at that path (a plain
+  directory, a separate clone), or it is on another branch or a detached HEAD;
+- another worktree or repository is inside it, ignored directories included:
+  a `.git` file or directory below the top, or a bare repository;
+- it has uncommitted changes or untracked files, whatever
+  `status.showUntrackedFiles` says, or git can't say whether it has;
+- the command was run from inside it. Remove it from the project root with
+  `git -c status.showUntrackedFiles=all worktree remove <path>`; without the
+  `-c`, git deletes untracked files when `status.showUntrackedFiles` is `no`.
+
+`yanf advance` says why in its side effects. `yanf forge restack` keeps the
+worktree for the same reasons but doesn't print the reason. The task's status
+changes either way. Ordinary ignored files, such as a build
+directory, don't keep a worktree. If git itself refuses the removal (a locked
+worktree, for example), the command fails with `git` after the status is saved.
 
 ## Verify is bound to a commit
 
