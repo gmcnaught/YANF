@@ -841,6 +841,12 @@ section is the design; these parts of it exist:
 - **Run by hand:** a person starts the pass with `/yanf-sdlc:pm-pass`. Its
   digest has the sections NEEDS YOU, MOVED, AT RISK and NEW INTAKE; it lists
   new intake and does not triage it.
+- **Its own role:** the pass runs as the agent `yanf-sdlc:pm-pass`, not the
+  `product-manager` slot. Its tool list is narrower (Read, Grep, Glob, Bash,
+  Write; no Edit, web, skills or agents), and its charter allows five
+  commands and forbids status changes, approvals, triage and edits. Those
+  limits are instructions in this slice: no hook or allowlist enforces them
+  yet (the allowlist below comes with the schedule).
 
 Not built: `yanf tracker pull` (nothing is read back from the tracker),
 proposals (`yanf proposal`, the `yanf-proposal` label), the schedule (cloud
