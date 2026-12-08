@@ -54,7 +54,7 @@ def track_dirs(test):
     def mkdtemp(*args, **kwargs):
         path = real(*args, **kwargs)
         if kwargs.get("prefix", "").startswith("yanf-test-"):
-            made.append(Path(path))
+            made.append(Path(path).resolve())  # as the helpers hold it
         return path
 
     patcher = mock.patch.object(helpers.tempfile, "mkdtemp", side_effect=mkdtemp)
