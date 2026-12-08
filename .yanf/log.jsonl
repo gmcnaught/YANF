@@ -570,3 +570,6 @@
 {"ts": "2026-12-08T00:21:03Z", "actor": "Grant McNaught", "event": "review", "ref": "T-048", "result": "PASS"}
 {"ts": "2026-12-08T00:21:23Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-048", "pr": "https://github.com/gmcnaught/YANF/pull/12", "created": true}
 {"ts": "2026-12-08T00:21:24Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-048", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-08T01:39:48Z", "actor": "Grant McNaught", "event": "new", "ref": "prd/pm-digest", "type": "prd"}
+{"ts": "2026-12-08T01:43:44Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/pm-digest", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-08T01:43:44Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-002", "frm": "triaged", "to": "promoted", "why": "promoted to prd/pm-digest (first M4 slice)"}
