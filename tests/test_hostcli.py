@@ -1007,6 +1007,33 @@ class NewFormatRedactionTest(unittest.TestCase):
         self.assertEqual(json.loads(hostcli.redact(listed)),
                          [{"authorization": "Bearer [redacted]", "private-token": "[redacted]", "id": 1}, {"id": 2}])
 
+    def test_an_unquoted_header_value_takes_an_escape_pair_whole(self):
+        # the value used to end just past a backslash: in JSON that kept the `\` of a `\"` and
+        # left the quote to end the string early
+        begin = rows.pem_header("RSA ")
+        for name, body, want in (
+            ("an escaped quote in the value", 'Authorization: Bearer a"b', "Authorization: Bearer [redacted]"),
+            ("after a replaced pem header, which held the space that ended the value",
+             f'&authorization:>{begin}\t#>"', "&authorization:[redacted]"),
+            ("after a replaced query value, which held the comma that ended it",
+             'Bearer authorization:?secret=,private-token;"', "Bearer authorization:[redacted]"),
+            ("an escaped backslash, then the string ends", "Authorization: abc\\", "Authorization: [redacted]"),
+            ("a value ending the string", "see authorization:abc", "see authorization:[redacted]"),
+        ):
+            for dump in ({"separators": (",", ":")}, {}):
+                with self.subTest(name, **dump):
+                    listed = json.dumps([{"id": 1, "body": body}, {"id": 2, "body": "ours"}], **dump)
+                    self.assertEqual(json.loads(hostcli.redact(listed)),
+                                     [{"id": 1, "body": want}, {"id": 2, "body": "ours"}])
+        for text, want in (
+            ("Authorization: Bearer abc\\\nnext line", "Authorization: Bearer [redacted]\nnext line"),
+            ("Authorization: abc\\,def rest", "Authorization: [redacted] rest"),  # was `[redacted],def rest`
+            ("Authorization: abc\\ def", "Authorization: [redacted] def"),
+            ("Authorization: abc,def", "Authorization: [redacted],def"),  # no backslash: as before
+        ):
+            with self.subTest(text):
+                self.assertEqual(hostcli.redact(text), want)
+
     def test_a_quoted_digest_value_inside_json_still_parses(self):
         for body, want in (
             ("'Authorization': 'Digest abc'", "'Authorization': 'Digest [redacted]'"),
@@ -1100,6 +1127,11 @@ class NewFormatRedactionTest(unittest.TestCase):
             "quoted names with no quoted value": '"authorization":1,' * (n // 18),
             "a quoted value of backslashes": 'authorization: "' + "\\" * n,
             "a quoted bearer value": '"authorization": "bearer ' + "a" * n,
+            # the unquoted header value, which takes escape pairs whole
+            "an unquoted value of backslashes": "authorization: " + "\\" * n,
+            "an unquoted value of escaped quotes": "authorization: " + '\\"' * (n // 2),
+            "an unquoted value of letters and backslashes": "authorization: bearer " + "a\\" * (n // 2),
+            "unquoted values ending in a backslash": "authorization: a\\ " * (n // 18),
             # quoted query values
             "a quoted query value never closed": '?token="' + "a" * n,
             "quoted query values": "?token='a" * (n // 9),

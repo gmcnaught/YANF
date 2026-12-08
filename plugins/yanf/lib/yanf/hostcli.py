@@ -129,7 +129,10 @@ _QUERY_REFUSED = re.compile(r"[?&]" + _QUERY_NAMES + r"=[^&\s#]"
                             r"|[?&]" + _QUERY_NAMES_8 + r"=[\"']?" + _QUERY_VALUE + "{8,}", re.I)
 # Header values stay on their line: [ \t], never \s. The name and the value may each be quoted
 # (`"Authorization": "Bearer x"`, as JSON or a Python dict prints a header); the quotes are kept.
-# With neither quoted, the match is what it always was. The quoted forms are written so that
+# With neither quoted, the match is what it always was, and a little more: a backslash takes the
+# character after it along (`\"`, `\,`), where the value used to end just past the backslash.
+# In a host's JSON that kept the `\` of an escaped quote and cut the `"` loose, which ended the
+# string early; an escape pair is now replaced whole. The quoted forms are written so that
 # replacing the value can't break a host's JSON (`redact` runs over it before it is parsed):
 # - a quoted name needs a quoted value: `{"authorization": {…}}` or `"authorization":null}` is a
 #   JSON key with a value that isn't a string, and is left alone;
@@ -142,7 +145,7 @@ _AUTH_HEADER = re.compile(
     r"\b((?:authorization|private-token|job-token|x-gitlab-token)(?P<nq>[\"'])?[ \t]*:[ \t]*(?P<vq>[\"'])?)"
     r"(?(nq)(?(vq)|(?!)))"
     r"(?:(?P<digest>digest[ \t]+)(?(vq)(?:(?!(?P=vq))[^\r\n\\\"])*|[^\r\n]*)"
-    r"|(?P<scheme>(?:bearer|token|basic)[ \t]+)?(?(vq)(?![}\]:])[^\s\"',;\\]+|[^\s\"',;]+))",
+    r"|(?P<scheme>(?:bearer|token|basic)[ \t]+)?(?(vq)(?![}\]:])[^\s\"',;\\]+|(?:[^\s\"',;\\]|\\\S?)+))",
     re.I)
 
 # Keys of other services. Every repeat below is over one character class and is followed by
