@@ -6,8 +6,10 @@ branch. Running `yanf` inside a worktree reads and writes the control
 checkout's state (see config.find_root).
 """
 
+import os
 import re
 import subprocess
+from pathlib import Path
 
 from .errors import YanfFail
 
@@ -161,12 +163,132 @@ def head_state(path):
     return {"head": head, "branch": branch or None, "clean": clean}
 
 
+def _same(a, b):
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def _registered(root):
+    """This repository's linked worktrees, as [(path, branch)], or None if git can't say.
+
+    `branch` is the full ref (`refs/heads/x`), `""` when HEAD is detached. The first
+    entry `git worktree list` prints is the main checkout and is left out.
+    """
+    try:
+        p = _git(root, "worktree", "list", "--porcelain", check=False)
+    except _GIT_UNAVAILABLE:
+        return None
+    if p.returncode != 0:
+        return None
+    found = []
+    for line in p.stdout.splitlines():
+        if line.startswith("worktree "):
+            found.append([line[len("worktree "):], ""])
+        elif line.startswith("branch ") and found:
+            found[-1][1] = line[len("branch "):]
+    return [tuple(entry) for entry in found[1:]]
+
+
+def _repository_inside(path):
+    """The first directory under `path` that is a worktree or a repository, relative to it, or None.
+
+    A `.git` file or directory anywhere but at the top, or a bare repository (`HEAD`,
+    `objects` and `refs` together). Symlinks aren't followed. Ignored directories are
+    walked too: git's status says nothing about them. Raises OSError when a directory
+    can't be read.
+    """
+    def unreadable(e):
+        raise e
+
+    top = str(path)
+    for dirpath, dirnames, filenames in os.walk(top, onerror=unreadable):
+        if dirpath == top:
+            continue
+        names = {*dirnames, *filenames}
+        if ".git" in names or {"HEAD", "objects", "refs"} <= names:
+            return os.path.relpath(dirpath, top)
+    return None
+
+
+def _caller_inside(path):
+    """True when the directory the command was run from is `path` or under it."""
+    try:
+        here = Path(os.getcwd())
+    except OSError:  # the caller's directory no longer exists
+        return False
+    return any(_same(d, path) for d in (here, *here.parents))
+
+
+def _uncommitted(path):
+    """True when `path` has uncommitted changes or untracked files, None if git can't say.
+
+    Unlike is_clean, the answer doesn't depend on `status.showUntrackedFiles` or on a
+    submodule's `ignore` setting.
+    """
+    try:
+        p = _git(path, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none", check=False)
+    except _GIT_UNAVAILABLE:
+        return None
+    return p.stdout.strip() != "" if p.returncode == 0 else None
+
+
 def remove(config, task):
-    """Remove a task's worktree if it has no uncommitted changes. The branch is kept."""
+    """Remove a task's worktree, unless that could delete work that is nowhere else. The branch is kept.
+
+    Returns a note, or None when there is nothing at the task's path. The directory is
+    kept, with a note saying why, when:
+
+    1. it, or `.yanf/worktrees`, is a symlink;
+    2. it isn't registered with this repository at that path, on the task's branch;
+    3. another worktree or repository is inside it, ignored directories included;
+    4. the command was run from inside it;
+    5. it has uncommitted changes or untracked files, or git can't say whether it has.
+
+    Never forced: when git itself refuses the removal, that is a YanfFail `git`.
+    """
     path = config.worktree_for(task.ref)
+    name = path.name
+    if config.worktrees_dir.is_symlink():
+        return f"kept {name}: {config.worktrees_dir} is a symlink"
+    if path.is_symlink():
+        return f"kept {name}: {path} is a symlink"
     if not path.exists():
         return None
-    if not is_clean(path):
-        return f"kept {path.name}: it has uncommitted changes"
-    _git(config.root, "worktree", "remove", str(path))
-    return f"removed worktree {path.name} (branch {task.meta.get('branch')} kept)"
+
+    registered = _registered(config.root)
+    if registered is None:
+        return f"kept {name}: git couldn't say whether it is a worktree of this repository"
+    mine = [branch for other, branch in registered if _same(other, path)]
+    if not mine:
+        return f"kept {name}: {path} is not a worktree of this repository"
+    branch = task.meta.get("branch")
+    if not branch or mine[0] != f"refs/heads/{branch}":
+        on = mine[0].removeprefix("refs/heads/") if mine[0] else "a detached HEAD"
+        return f"kept {name}: it is on {on}, not on the task's branch {branch}"
+
+    real = Path(os.path.realpath(path))
+    for other, _ in registered:
+        inside = Path(os.path.realpath(other))
+        if inside != real and inside.is_relative_to(real):
+            return f"kept {name}: another worktree is inside it ({inside.relative_to(real)})"
+    try:
+        nested = _repository_inside(path)
+    except OSError as e:
+        return f"kept {name}: couldn't read all of it ({e})"
+    if nested:
+        return f"kept {name}: another worktree or repository is inside it ({nested})"
+
+    if _caller_inside(path):
+        return (f"kept {name}: the command was run from inside it; "
+                f"from the project root, run `git worktree remove {path}`")
+
+    dirty = _uncommitted(path)
+    if dirty is None:
+        return f"kept {name}: git couldn't say whether it has uncommitted changes"
+    if dirty:
+        return f"kept {name}: it has uncommitted changes"
+    # git checks again before it deletes; the setting makes that check count untracked files too.
+    _git(config.root, "-c", "status.showUntrackedFiles=all", "worktree", "remove", str(path))
+    return f"removed worktree {name} (branch {branch} kept)"
