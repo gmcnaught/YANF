@@ -1,12 +1,14 @@
 ---
 name: pm-digest
 title: "PM loop, first slice: tracker comments and a daily digest on GitHub Issues"
-status: in-review
+status: done
 created: 2026-12-08T01:39:48Z
-updated: 2026-12-08T01:43:44Z
-approved_by:
-approved_at:
+updated: 2026-12-08T07:47:02Z
+approved_by: gmcnaught
+approved_at: 2026-12-08T02:31:37Z
 intake: I-002
+approved_via: chat
+approved_quote: approve prd/pm-digest
 ---
 
 # PRD: PM loop, first slice: tracker comments and a daily digest on GitHub Issues

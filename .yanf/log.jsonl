@@ -578,3 +578,75 @@
 {"ts": "2026-12-08T02:29:40Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-050", "frm": "in-pr", "to": "done", "why": null}
 {"ts": "2026-12-08T02:29:40Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/m3-followups", "frm": "in-progress", "to": "done", "why": "rollup from T-050"}
 {"ts": "2026-12-08T02:29:44Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/m3-followups", "frm": "approved", "to": "done", "why": "epic/m3-followups done: PRs 10, 11, 12 merged"}
+{"ts": "2026-12-08T02:31:37Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/pm-digest", "by": "gmcnaught", "via": "chat", "quote": "approve prd/pm-digest"}
+{"ts": "2026-12-08T02:34:08Z", "actor": "Grant McNaught", "event": "new", "ref": "epic/pm-digest", "type": "epic"}
+{"ts": "2026-12-08T02:35:05Z", "actor": "Grant McNaught", "event": "new", "ref": "T-051", "type": "task"}
+{"ts": "2026-12-08T02:35:16Z", "actor": "Grant McNaught", "event": "new", "ref": "T-052", "type": "task"}
+{"ts": "2026-12-08T02:35:16Z", "actor": "Grant McNaught", "event": "new", "ref": "T-053", "type": "task"}
+{"ts": "2026-12-08T02:35:16Z", "actor": "Grant McNaught", "event": "new", "ref": "T-054", "type": "task"}
+{"ts": "2026-12-08T02:35:16Z", "actor": "Grant McNaught", "event": "new", "ref": "T-055", "type": "task"}
+{"ts": "2026-12-08T02:35:21Z", "actor": "Grant McNaught", "event": "new", "ref": "T-056", "type": "task"}
+{"ts": "2026-12-08T02:35:21Z", "actor": "Grant McNaught", "event": "new", "ref": "T-057", "type": "task"}
+{"ts": "2026-12-08T02:35:40Z", "actor": "Grant McNaught", "event": "risk-set", "ref": "T-056", "before": {"impact": "high", "likelihood": "medium", "risk": "high"}, "after": {"impact": "high", "likelihood": "medium", "risk": "high"}, "why": "Impact high: the engine's scope floor puts the glob plugins/yanf-sdlc/skills/pm-pass/** under the plugins/*/agents/** rule (conservative overlap), and it is kept: this skill's must-not list is the only thing limiting what the pass's agent does, and the pass writes to a public tracker. Likelihood medium: a new skill checked by review only; the commands it calls carry their own guards (T-052, T-053)"}
+{"ts": "2026-12-08T02:38:31Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-051", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-08T02:38:31Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/pm-digest", "frm": "open", "to": "in-progress", "why": "rollup from T-051"}
+{"ts": "2026-12-08T02:38:31Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-054", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-08T02:41:51Z", "actor": "Grant McNaught", "event": "risk-set", "ref": "T-055", "before": {"impact": "medium", "likelihood": "low", "risk": "low"}, "after": {"impact": "high", "likelihood": "medium", "risk": "high"}, "why": "Impact high: lifecycle.py is under the high-impact rule (it decides what yanf next offers agents), and the change also reverses one existing sync test. Likelihood medium: two small exclusions, but they change existing behaviour in sync and in yanf next, and a miss makes the conductor loop on about 50 artifacts after T-057; both paths get in-process tests"}
+{"ts": "2026-12-08T02:50:52Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-054", "frm": "in-progress", "to": "blocked", "why": "Built and committed (4714df9); check passes. One criterion can't be met in scope: 'the command starts no subprocess'. Config.__init__ (config.py, out of scope) runs git rev-parse twice for every command. report.digest itself starts none and the test asserts that. Decide: reword the criterion, or add config.py to scope. Also: check took 147s under load average 16; rerun on a quiet machine."}
+{"ts": "2026-12-08T02:55:57Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-051", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T02:56:08Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-054", "frm": "blocked", "to": "in-progress", "why": "criterion reworded to match the PRD; rerunning check on a quiet machine"}
+{"ts": "2026-12-08T02:57:45Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-054", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T02:59:13Z", "actor": "Grant McNaught", "event": "review", "ref": "T-054", "result": "PASS"}
+{"ts": "2026-12-08T02:59:39Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-054", "pr": "https://github.com/gmcnaught/YANF/pull/14", "created": true}
+{"ts": "2026-12-08T02:59:39Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-054", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-08T02:59:41Z", "actor": "Grant McNaught", "event": "review", "ref": "T-051", "result": "PASS"}
+{"ts": "2026-12-08T03:00:06Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-051", "pr": "https://github.com/gmcnaught/YANF/pull/15", "created": true}
+{"ts": "2026-12-08T03:00:07Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-051", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-08T06:21:09Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-052", "by": "gmcnaught", "via": "chat", "quote": "T-052, T-055, T-056 and T-057 approved."}
+{"ts": "2026-12-08T06:21:10Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-055", "by": "gmcnaught", "via": "chat", "quote": "T-052, T-055, T-056 and T-057 approved."}
+{"ts": "2026-12-08T06:21:11Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-056", "by": "gmcnaught", "via": "chat", "quote": "T-052, T-055, T-056 and T-057 approved."}
+{"ts": "2026-12-08T06:21:12Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-057", "by": "gmcnaught", "via": "chat", "quote": "T-052, T-055, T-056 and T-057 approved."}
+{"ts": "2026-12-08T06:21:19Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-051", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-08T06:21:20Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-054", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-08T06:21:20Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-052", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-08T06:33:25Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-052", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T06:36:11Z", "actor": "Grant McNaught", "event": "review", "ref": "T-052", "result": "PASS"}
+{"ts": "2026-12-08T06:36:39Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-052", "pr": "https://github.com/gmcnaught/YANF/pull/16", "created": true}
+{"ts": "2026-12-08T06:36:40Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-052", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-08T06:36:40Z", "actor": "Grant McNaught", "event": "new", "ref": "I-035", "type": "intake"}
+{"ts": "2026-12-08T06:36:41Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-053", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-08T06:41:36Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-052", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-08T06:45:46Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-053", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T06:49:21Z", "actor": "Grant McNaught", "event": "review", "ref": "T-053", "result": "PASS"}
+{"ts": "2026-12-08T06:49:54Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-053", "pr": "https://github.com/gmcnaught/YANF/pull/17", "created": true}
+{"ts": "2026-12-08T06:49:55Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-053", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-08T06:49:55Z", "actor": "Grant McNaught", "event": "new", "ref": "I-036", "type": "intake"}
+{"ts": "2026-12-08T06:49:55Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-055", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-08T06:53:09Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-055", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T06:55:52Z", "actor": "Grant McNaught", "event": "review", "ref": "T-055", "result": "PASS"}
+{"ts": "2026-12-08T06:56:16Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-055", "pr": "https://github.com/gmcnaught/YANF/pull/18", "created": true}
+{"ts": "2026-12-08T06:56:17Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-055", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-08T06:56:17Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-056", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-08T07:01:17Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-056", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T07:03:37Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-056", "frm": "in-verify", "to": "in-progress", "why": "harness review: the dispatched product-manager agent has wider tools and a charter that contradicts the skill's must-not list"}
+{"ts": "2026-12-08T07:06:18Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-056", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T07:08:44Z", "actor": "Grant McNaught", "event": "review", "ref": "T-056", "result": "PASS"}
+{"ts": "2026-12-08T07:09:12Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-053", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-08T07:09:31Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-056", "pr": "https://github.com/gmcnaught/YANF/pull/19", "created": true}
+{"ts": "2026-12-08T07:09:32Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-056", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-08T07:28:10Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-055", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-08T07:28:12Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-056", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-08T07:28:12Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-057", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-08T07:30:04Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-057", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T07:32:57Z", "actor": "Grant McNaught", "event": "review", "ref": "T-057", "result": "PASS"}
+{"ts": "2026-12-08T07:33:21Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-057", "pr": "https://github.com/gmcnaught/YANF/pull/20", "created": true}
+{"ts": "2026-12-08T07:33:21Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-057", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-08T07:43:17Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-057", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-08T07:43:17Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/pm-digest", "frm": "in-progress", "to": "done", "why": "rollup from T-057"}
+{"ts": "2026-12-08T07:44:00Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "epic/m3-trackers-forges", "tracker_ref": "21"}
+{"ts": "2026-12-08T07:44:04Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-005", "tracker_ref": "22"}
+{"ts": "2026-12-08T07:44:05Z", "actor": "Grant McNaught", "event": "tracker-sync", "tracker": "github", "created": [{"ref": "epic/m3-trackers-forges", "tracker_ref": "21"}, {"ref": "T-005", "tracker_ref": "22", "linked": "sub-issue"}]}
+{"ts": "2026-12-08T07:45:59Z", "actor": "Grant McNaught", "event": "report-post", "tracker": "github", "date": "2026-12-08", "action": "created", "issue": 23}
+{"ts": "2026-12-08T07:46:51Z", "actor": "Grant McNaught", "event": "report-post", "tracker": "github", "date": "2026-12-08", "action": "updated", "issue": 23}
+{"ts": "2026-12-08T07:47:02Z", "actor": "Grant McNaught", "event": "new", "ref": "I-037", "type": "intake"}
+{"ts": "2026-12-08T07:47:02Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/pm-digest", "frm": "approved", "to": "done", "why": "owner's check passed on gmcnaught/YANF: sync created issues 21 and 22; pass posted the digest on pinned issue 23; a second pass the same day updated that comment (1 comment)"}

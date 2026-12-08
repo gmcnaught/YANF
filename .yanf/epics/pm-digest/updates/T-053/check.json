@@ -1,0 +1,35 @@
+{
+  "suite": "default",
+  "ran_at": "2026-12-08T06:48:46Z",
+  "ok": true,
+  "total_seconds": 98.4,
+  "budget_seconds": 120,
+  "over_budget": false,
+  "checks": [
+    {
+      "name": "validate",
+      "command": "python3 plugins/yanf/bin/yanf validate",
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 0.16
+    },
+    {
+      "name": "components",
+      "command": "python3 plugins/yanf/bin/yanf components",
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 0.08
+    },
+    {
+      "name": "test",
+      "command": "python3 tests/parallel.py",
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 98.16
+    }
+  ],
+  "cwd": "/Users/gmcnaught/projects/YANF/.yanf/worktrees/T-053",
+  "head": "6d2ecdc5a23822bd8806455c453fd548baeb2579be6e9e7c2785b479374d62d5",
+  "branch": "yanf/pm-digest/T-053",
+  "clean": true
+}
