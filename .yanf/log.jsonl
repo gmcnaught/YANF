@@ -646,3 +646,7 @@
 {"ts": "2026-12-08T07:44:00Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "epic/m3-trackers-forges", "tracker_ref": "21"}
 {"ts": "2026-12-08T07:44:04Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-005", "tracker_ref": "22"}
 {"ts": "2026-12-08T07:44:05Z", "actor": "Grant McNaught", "event": "tracker-sync", "tracker": "github", "created": [{"ref": "epic/m3-trackers-forges", "tracker_ref": "21"}, {"ref": "T-005", "tracker_ref": "22", "linked": "sub-issue"}]}
+{"ts": "2026-12-08T07:45:59Z", "actor": "Grant McNaught", "event": "report-post", "tracker": "github", "date": "2026-12-08", "action": "created", "issue": 23}
+{"ts": "2026-12-08T07:46:51Z", "actor": "Grant McNaught", "event": "report-post", "tracker": "github", "date": "2026-12-08", "action": "updated", "issue": 23}
+{"ts": "2026-12-08T07:47:02Z", "actor": "Grant McNaught", "event": "new", "ref": "I-037", "type": "intake"}
+{"ts": "2026-12-08T07:47:02Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/pm-digest", "frm": "approved", "to": "done", "why": "owner's check passed on gmcnaught/YANF: sync created issues 21 and 22; pass posted the digest on pinned issue 23; a second pass the same day updated that comment (1 comment)"}
