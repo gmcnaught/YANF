@@ -11,6 +11,11 @@ A driver is thin: one method per host call, every call through
 A driver has no merge method and no push method: merging is for people,
 and YANF's own pushes go through `hostcli.push`.
 
+`branch_protection(branch)` reads whether the host protects a branch and
+returns `protection(...)`: the branch, three flags and a `source`. It only
+reads, and only the `yanf forge preflight` command calls it; nothing gates
+on the answer.
+
 Each driver declares its native stack commands exactly: the argv, whether
 the command rewrites branches, whether it pushes, and a note saying what it
 does. `native_names` lists them; `native_<name>` holds each one, and
@@ -45,6 +50,8 @@ from ..errors import YanfError, YanfFail
 STATES = ("open", "merged", "closed")
 REVIEW_DECISIONS = ("approved", "changes_requested", "review_required", None)
 CI_STATES = ("pending", "success", "failure", "none")
+# What `branch_protection` reports about a branch: each True, False, or None when it isn't known.
+PROTECTION_FLAGS = ("pull_request_required", "force_push_blocked", "deletion_blocked")
 
 # `auth status` failures that are really the network. hostcli calls any
 # failing `auth status` an auth failure; these say the host wasn't reached.
@@ -99,6 +106,15 @@ class Driver(Protocol):
     def retarget(self, pr: str, base: str) -> None: ...
 
     def run_native(self, command: NativeCommand) -> hostcli.Completed: ...
+
+    def branch_protection(self, branch: str) -> dict: ...
+
+
+def protection(branch, source, flags=None):
+    """What `branch_protection` returns: the branch, the three PROTECTION_FLAGS (True, False, or
+    None for unknown) and where the answer came from."""
+    flags = flags or {}
+    return {"branch": branch, **{name: flags.get(name) for name in PROTECTION_FLAGS}, "source": source}
 
 
 def combine_ci(states):

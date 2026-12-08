@@ -52,7 +52,9 @@ class ProjectTest(unittest.TestCase):
     init = True
 
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="yanf-test-"))
+        # Resolved, as git and the engine report paths: the temp dir may be reached through a
+        # symlink (macOS's default TMPDIR is one). test_tmpdir_symlink fails without it.
+        self.tmp = Path(tempfile.mkdtemp(prefix="yanf-test-")).resolve()
         self._env = {k: os.environ.get(k) for k in ("YANF_ACTOR", "YANF_NOW", "YANF_ROOT")}
         os.environ["YANF_ACTOR"] = "Test Person"
         os.environ.pop("YANF_NOW", None)
@@ -315,7 +317,7 @@ def _template(memo, build, add_cleanup, owner, cls=None):
         raise TemplateBuildError(*got.args)  # a fresh instance each time, so tracebacks don't grow
     if got is not None:
         return got
-    path = Path(tempfile.mkdtemp(prefix="yanf-test-tpl-"))
+    path = Path(tempfile.mkdtemp(prefix="yanf-test-tpl-")).resolve()  # as ProjectTest.setUp
     scope = _GUARD.template_scope(cls)
     add_cleanup(_drop_template, memo, build, path, scope)
     try:

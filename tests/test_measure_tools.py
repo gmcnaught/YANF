@@ -200,7 +200,7 @@ class TimingsMainTest(unittest.TestCase):
     def setUp(self):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
-        self.dir = Path(d.name)
+        self.dir = Path(d.name).resolve()
 
     def config(self, budget):
         path = self.dir / "yanf.toml"

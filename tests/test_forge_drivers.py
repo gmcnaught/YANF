@@ -5,6 +5,8 @@ project's stacked tasks are A <- B <- C; B has a pull request.
 """
 
 import ast
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -34,6 +36,13 @@ GH_VIEW_ARGS = ["pr", "view", GH_PR, "--json",
                 "state,reviewDecision,statusCheckRollup,baseRefName,headRefName,mergedAt,url,"
                 "headRepositoryOwner,headRepository,isCrossRepository"]
 GH_LIST_FIELDS = "url,number,state,headRepositoryOwner,headRepository,isCrossRepository"
+RULES = "repos/{owner}/{repo}/rules/branches/"  # gh fills in {owner} and {repo}
+FLAGS = ("pull_request_required", "force_push_blocked", "deletion_blocked")
+
+
+def protection(branch, source, *flags):
+    """`base_protection` as preflight reports it: the three flags in FLAGS order, all None if none given."""
+    return {"branch": branch, **dict(zip(FLAGS, flags or (None, None, None))), "source": source}
 
 
 def gh_head(cross=False, owner="acme"):
@@ -182,8 +191,33 @@ class ForgeProject(ProjectTest):
                     continue
                 if (argv[:1] == ["api"] and len(argv) == 2 and argv[1].endswith("/approvals")):
                     continue  # a GET: no method or field flags
+                if name == "gh" and argv[:1] == ["api"] and len(argv) == 2 and argv[1].startswith(RULES):
+                    continue  # the base branch's rules, also a GET with no flags
                 out.append([name, *argv])
         return out
+
+    def set_base(self, branch):
+        """Name the base branch in yanf.toml, so the expected branch doesn't depend on git."""
+        cfg = self.tmp / "yanf.toml"
+        text = cfg.read_text()
+        self.assertNotIn("[git]", text)
+        cfg.write_text(text + f'\n[git]\nbase = "{branch}"\n')
+
+    def rules(self, response=None, **kw):
+        """Script the rules call: a list of rule types, a response (or list of them), or keywords."""
+        if isinstance(response, list) and all(isinstance(t, str) for t in response):
+            response, kw = None, {"stdout": json.dumps([{"type": t, "ruleset_id": 1} for t in response])}
+        self.hosts.script("gh", ["api"], response, **kw)
+
+    def rules_calls(self, cli_name="gh"):
+        return [c for c in self.hosts.calls(cli_name) if c[:1] == ["api"]]
+
+    def human(self, *argv):
+        """Run a command without --json: (exit code, the lines it printed)."""
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main([*argv, "--root", str(self.tmp)])
+        return code, out.getvalue().splitlines()
 
 
 BUILD = AsTest(ForgeProject.build_project)
@@ -359,6 +393,140 @@ class PreflightGitHubTest(ForgeProject):
         self.assertEqual(self.write_calls(), [])
         self.assertEqual([c for c in self.hosts.calls("git") if "push" in c], [])
         self.assert_no_sentinel()
+
+
+class BaseProtectionTest(ForgeProject):
+    """T-050: `forge preflight` reports the base branch's protection; only that command asks for it."""
+
+    BASE = "release/1.x"
+    PREFLIGHT = [["auth", "status"], ["stack", "--help"]]  # what the shared preflight calls (chained)
+
+    def setUp(self):
+        super().setUp()
+        self.set_base(self.BASE)
+
+    def warnings(self, lines):
+        return [line for line in lines if line.startswith("warning:")]
+
+    def test_github_reports_the_rules_for_the_base_branch(self):
+        self.rules(["deletion", "non_fast_forward", "pull_request", "required_signatures"])
+        data = self.ok("forge", "preflight")
+        self.assertEqual(data["base_protection"], protection(self.BASE, "rulesets", True, True, True))
+        self.assertEqual(list(data["base_protection"]), ["branch", *FLAGS, "source"])
+        self.assertEqual(self.hosts.calls("gh"), [*self.PREFLIGHT, ["api", RULES + self.BASE]])
+        self.assertEqual(self.hosts.calls("glab"), [])
+        code, lines = self.human("forge", "preflight")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(lines), 2, lines)
+        self.assertTrue(lines[0].startswith("github: authenticated · stacking: chained"), lines)
+        for part in (self.BASE, "rulesets", "pull request required: yes", "force pushes blocked: yes",
+                     "deletion blocked: yes"):
+            self.assertIn(part, lines[1])
+        self.assertEqual(self.warnings(lines), [])
+        self.assertEqual(self.write_calls(), [])
+
+    def test_github_rule_types(self):
+        """Each flag follows its own rule type; other types, and entries that aren't rules, are ignored."""
+        cases = (
+            ([], (False, False, False)),
+            ([{"type": "pull_request"}], (True, False, False)),
+            ([{"type": "non_fast_forward"}], (False, True, False)),
+            ([{"type": "deletion"}], (False, False, True)),
+            ([{"type": "required_signatures"}, {"type": "PULL_REQUEST"}, {"type": "pull_request_x"}],
+             (False, False, False)),
+            (["pull_request", None, 7, {"type": ["deletion"]}, {"kind": "deletion"}, {"type": "deletion"}],
+             (False, False, True)),
+        )
+        for listed, flags in cases:
+            with self.subTest(rules=listed):
+                self.rules(stdout=json.dumps(listed))
+                self.assertEqual(self.ok("forge", "preflight")["base_protection"],
+                                 protection(self.BASE, "rulesets", *flags))
+        self.assertEqual(len(self.rules_calls()), len(cases))
+
+    def test_no_pull_request_rule_warns(self):
+        for listed, warned in (([], True), (["deletion", "non_fast_forward"], True), (["pull_request"], False)):
+            with self.subTest(rules=listed):
+                self.rules(listed)
+                code, lines = self.human("forge", "preflight")
+                self.assertEqual(code, 0)
+                self.assertIn("pull request required: " + ("no" if warned else "yes"), lines[1])
+                self.assertEqual(len(self.warnings(lines)), int(warned), lines)
+                self.assertEqual(len(lines), 2 + int(warned), lines)
+                if warned:
+                    self.assertTrue(lines[2].startswith("warning:"), lines)
+                    self.assertIn(self.BASE, lines[2])
+                    self.assertIn("classic branch protection", lines[2])
+
+    def test_a_failed_rules_call_is_unknown_not_a_failure(self):
+        self.rules(["pull_request"])
+        without = self.ok("forge", "preflight")
+        self.assertIs(without.pop("base_protection")["pull_request_required"], True)
+        failures = (
+            ("host-error", {"code": 1, "stderr": f"gh: Not Found (HTTP 404) token {SENTINEL}\n"}, 1),
+            ("unreachable", {"code": 1, "stderr": "dial tcp: lookup api.github.com: no such host\n"}, 1),
+            ("rate-limited", {"code": 1, "stderr": "HTTP 403: API rate limit exceeded\n"}, 4),
+            ("auth", {"code": 1, "stderr": "HTTP 401: Bad credentials\n"}, 1),
+            ("host-error", {"stdout": "<html>not json</html>"}, 1),
+            ("host-error", {"stdout": json.dumps({"message": "Not Found"})}, 1),
+            ("host-error", {"stdout": ""}, 1),
+        )
+        for error, response, attempts in failures:
+            with self.subTest(error=error, response=response):
+                self.rules(response)
+                before, self.clock.sleeps[:] = len(self.rules_calls()), []
+                data = self.ok("forge", "preflight")  # ok and exit 0, as without the failure
+                self.assertEqual(data.pop("base_protection"), protection(self.BASE, "rulesets"))
+                self.assertEqual(data, without)
+                self.assertEqual(len(self.rules_calls()) - before, attempts)
+                self.assertEqual(self.clock.sleeps, [2, 4, 8] if attempts == 4 else [])
+                code, lines = self.human("forge", "preflight")
+                self.assertEqual(code, 0)
+                self.assertEqual(len(lines), 2, lines)
+                self.assertIn(f"couldn't be checked ({error})", lines[1])
+                self.assertIn(self.BASE, lines[1])
+                self.assertEqual(self.warnings(lines), [])
+                self.assertNotIn(SENTINEL, json.dumps(data) + "\n".join(lines))
+        self.assert_no_sentinel()
+
+    def test_auth_failure_makes_no_rules_call(self):
+        self.rules(["pull_request"])
+        for error, stderr in (("auth", "You are not logged into any GitHub hosts\n"),
+                              ("unreachable", "dial tcp: lookup api.github.com: no such host\n")):
+            with self.subTest(error=error):
+                self.hosts.script("gh", ["auth", "status"], code=1, stderr=stderr)
+                res = self.fails("forge", "preflight", code=1, error=error)
+                self.assertEqual([e["code"] for e in res["errors"]], [error])
+                self.assertEqual(res["data"], {"forge": "github", "cli": "gh", "authenticated": False,
+                                               "stacking": None,
+                                               "base_protection": protection(self.BASE, "not-checked")})
+                self.assertEqual(self.hosts.calls("gh"), [["auth", "status"]] * len(self.hosts.calls("gh")))
+        self.assertEqual(self.rules_calls(), [])
+
+    def test_gitlab_is_not_implemented_and_makes_no_call(self):
+        self.use_forge("gitlab")
+        self.set_base(self.BASE)
+        self.hosts.script("glab", ["api"], stdout=json.dumps([{"type": "pull_request"}]))
+        data = self.ok("forge", "preflight")
+        self.assertEqual(data["base_protection"], protection(self.BASE, "not-implemented"))
+        self.assertEqual(self.hosts.calls("glab"), self.PREFLIGHT)
+        self.assertEqual(self.hosts.calls("gh"), [])
+        code, lines = self.human("forge", "preflight")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(lines), 2, lines)
+        self.assertIn("not-implemented", lines[1])
+        self.assertNotIn("couldn't be checked", lines[1])
+        self.assertEqual(self.warnings(lines), [])
+
+    def test_only_the_preflight_command_asks(self):
+        """`forge status` and the shared `preflight(driver)` (open and restack call it) make no rules call."""
+        self.rules(["pull_request"])
+        self.hosts.script("gh", GH_VIEW_ARGS[:3], stdout=gh_view())
+        self.ok("forge", "status", self.B)
+        self.assertEqual(self.hosts.calls("gh"), [*self.PREFLIGHT, GH_VIEW_ARGS])
+        check = forge.preflight(GitHubDriver(cwd=str(self.tmp), clock=self.clock))
+        self.assertNotIn("base_protection", check)
+        self.assertEqual(self.rules_calls(), [])
 
 
 # ---------------------------------------------------------------------------
@@ -917,6 +1085,24 @@ class DriverTest(unittest.TestCase):
         with self.assertRaises(YanfFail):
             self.gh.find_pr("--state")
         self.assertEqual(self.hosts.calls("gh") + self.hosts.calls("glab"), [])
+
+    # -- base protection
+
+    def test_branch_protection(self):
+        self.hosts.script("gh", ["api"], stdout=json.dumps([{"type": "deletion"}]))
+        self.assertEqual(self.gh.branch_protection("release/1.x"),
+                         protection("release/1.x", "rulesets", False, False, True))
+        self.assertEqual(self.hosts.calls("gh"), [["api", RULES + "release/1.x"]])
+        self.assertEqual(self.gl.branch_protection("main"), protection("main", "not-implemented"))
+        self.assertEqual(self.hosts.calls("glab"), [])
+
+    def test_a_protection_branch_that_reads_as_a_flag_is_never_sent(self):
+        self.hosts.script("gh", ["api"], stdout="[]")
+        for bad in ("--method=DELETE", "-X", "a b", ""):
+            with self.subTest(branch=bad), self.assertRaises(YanfFail) as cm:
+                self.gh.branch_protection(bad)
+            self.assertEqual(cm.exception.code, "bad-branch")
+        self.assertEqual(self.hosts.calls("gh"), [])
 
     # -- retarget
 

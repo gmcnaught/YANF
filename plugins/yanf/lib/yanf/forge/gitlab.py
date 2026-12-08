@@ -19,7 +19,7 @@ MAX_DESCRIPTION_BYTES is refused (`body-too-large`) before glab runs.
 
 import re
 
-from .base import BaseDriver, NativeCommand, check_branch, host_error, stacking_result
+from .base import BaseDriver, NativeCommand, check_branch, host_error, protection, stacking_result
 from ..errors import YanfFail
 
 # `locked` is a transient state while GitLab merges; it hasn't merged yet.
@@ -84,6 +84,10 @@ class GitLabDriver(BaseDriver):
         if (a.get("approvals_left") or 0) > 0:
             return "review_required"
         return None
+
+    def branch_protection(self, branch):
+        """Not implemented for GitLab: the flags are unknown and no host call is made."""
+        return protection(branch, "not-implemented")
 
     def create_pr(self, base, head, title, body):
         size = len(body.encode("utf-8"))
