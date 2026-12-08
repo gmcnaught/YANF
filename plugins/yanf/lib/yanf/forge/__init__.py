@@ -1,6 +1,7 @@
 """`yanf forge`: the code host (design §7).
 
-    yanf forge preflight         is the CLI authenticated; is native stacking available?
+    yanf forge preflight         is the CLI authenticated; is native stacking available;
+                                 is the base branch protected (`base_protection`, a report only)?
     yanf forge status <task>     the task's pull request: state, review decision, CI, base
     yanf forge open <task>       (forge/open.py)
     yanf forge restack <task>    (forge/restack.py)
@@ -26,6 +27,7 @@ import importlib
 
 from ..errors import YanfError, YanfFail
 from ..output import Result
+from .base import protection
 
 DRIVERS = {"github": "github", "gitlab": "gitlab"}
 BUILTIN = ("preflight", "status")
@@ -69,7 +71,7 @@ def run(repo, action, task_ref=None, clock=None):
     if action == "preflight":
         if task_ref is not None:
             raise YanfError("yanf forge preflight takes no task", code="usage")
-        return _preflight(driver)
+        return _preflight(driver, repo.config.base_branch)
     if task_ref is None:
         raise YanfError(f"usage: yanf forge {action} <task>", code="usage")
     task = repo.get(task_ref)
@@ -81,18 +83,46 @@ def run(repo, action, task_ref=None, clock=None):
     return load_action(action).run(repo, driver, task)
 
 
-def _preflight(driver):
+def _preflight(driver, base_branch):
+    """The preflight command: the shared check, then whether the host protects the base branch.
+
+    `base_protection` is a report: nothing here or elsewhere refuses on it, and a rules call
+    that fails leaves the flags unknown without failing preflight."""
     try:
         data = preflight(driver)
     except YanfFail as e:
-        data = {"forge": driver.name, "cli": driver.cli, "authenticated": False, "stacking": None}
+        data = {"forge": driver.name, "cli": driver.cli, "authenticated": False, "stacking": None,
+                "base_protection": protection(base_branch, "not-checked")}  # no host call: we can't ask
         return Result(data=data, errors=[e.as_dict()], failed=True)
+    failed = None  # the error code of a failed rules call, for the rendering only
+    try:
+        data["base_protection"] = driver.branch_protection(base_branch)
+    except YanfFail as e:
+        failed = e.code
+        data["base_protection"] = protection(base_branch, "rulesets")
 
     def render(r):
         why = f" ({data['stacking_reason']})" if data["stacking_reason"] else ""
-        return f"{data['forge']}: authenticated · stacking: {data['stacking']}{why}"
+        lines = [f"{data['forge']}: authenticated · stacking: {data['stacking']}{why}"]
+        lines.extend(_protection_lines(data["base_protection"], failed))
+        return "\n".join(lines)
 
     return Result(data=data, render=render)
+
+
+def _protection_lines(p, failed):
+    """One line for `base_protection`, and a `warning:` line when no rule requires a pull request."""
+    head = f"base protection ({p['branch']}, {p['source']}): "
+    if failed:
+        return [head + f"couldn't be checked ({failed})"]
+    labels = (("pull_request_required", "pull request required"), ("force_push_blocked", "force pushes blocked"),
+              ("deletion_blocked", "deletion blocked"))
+    said = {True: "yes", False: "no", None: "unknown"}
+    lines = [head + " · ".join(f"{label}: {said[p[key]]}" for key, label in labels)]
+    if p["pull_request_required"] is False:
+        lines.append(f"warning: no ruleset requires a pull request for {p['branch']}, so direct pushes to it "
+                     "aren't refused by one (classic branch protection isn't read)")
+    return lines
 
 
 def _status(driver, check, task):
