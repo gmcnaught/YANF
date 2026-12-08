@@ -14,6 +14,13 @@ exists, so an interrupted sync keeps what it made.
 
 `record(art, key, replace=False)` saves a key the tracker gave an epic or task;
 `common.record` does the work for adapters that support it.
+
+`comment(art, body_md, key=None)` posts text on an epic's or task's item and
+returns `{ref, tracker, tracker_ref, action}`, plus `url` where the tracker
+has one. `action` is `created`, `updated` or `appended`. With `key`, a tracker
+that can find its earlier comment for that key replaces it, so a repeated call
+leaves one comment. The caller passes `body_md` through
+`common.outgoing_body` first; an adapter never sends text that hasn't been.
 """
 
 from typing import Protocol
@@ -32,7 +39,7 @@ class Tracker(Protocol):
 
     def create_task(self, task, parent_ref: str | None) -> str | None: ...
 
-    def comment(self, art, body_md: str) -> None: ...
+    def comment(self, art, body_md: str, key: str | None = None) -> dict: ...
 
     def transition(self, art, status: str) -> None: ...
 
