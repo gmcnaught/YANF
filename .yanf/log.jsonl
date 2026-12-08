@@ -650,3 +650,11 @@
 {"ts": "2026-12-08T07:46:51Z", "actor": "Grant McNaught", "event": "report-post", "tracker": "github", "date": "2026-12-08", "action": "updated", "issue": 23}
 {"ts": "2026-12-08T07:47:02Z", "actor": "Grant McNaught", "event": "new", "ref": "I-037", "type": "intake"}
 {"ts": "2026-12-08T07:47:02Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/pm-digest", "frm": "approved", "to": "done", "why": "owner's check passed on gmcnaught/YANF: sync created issues 21 and 22; pass posted the digest on pinned issue 23; a second pass the same day updated that comment (1 comment)"}
+{"ts": "2026-12-08T07:59:37Z", "actor": "Grant McNaught", "event": "new", "ref": "prd/pm-hardening", "type": "prd"}
+{"ts": "2026-12-08T08:03:06Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/pm-hardening", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-08T08:03:06Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-035", "frm": "new", "to": "triaged", "why": "found in verify and the owner's check of prd/pm-digest; public writes are live"}
+{"ts": "2026-12-08T08:03:06Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-035", "frm": "triaged", "to": "promoted", "why": "prd/pm-hardening"}
+{"ts": "2026-12-08T08:03:06Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-036", "frm": "new", "to": "triaged", "why": "found in verify and the owner's check of prd/pm-digest; public writes are live"}
+{"ts": "2026-12-08T08:03:06Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-036", "frm": "triaged", "to": "promoted", "why": "prd/pm-hardening"}
+{"ts": "2026-12-08T08:03:06Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-037", "frm": "new", "to": "triaged", "why": "found in verify and the owner's check of prd/pm-digest; public writes are live"}
+{"ts": "2026-12-08T08:03:06Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-037", "frm": "triaged", "to": "promoted", "why": "prd/pm-hardening"}
