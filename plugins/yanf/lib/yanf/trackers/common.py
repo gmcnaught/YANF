@@ -123,7 +123,8 @@ def outgoing_body(text):
     characters or BODY_MAX_BYTES bytes of UTF-8 is YanfFail `body-too-long`; then
     `hostcli.check_body` refuses credentials (`secret-in-body`) or redacts the looser
     matches, one warning per line. Line numbers count from the top of the text as given,
-    blank lines before the first word included.
+    blank lines before the first word included. `[redacted]` can be longer than what it
+    replaces, so the two limits are checked again on the text that will be sent.
     """
     text = text or ""
     body = text.strip()
@@ -131,14 +132,25 @@ def outgoing_body(text):
         raise YanfError("the body is empty: write what the comment should say", code="usage")
     if "\x00" in body:
         raise YanfError("the body holds a NUL character, which can't be sent", code="usage")
-    chars, size = len(body), len(body.encode("utf-8", "surrogatepass"))
+    chars, size = _size(body)
     if chars > BODY_MAX_CHARS or size > BODY_MAX_BYTES:
         raise YanfFail(f"the body is {chars:,} characters ({size:,} bytes); the limit is {BODY_MAX_CHARS:,} "
                        f"characters and {BODY_MAX_BYTES:,} bytes. Shorten it; nothing was sent",
                        code="body-too-long")
     # Checked with its leading blank lines, so the numbers are the file's; they hold no match.
     checked, lines = hostcli.check_body(text.rstrip())
-    return checked.lstrip(), [f"line {n}: redacted a credential-shaped value" for n in lines]
+    checked = checked.lstrip()
+    chars, size = _size(checked)
+    if chars > BODY_MAX_CHARS or size > BODY_MAX_BYTES:
+        raise YanfFail(f"the body is {chars:,} characters ({size:,} bytes) once its credential-shaped values are "
+                       f"redacted, which made it longer; the limit is {BODY_MAX_CHARS:,} characters and "
+                       f"{BODY_MAX_BYTES:,} bytes. Shorten it; nothing was sent", code="body-too-long")
+    return checked, [f"line {n}: redacted a credential-shaped value" for n in lines]
+
+
+def _size(text):
+    """`(characters, bytes of UTF-8)`."""
+    return len(text), len(text.encode("utf-8", "surrogatepass"))
 
 
 # ---------------------------------------------------------------------------

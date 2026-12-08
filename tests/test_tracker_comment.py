@@ -10,6 +10,9 @@ that the matched text is in neither the JSON nor the text output. The secrets ar
 import contextlib
 import io
 import json
+import shutil
+import tempfile
+from pathlib import Path
 from unittest import mock
 
 import helpers  # noqa: F401  (every test module imports it: it installs the subprocess guard)
@@ -49,6 +52,14 @@ def no_host_call(test):
     test.assertEqual(run.call_count, 0)
 
 
+def body_dir(test):
+    """The test's directory for body files: in the temp directory, outside the project (T-060)."""
+    if not hasattr(test, "_body_dir"):
+        test._body_dir = Path(tempfile.mkdtemp(prefix="yanf-body-"))
+        test.addCleanup(shutil.rmtree, test._body_dir, True)
+    return test._body_dir
+
+
 def marker(key):
     return f"<!-- yanf-note:{key} -->"
 
@@ -71,7 +82,7 @@ class CommentCase(GitHubTest):
         self.start = len(self.hosts.calls("gh"))
 
     def body_file(self, text):
-        path = self.tmp / "body.md"
+        path = body_dir(self) / "body.md"
         path.write_text(text, encoding="utf-8")
         return str(path)
 
@@ -338,9 +349,11 @@ class GuardTest(CommentCase):
                 self.refused(body, "--key", "stuck", code=2, error="usage")
 
     def test_a_missing_or_unreadable_body_file_exits_2_with_no_call(self):
-        (self.tmp / "binary.md").write_bytes(b"\xff\xfe not utf-8")
+        d = body_dir(self)
+        (d / "binary.md").write_bytes(b"\xff\xfe not utf-8")
+        (d / "a-directory").mkdir()
         with no_host_call(self):
-            for path in (self.tmp / "no-such-file.md", self.tmp / ".yanf", self.tmp / "binary.md"):
+            for path in (d / "no-such-file.md", d / "a-directory", d / "binary.md"):
                 with self.subTest(path.name):  # missing; a directory; not UTF-8
                     self.fails("tracker", "comment", "T-001", "--body-file", str(path), code=2, error="usage")
             self.fails("tracker", "comment", "T-001", code=2, error="usage")  # no --body-file
@@ -703,7 +716,7 @@ class MarkdownTest(ProjectTest):
         self.ok("new", "task", "login", "A")
 
     def comment(self, ref, text, *args):
-        path = self.tmp / "body.md"
+        path = body_dir(self) / "body.md"
         path.write_text(text, encoding="utf-8")
         return self.y("tracker", "comment", ref, "--body-file", str(path), *args)
 
@@ -739,7 +752,7 @@ class MarkdownTest(ProjectTest):
         self.assertNotIn("principal-reviewer", text)
 
     def _body(self, text):
-        path = self.tmp / "body.md"
+        path = body_dir(self) / "body.md"
         path.write_text(text, encoding="utf-8")
         return str(path)
 
