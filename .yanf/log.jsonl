@@ -690,3 +690,6 @@
 {"ts": "2026-12-08T14:38:50Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-060", "frm": "in-verify", "to": "in-progress", "why": "harness-engineer: dot-dot test fails under a deep TMPDIR; FIFO regression would hang; residuals undocumented; no size bound"}
 {"ts": "2026-12-08T14:42:34Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-060", "frm": "in-progress", "to": "in-verify", "why": null}
 {"ts": "2026-12-08T14:43:18Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-058", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-08T14:47:24Z", "actor": "Grant McNaught", "event": "report-post", "tracker": "github", "date": "2026-12-08", "action": "updated", "issue": 23}
+{"ts": "2026-12-08T14:52:36Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-059", "frm": "in-verify", "to": "in-progress", "why": "harness-engineer would block: check_body no longer refuses credential query values starting with a quote, backslash or angle bracket; redact regressions"}
+{"ts": "2026-12-08T14:52:56Z", "actor": "Grant McNaught", "event": "new", "ref": "I-038", "type": "intake"}
