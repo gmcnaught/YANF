@@ -627,3 +627,7 @@
 {"ts": "2026-12-08T06:56:16Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-055", "pr": "https://github.com/gmcnaught/YANF/pull/18", "created": true}
 {"ts": "2026-12-08T06:56:17Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-055", "frm": "in-verify", "to": "in-pr", "why": null}
 {"ts": "2026-12-08T06:56:17Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-056", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-08T07:01:17Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-056", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T07:03:37Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-056", "frm": "in-verify", "to": "in-progress", "why": "harness review: the dispatched product-manager agent has wider tools and a charter that contradicts the skill's must-not list"}
+{"ts": "2026-12-08T07:06:18Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-056", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T07:08:44Z", "actor": "Grant McNaught", "event": "review", "ref": "T-056", "result": "PASS"}

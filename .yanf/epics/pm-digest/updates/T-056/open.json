@@ -1,0 +1,7 @@
+{
+  "code": "needs-person",
+  "message": "`gh stack` recorded yanf/pm-digest/T-056 without an error, and `gh stack view --json` still says it is in no stack; `gh stack submit --auto --open` did not run. Rerunning `yanf forge open T-056` is safe: the verified commit is already on origin, nothing new is pushed, and the run starts again at the stack check",
+  "at": "2026-12-08T07:09:05Z",
+  "branch": "yanf/pm-digest/T-056",
+  "commit": "a193f4dff45be16c0ec721718abadf06e04d36c37fd6c1d6e5fb5cf1e8b63301"
+}
