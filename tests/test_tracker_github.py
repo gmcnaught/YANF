@@ -142,11 +142,36 @@ class CreateTest(GitHubTest):
         self.assertEqual([c[1] for c in calls if c[:1] == ["api"] and "POST" in c], ["repos/o/r/issues/1/sub_issues"])
         self.assertNotIn(["api", "repos/o/r/issues/2", "--jq", ".id"], calls)
 
-    def test_done_task_without_issue_is_created_then_closed(self):
+    def test_done_task_without_issue_is_not_created(self):
+        # prd/pm-digest R6: finished work with no issue gets none (no create-then-close).
+        self.epic_with_tasks("A", "B")
+        self.set_status("T-001", "done")
+        self.hosts.script("gh", ["api"], code=1, stderr="HTTP 404: Not Found")  # task list in the epic body
+        d, calls = self.synced()
+        self.assertEqual([_opt(c, "--title") for c in self.created(calls)], ["epic/login: Login", "T-002: B"])
+        self.assertEqual([e["ref"] for e in d["created"]], ["epic/login", "T-002"])
+        self.assertIsNone(self.meta("T-001")["tracker_ref"])
+        self.assertEqual([c for c in calls if c[:2] == ["issue", "close"]], [])
+        self.assertEqual(d["closed"], [])
+        # the epic's task list counts only tasks that have issues
+        body = self.issue_for("epic/login")["body"]
+        self.assertIn("- [ ] #2 T-002: B", body)
+        self.assertNotIn("T-001", body)
+        # and a rerun still makes nothing for it
+        _, calls = self.synced()
+        self.assertEqual(self.writes(calls), [])
+        self.assertIsNone(self.meta("T-001")["tracker_ref"])
+
+    def test_done_task_with_a_labelled_issue_is_recorded_and_closed(self):
         self.epic_with_tasks("A")
+        self.synced()
+        p = self.tmp / ".yanf/epics/login/T-001.md"
+        p.write_text(re.sub(r"^tracker_ref: .*$", "tracker_ref:", p.read_text(), count=1, flags=re.M))
         self.set_status("T-001", "done")
         d, calls = self.synced()
-        self.assertEqual([c[:3] for c in calls if c[:2] == ["issue", "close"]], [["issue", "close", "2"]])
+        self.assertEqual(self.created(calls), [])
+        self.assertEqual(self.meta("T-001")["tracker_ref"], "2")
+        self.assertIn(["issue", "close", "2", "--repo", "github.com/o/r", "--reason", "completed"], calls)
         self.assertEqual(d["closed"], [{"ref": "T-001", "tracker_ref": "2"}])
 
     def test_discarded_task_without_issue_is_not_created(self):
