@@ -14,6 +14,7 @@ The call shapes are the ones in the pm-digest epic (`<api>` is `repos/o/r`):
 - add a comment: `gh api <api>/issues/<n>/comments --method POST -f body=<text>`
 - edit one: `gh api <api>/issues/comments/<id> --method PATCH -f body=<text>`
 - list them: `gh api <api>/issues/<n>/comments?per_page=100&page=<k>`
+- the account `gh` is authenticated as: `gh api user` (`{"login", "id"}`)
 - digest issues: `gh issue list --repo o/r --label yanf-digest --state open …`
 - pin: `gh issue pin <n> --repo o/r`
 
@@ -52,6 +53,30 @@ sys.stdout.write(json.dumps({"id": int(sys.argv[1]), "html_url": sys.argv[2], "b
 """
 
 
+_TAIL = "a1B2c3D4e5F6g7H8"
+
+
+def redactable_texts():
+    """name -> text `hostcli.redact` rewrites (and a PEM header, which a later pattern will).
+
+    For a comment another account wrote: redacting any of these inside the JSON of a comment
+    list can cut or swallow what follows it. Built from parts at run time, so no scanner reads
+    this file as a leak.
+    """
+    return {
+        "token": "ghp_" + _TAIL,
+        "url userinfo": "clone https://user:" + "hunter2pw" + "@example.com/o/r",
+        "token query parameter": "GET https://example.com/api?token=" + _TAIL,
+        "token query parameter before a quote": 'see "https://example.com/?token=x"',
+        "bare userinfo": "deploy:" + "correcthorsebattery" + "@host",
+        "authorization header": "Authorization: Bearer " + _TAIL,
+        "digest authorization header": "Authorization: Digest x",
+        "authorization value with a quote": 'Authorization: Bearer a"b',
+        "pem private key": "-----BEGIN " + "OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk\n-----END "
+                           + "OPENSSH PRIVATE KEY-----",
+    }
+
+
 class RecordingClock:
     def __init__(self):
         self.sleeps = []
@@ -82,7 +107,10 @@ class FakeGitHub:
     host_repo = "github.com/o/r"  # the same with its host, as the tracker passes it
     api = "repos/o/r"
     web = "https://github.com/o/r"
-    login = "yanf-test"  # the author of every comment added through the double
+    login = "yanf-test"  # the account `gh` is authenticated as: the author of every comment
+    account_id = 7       # added through the double, and what `gh api user` answers
+    stranger_id = 9      # the author id of a served `extra` comment that names none
+    stranger = "someone-else"
 
     def __init__(self, hosts):
         self.hosts = hosts
@@ -139,6 +167,27 @@ class FakeGitHub:
         items += list(extra)
         self.hosts.script("gh", ["issue", "list"], stdout=json.dumps(items))
         self.hosts.script("gh", ["label", "list"], stdout=json.dumps([{"name": n} for n in sorted(self.labels())]))
+
+    # -- the account -------------------------------------------------------------
+
+    def serve_account(self, id=None, login=None, reply=None):
+        """Answer `gh api user [--hostname <host>]` with the account, `{"login", "id"}`.
+
+        `id` and `login` change the account from then on: comments added through the double
+        are its. `reply` is the text to print instead (a reply without an id, or not JSON);
+        the account stays as it was.
+        """
+        if id is not None:
+            self.account_id = id
+        if login is not None:
+            self.login = login
+        if reply is None:
+            reply = json.dumps({"login": self.login, "id": self.account_id})
+        self.hosts.script("gh", ["api", "user"], stdout=reply)
+
+    def fail_account(self, stderr, code=1):
+        """Make every `gh api user` call fail (a 401, a 403 for an installation token, a rate limit)."""
+        self.hosts.script("gh", ["api", "user"], stderr=stderr, code=code)
 
     # -- issue comments ----------------------------------------------------------
 
@@ -212,7 +261,8 @@ class FakeGitHub:
                 adds[key] = k + 1
                 cid = self._add_response(key, k)
                 if cid is not None:
-                    by_id[cid] = {"id": cid, "body": body, "author": self.login, "url": self.comment_url(key, cid)}
+                    by_id[cid] = {"id": cid, "body": body, "author": self.login, "author_id": self.account_id,
+                                  "url": self.comment_url(key, cid)}
                     by_issue.setdefault(key, []).append(by_id[cid])
             else:
                 k = edits.get(key, 0)
@@ -222,7 +272,8 @@ class FakeGitHub:
         return by_issue
 
     def comments(self, n):
-        """Issue `n`'s comments in order, each `{"id", "body", "author", "url"}`, edits applied.
+        """Issue `n`'s comments in order, each `{"id", "body", "author", "author_id", "url"}`,
+        edits applied. The author is the account (`login`, `account_id`).
 
         Only the comments added through the double: what `serve_comments` was given as `extra`
         is served, not kept.
@@ -235,19 +286,23 @@ class FakeGitHub:
     def serve_comments(self, n, extra=()):
         """Script the next run's paged list reads of issue `n`'s comments, and its writes.
 
-        `extra` is comments the double didn't see added (`{"id", "body"}`, with `"author"` and
-        `"url"` if they matter): other people's, or filler for the 500-comment limit. The list
-        is in id order, 100 to a page; a full last page is followed by an empty one, as on
-        GitHub. A page the list no longer has fails.
+        `extra` is comments the double didn't see added (`{"id", "body"}`, with `"author"`,
+        `"author_id"` and `"url"` if they matter): other people's, or filler for the
+        500-comment limit. Without `"author_id"` the author is a stranger (`stranger_id`); give
+        `account_id` for a comment that stands for one the account wrote. Each is served with
+        `user: {login, id}` and its body unchanged. The list is in id order, 100 to a page; a
+        full last page is followed by an empty one, as on GitHub. A page the list no longer
+        has fails.
         """
         if n not in self._adds:
             self.script_comment_adds(n)
-        extra = [{"author": "someone-else", "url": self.comment_url(n, c["id"]), **c} for c in extra]
+        extra = [{"author": self.stranger, "author_id": self.stranger_id, "url": self.comment_url(n, c["id"]), **c}
+                 for c in extra]
         for c in extra:
             self._script_edit(n, c["id"])
         items = sorted(self.comments(n) + extra, key=lambda c: c["id"])
-        items = [{"id": c["id"], "body": c["body"], "user": {"login": c["author"]}, "html_url": c["url"]}
-                 for c in items]
+        items = [{"id": c["id"], "body": c["body"], "user": {"login": c["author"], "id": c["author_id"]},
+                  "html_url": c["url"]} for c in items]
         pages = [items[i:i + PAGE] for i in range(0, len(items), PAGE)]
         if len(items) % PAGE == 0:
             pages.append([])
@@ -343,6 +398,7 @@ class GitHubTest(ProjectTest):
         self.addCleanup(p.stop)
         self.set_tracker('tracker = "github"')
         self.hosts.script("gh", ["api"], stdout="4242\n")  # child id, then the sub-issue link
+        self.gh.serve_account()  # `gh api user`: a longer prefix than the catch-all, so it wins
         for cmd in (["label", "create"], ["issue", "edit"], ["issue", "close"], ["issue", "reopen"]):
             self.hosts.script("gh", cmd, stdout="")
         self.gh.script_creates([ok_create(n) for n in range(1, 20)])

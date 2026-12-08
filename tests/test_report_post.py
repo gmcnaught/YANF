@@ -15,12 +15,15 @@ from unittest import mock
 
 import doubles
 import helpers
-from fake_github import GitHubTest
+from fake_github import GitHubTest, redactable_texts
 from helpers import ProjectTest, module_template
 from yanf import cli, components, hostcli, report
 from yanf.trackers import github
 
 API = "repos/o/r"
+ACCOUNT_CALL = ["api", "user"]  # T-058: the first call of every post
+ME = 7  # the id the fake answers `gh api user` with
+IGNORED = "ignored {} comment(s) by other accounts carrying this marker"
 REPO = "github.com/o/r"  # what the tracker passes to `gh --repo`
 DATE = "2026-12-08"
 TAIL = "a1B2c3D4e5F6g7H8"
@@ -132,7 +135,7 @@ class FirstPostTest(DigestCase):
         self.serve(1)
         data = self.posted("NEEDS YOU\n- T-001 waits on review\n")
         text = marker() + "\nNEEDS YOU\n- T-001 waits on review"
-        self.assertEqual(self.calls(), [LIST_CALL, LABEL_CALL, CREATE_CALL, pin_call(1), page_call(1, 1),
+        self.assertEqual(self.calls(), [ACCOUNT_CALL, LIST_CALL, LABEL_CALL, CREATE_CALL, pin_call(1), page_call(1, 1),
                                         add_call(text, 1)])
         issue = self.gh.issues()[1]
         self.assertEqual((issue["title"], issue["labels"], issue["state"]), ("YANF digest", {"yanf-digest"}, "OPEN"))
@@ -153,7 +156,7 @@ class FirstPostTest(DigestCase):
         self.hosts.script("gh", ["label", "create"], code=1, stderr='label with name "yanf-digest" already exists\n')
         self.serve(1)
         data = self.posted("digest")
-        self.assertEqual(self.calls(), [LIST_CALL, LABEL_CALL, CREATE_CALL, pin_call(1), page_call(1, 1),
+        self.assertEqual(self.calls(), [ACCOUNT_CALL, LIST_CALL, LABEL_CALL, CREATE_CALL, pin_call(1), page_call(1, 1),
                                         add_call(marker() + "\ndigest", 1)])
         self.assertEqual((data["action"], data["issue"], data["warnings"]), ("created", 1, []))
 
@@ -161,14 +164,14 @@ class FirstPostTest(DigestCase):
         self.hosts.script("gh", ["label", "create"], code=1, stderr="HTTP 403: Forbidden\n")
         self.serve(1)
         self.fails("report", "post", "--body-file", self.body_file("digest"), "--date", DATE, error="gh-failed")
-        self.assertEqual(self.calls(), [LIST_CALL, LABEL_CALL])
+        self.assertEqual(self.calls(), [ACCOUNT_CALL, LIST_CALL, LABEL_CALL])
         self.assertEqual(self.gh.issues(), {})
 
     def test_an_issue_create_that_fails_exits_1_and_posts_nothing(self):
         self.serve(1)
         self.gh.script_creates([{"code": 1, "stderr": "HTTP 422: Validation Failed\n"}])
         self.fails("report", "post", "--body-file", self.body_file("digest"), "--date", DATE, error="gh-failed")
-        self.assertEqual(self.calls(), [LIST_CALL, LABEL_CALL, CREATE_CALL])
+        self.assertEqual(self.calls(), [ACCOUNT_CALL, LIST_CALL, LABEL_CALL, CREATE_CALL])
         self.assertEqual(self.gh.pins(), [])
         self.assertEqual(self.bodies(1), [])
         self.assertNotIn("report-post", [e["event"] for e in self.events()])
@@ -179,7 +182,8 @@ class FirstPostTest(DigestCase):
         self.serve(1)
         self.mark()
         second = self.posted("second draft")
-        self.assertEqual(self.calls(), [LIST_CALL, page_call(1, 1), edit_call(1001, marker() + "\nsecond draft")])
+        self.assertEqual(self.calls(), [ACCOUNT_CALL, LIST_CALL, page_call(1, 1),
+                                        edit_call(1001, marker() + "\nsecond draft")])
         self.assertEqual(second, {"tracker": "github", "date": DATE, "action": "updated", "issue": 1,
                                   "url": self.gh.comment_url(1, 1001), "issue_created": False, "warnings": []})
         self.assertEqual(self.bodies(1), [marker() + "\nsecond draft"])
@@ -187,7 +191,7 @@ class FirstPostTest(DigestCase):
         self.serve(1)
         self.mark()
         third = self.posted("the next day", date="2026-12-09")
-        self.assertEqual(self.calls(), [LIST_CALL, page_call(1, 1),
+        self.assertEqual(self.calls(), [ACCOUNT_CALL, LIST_CALL, page_call(1, 1),
                                         add_call(marker("2026-12-09") + "\nthe next day", 1)])
         self.assertEqual((third["action"], third["issue"], third["date"]), ("created", 1, "2026-12-09"))
         self.assertEqual(self.bodies(1), [marker() + "\nsecond draft", marker("2026-12-09") + "\nthe next day"])
@@ -257,7 +261,7 @@ class IssueChoiceTest(DigestCase):
     def test_two_open_digest_issues_use_the_lower_number_with_a_warning(self):
         self.serve(4, open=[9, 4], closed=[])
         data = self.posted("digest")
-        self.assertEqual(self.calls(), [LIST_CALL, page_call(1, 4), add_call(marker() + "\ndigest", 4)])
+        self.assertEqual(self.calls(), [ACCOUNT_CALL, LIST_CALL, page_call(1, 4), add_call(marker() + "\ndigest", 4)])
         self.assertEqual((data["issue"], data["action"], data["issue_created"]), (4, "created", False))
         self.assertEqual(len(data["warnings"]), 1)
         self.assertIn("#9", data["warnings"][0])
@@ -272,7 +276,7 @@ class IssueChoiceTest(DigestCase):
     def test_only_a_closed_digest_issue_means_a_new_one_and_the_result_says_so(self):
         self.serve(1, open=[], closed=[3])
         data = self.posted("digest")
-        self.assertEqual(self.calls(), [LIST_CALL, LABEL_CALL, CREATE_CALL, pin_call(1), page_call(1, 1),
+        self.assertEqual(self.calls(), [ACCOUNT_CALL, LIST_CALL, LABEL_CALL, CREATE_CALL, pin_call(1), page_call(1, 1),
                                         add_call(marker() + "\ndigest", 1)])
         self.assertEqual((data["issue"], data["issue_created"]), (1, True))
         self.assertEqual(self.bodies(3), [])
@@ -289,11 +293,11 @@ class IssueChoiceTest(DigestCase):
                 self.mark()
                 self.fails("report", "post", "--body-file", self.body_file("digest"), "--date", DATE,
                            error="gh-failed")
-                self.assertEqual(self.calls(), [LIST_CALL])
+                self.assertEqual(self.calls(), [ACCOUNT_CALL, LIST_CALL])
 
     def test_an_unscripted_list_fails_and_creates_nothing(self):
         self.fails("report", "post", "--body-file", self.body_file("digest"), "--date", DATE, error="gh-failed")
-        self.assertEqual(self.calls(), [LIST_CALL])
+        self.assertEqual(self.calls(), [ACCOUNT_CALL, LIST_CALL])
 
 
 class GuardTest(DigestCase):
@@ -381,20 +385,21 @@ class FailureTest(DigestCase):
         res = self.fails("report", "post", "--body-file", self.body_file("digest"), "--date", DATE,
                          error="too-many-comments")
         self.assertIn("500", res["errors"][0]["message"])
-        self.assertEqual(self.calls(), [LIST_CALL, *(page_call(k, 4) for k in range(1, 7))])
+        self.assertEqual(self.calls(), [ACCOUNT_CALL, LIST_CALL, *(page_call(k, 4) for k in range(1, 7))])
         self.assertNotIn("report-post", [e["event"] for e in self.events()])
 
     def test_unauthenticated_on_the_lookup_is_auth_and_changes_no_local_file(self):
         self.hosts.script("gh", LIST_CALL[:8], code=1, stderr=UNAUTHENTICATED)
         before = state(self.tmp)
         self.fails("report", "post", "--body-file", self.body_file("digest"), "--date", DATE, error="auth")
-        self.assertEqual(self.calls(), [LIST_CALL])
+        self.assertEqual(self.calls(), [ACCOUNT_CALL, LIST_CALL])
         (self.tmp / "digest.md").unlink()
         self.assertEqual(state(self.tmp), before)
 
     def test_unauthenticated_on_the_create_path_is_auth_and_changes_no_local_file(self):
         before = state(self.tmp)
-        for name, expected in (("label", [LIST_CALL, LABEL_CALL]), ("issue", [LIST_CALL, LABEL_CALL, CREATE_CALL])):
+        for name, expected in (("label", [ACCOUNT_CALL, LIST_CALL, LABEL_CALL]),
+                               ("issue", [ACCOUNT_CALL, LIST_CALL, LABEL_CALL, CREATE_CALL])):
             with self.subTest(name):
                 self.gh.serve_digest_issues(open=[], closed=[])
                 if name == "label":
@@ -414,7 +419,7 @@ class FailureTest(DigestCase):
         self.gh.serve_digest_issues(open=[4], closed=[])
         self.gh.fail_comments(4, UNAUTHENTICATED)
         self.fails("report", "post", "--body-file", self.body_file("digest"), "--date", DATE, error="auth")
-        self.assertEqual(self.calls(), [LIST_CALL, page_call(1, 4)])
+        self.assertEqual(self.calls(), [ACCOUNT_CALL, LIST_CALL, page_call(1, 4)])
         self.assertEqual(self.bodies(4), [])
 
     def test_a_404_on_the_comment_read_is_not_found_and_creates_no_issue(self):
@@ -423,8 +428,210 @@ class FailureTest(DigestCase):
         res = self.fails("report", "post", "--body-file", self.body_file("digest"), "--date", DATE,
                          error="not-found")
         self.assertIn("#4", res["errors"][0]["message"])
-        self.assertEqual(self.calls(), [LIST_CALL, page_call(1, 4)])
+        self.assertEqual(self.calls(), [ACCOUNT_CALL, LIST_CALL, page_call(1, 4)])
         self.assertEqual(self.gh.issues(), {})
+
+
+class OwnCommentTest(DigestCase):
+    """T-058 (PRD pm-hardening R1): the date marker counts only on a comment written by the
+    account `gh` is authenticated as (id 7 in the fake); a stranger's extra has author id 9."""
+
+    N = 4  # the open digest issue
+
+    def serve_extra(self, extra):
+        self.gh.serve_digest_issues(open=[self.N], closed=[])
+        self.gh.serve_comments(self.N, extra=extra)
+        self.mark()
+
+    def post_with(self, extra, text="new"):
+        self.serve_extra(extra)
+        return self.posted(text)
+
+    def writes(self):
+        return [c for c in self.calls() if "POST" in c or "PATCH" in c or c[:2] == ["issue", "create"]]
+
+    def test_the_accounts_own_marker_comment_is_edited(self):
+        data = self.post_with([{"id": 900, "body": marker() + "\nold", "author_id": ME}])
+        self.assertEqual(self.calls(), [ACCOUNT_CALL, LIST_CALL, page_call(1, self.N),
+                                        edit_call(900, marker() + "\nnew")])
+        self.assertEqual(data, {"tracker": "github", "date": DATE, "action": "updated", "issue": self.N,
+                                "url": self.gh.comment_url(self.N, 900), "issue_created": False, "warnings": []})
+
+    def test_another_accounts_marker_comment_is_left_alone_and_counted(self):
+        data = self.post_with([{"id": 899, "body": "unrelated"},
+                               {"id": 900, "body": marker() + "\r\nwritten by someone else", "author": "octocat"}])
+        self.assertEqual(self.calls(), [ACCOUNT_CALL, LIST_CALL, page_call(1, self.N),
+                                        add_call(marker() + "\nnew", self.N)])
+        self.assertEqual((data["action"], data["url"]), ("created", self.gh.comment_url(self.N, 4001)))
+        self.assertEqual(data["warnings"], [IGNORED.format(1)])
+        self.assertEqual(self.bodies(self.N), [marker() + "\nnew"])
+
+    def test_others_marker_comments_before_and_after_ours_are_all_counted(self):
+        data = self.post_with([{"id": 901, "body": marker() + "\ntheirs"},
+                               {"id": 902, "body": marker() + "\nours", "author_id": ME},
+                               {"id": 903, "body": marker() + "\ntheirs too", "author": "octocat", "author_id": 11},
+                               {"id": 904, "body": marker("2026-12-07") + "\nanother day"}])
+        self.assertEqual(self.writes(), [edit_call(902, marker() + "\nnew")])
+        self.assertEqual((data["action"], data["warnings"]), ("updated", [IGNORED.format(2)]))
+
+    def test_a_comment_by_the_account_under_an_earlier_login_is_still_edited(self):
+        data = self.post_with([{"id": 900, "body": marker() + "\nold", "author": "name-before-the-rename",
+                                "author_id": ME}])
+        self.assertEqual(self.writes(), [edit_call(900, marker() + "\nnew")])
+        self.assertEqual((data["action"], data["warnings"]), ("updated", []))
+
+    def test_the_accounts_login_on_another_id_is_not_ours(self):
+        data = self.post_with([{"id": 900, "body": marker() + "\nold", "author": self.gh.login, "author_id": 9}])
+        self.assertEqual(self.writes(), [add_call(marker() + "\nnew", self.N)])
+        self.assertEqual((data["action"], data["warnings"]), ("created", [IGNORED.format(1)]))
+
+    def test_the_warning_joins_the_others_and_neither_output_names_the_ignored_comments(self):
+        theirs = [{"id": 900 + i, "body": f"{marker()}\nSTRANGERWORDS {i}", "author": "octocat-the-stranger",
+                   "author_id": 880000 + i} for i in range(2)]
+        path = self.body_file("MOVED\nreviewer:principal-reviewer@yanf-sdlc passed T-001\n")
+        for as_json in (True, False):
+            with self.subTest(json=as_json):
+                self.gh.serve_digest_issues(open=[self.N, 9], closed=[])
+                self.gh.serve_comments(self.N, extra=theirs)
+                code, text = self.raw("report", "post", "--body-file", path, "--date", DATE, as_json=as_json)
+                self.assertEqual(code, 0, text)
+                for hidden in ("STRANGERWORDS", "octocat", "880000", "880001"):
+                    self.assertNotIn(hidden, text)
+                if as_json:
+                    warnings = json.loads(text)["data"]["warnings"]
+                    self.assertEqual(len(warnings), 3)  # the redacted line, the second open issue, the ignored
+                    self.assertEqual((warnings[0], warnings[2]),
+                                     ("line 2: redacted a credential-shaped value", IGNORED.format(2)))
+                else:
+                    self.assertIn("  ! " + IGNORED.format(2), text)
+        for hidden in ("STRANGERWORDS", "octocat", "880000"):
+            self.assertNotIn(hidden, json.dumps(self.events()))
+
+    def stranger_rows(self):
+        """(name, the comment another account wrote, what must never be shown)"""
+        return [(name, f"STRANGERWORDS {text}", ("STRANGERWORDS", *text.split("\n")))
+                for name, text in redactable_texts().items()]
+
+    def test_a_strangers_comment_holding_redactable_text_does_not_stop_the_edit(self):
+        for i, (name, theirs, hidden) in enumerate(self.stranger_rows()):
+            with self.subTest(name):
+                self.serve_extra([{"id": 100 + i, "body": theirs},
+                                  {"id": 900, "body": marker() + "\nold", "author_id": ME}])
+                code, text = self.raw("report", "post", "--body-file", self.body_file("new"), "--date", DATE)
+                self.assertEqual(code, 0, text)
+                self.assertEqual(json.loads(text)["data"]["action"], "updated")
+                self.assertEqual(self.writes(), [edit_call(900, marker() + "\nnew")])
+                for part in hidden:
+                    self.assertNotIn(part, text)
+                    self.assertNotIn(part, (self.tmp / ".yanf/log.jsonl").read_text())
+
+    def test_strangers_marker_comments_holding_redactable_text_are_counted_and_never_shown(self):
+        rows = self.stranger_rows()
+        extra = [{"id": 100 + i, "body": f"{marker()}\n{theirs}"} for i, (_, theirs, _) in enumerate(rows)]
+        self.serve_extra([*extra, {"id": 900, "body": marker() + "\nold", "author_id": ME}])
+        code, text = self.raw("report", "post", "--body-file", self.body_file("new"), "--date", DATE, as_json=False)
+        self.assertEqual(code, 0, text)
+        self.assertIn("updated", text)
+        self.assertIn("  ! " + IGNORED.format(len(rows)), text)
+        self.assertEqual(self.writes(), [edit_call(900, marker() + "\nnew")])
+        log = (self.tmp / ".yanf/log.jsonl").read_text()
+        for _, _, hidden in rows:
+            for part in hidden:
+                self.assertNotIn(part, text)
+                self.assertNotIn(part, log)
+
+    def test_a_host_other_than_github_com_is_named_on_the_account_call(self):
+        remote = github.Remote("ghe.example.com", "o", "r")
+        self.hosts.script("gh", ["issue", "list"], stdout=json.dumps([{"number": self.N}]))
+        self.gh.serve_comments(self.N)
+        with mock.patch.object(github.GitHubTracker, "remote", return_value=remote):
+            self.posted("digest")
+        host = ["--hostname", "ghe.example.com"]
+        self.assertEqual([c for c in self.calls() if c[:2] == ACCOUNT_CALL], [[*ACCOUNT_CALL, *host]])
+        self.assertEqual(self.calls()[0], [*ACCOUNT_CALL, *host])
+
+
+class AccountTest(DigestCase):
+    """T-058: the account read is the first call of a post; when it fails nothing is posted
+    and no issue, label or pin is created, with or without an open digest issue."""
+
+    def post_fails(self, error):
+        res = self.fails("report", "post", "--body-file", self.body_file("digest"), "--date", DATE, error=error)
+        self.assertEqual(self.gh.issues(), {})
+        self.assertEqual(self.gh.labels(), set())
+        self.assertEqual(self.gh.pins(), [])
+        self.assertEqual(self.bodies(1), [])
+        self.assertNotIn("report-post", [e["event"] for e in self.events()])
+        return res["errors"][0]["message"]
+
+    def setUp(self):
+        super().setUp()
+        self.serve(1)  # no open digest issue: a post that got further would create one
+        self.mark()
+
+    def test_an_auth_failure_is_auth_and_no_other_call_is_made(self):
+        self.gh.fail_account(UNAUTHENTICATED)
+        self.post_fails("auth")
+        self.assertEqual(self.calls(), [ACCOUNT_CALL])
+
+    def test_a_rate_limit_is_retried_then_fails_and_creates_nothing(self):
+        self.gh.fail_account("HTTP 429: API rate limit exceeded\n")
+        self.post_fails("rate-limited")
+        self.assertEqual(self.clock.sleeps, [2, 4, 8])
+        self.assertEqual(self.calls(), [ACCOUNT_CALL] * 4)
+
+    def test_an_unreachable_host_is_unreachable_and_creates_nothing(self):
+        self.gh.fail_account("error connecting to api.github.com: dial tcp: lookup api.github.com: no such host\n")
+        self.post_fails("unreachable")
+        self.assertEqual(self.calls(), [ACCOUNT_CALL])
+
+    def test_a_403_for_an_installation_token_is_gh_failed_and_creates_nothing(self):
+        self.hosts.script("gh", ACCOUNT_CALL, stdout='{"message": "STDOUTWORDS"}', code=1,
+                          stderr="gh: Resource not accessible by integration (HTTP 403)\n")
+        message = self.post_fails("gh-failed")
+        self.assertEqual(self.calls(), [ACCOUNT_CALL])
+        self.assertIn("Resource not accessible by integration", message)
+        self.assertIn("nothing was posted", message)
+        self.assertNotIn("STDOUTWORDS", message)
+
+    def test_a_reply_without_an_integer_id_is_gh_failed_and_makes_no_other_call(self):
+        for reply in ("{}", '{"login": "x"}', '{"id": "7"}', '{"id": true}', '{"id": 7.5}',
+                      "not json STDOUTWORDS", "[7]", ""):
+            with self.subTest(reply):
+                self.gh.serve_account(reply=reply)
+                self.mark()
+                message = self.post_fails("gh-failed")
+                self.assertEqual(self.calls(), [ACCOUNT_CALL])
+                self.assertNotIn("STDOUTWORDS", message)
+
+    def test_a_failed_read_with_nothing_on_stderr_never_shows_its_stdout(self):
+        # the tracker's `_reason` falls back to stdout for an empty stderr; these two reads' stdout is raw
+        sentinel = "STDOUT" + "SENTINEL"
+        self.gh.serve_digest_issues(open=[4], closed=[])
+        path = self.body_file("digest")
+        for name, call, reply in (("the account", ACCOUNT_CALL, f'{{"message": "{sentinel}"}}'),
+                                  ("the comment list", page_call(1, 4), f'[{{"body": "{sentinel}"}}]')):
+            self.gh.serve_account()
+            self.hosts.script("gh", call, stdout=reply, stderr="", code=1)
+            for as_json in (True, False):
+                with self.subTest(name, json=as_json):
+                    code, text = self.raw("report", "post", "--body-file", path, "--date", DATE, as_json=as_json)
+                    self.assertEqual(code, 1, text)
+                    self.assertNotIn(sentinel, text)
+                    self.assertIn("exit 1", text)
+                    if as_json:
+                        self.assertEqual(json.loads(text)["errors"][0]["code"], "gh-failed")
+        self.assertEqual(self.bodies(4), [])
+        self.assertNotIn(sentinel, json.dumps(self.events()))
+
+    def test_an_open_digest_issue_gets_no_comment_either(self):
+        self.gh.serve_digest_issues(open=[4], closed=[])
+        self.gh.serve_comments(4)
+        self.gh.fail_account(UNAUTHENTICATED)
+        self.mark()
+        self.post_fails("auth")
+        self.assertEqual(self.calls(), [ACCOUNT_CALL])
+        self.assertEqual(self.bodies(4), [])
 
 
 class MarkdownTest(PostMixin, ProjectTest):

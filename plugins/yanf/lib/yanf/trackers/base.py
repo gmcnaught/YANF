@@ -17,9 +17,12 @@ exists, so an interrupted sync keeps what it made.
 
 `comment(art, body_md, key=None)` posts text on an epic's or task's item and
 returns `{ref, tracker, tracker_ref, action}`, plus `url` where the tracker
-has one. `action` is `created`, `updated` or `appended`. With `key`, a tracker
-that can find its earlier comment for that key replaces it, so a repeated call
-leaves one comment. The caller passes `body_md` through
+has one and, when the adapter has any, `warnings` (a list; the caller treats a
+missing key as empty and adds it after the body check's own). `action` is
+`created`, `updated` or `appended`. With `key`, a tracker that can find its
+earlier comment for that key replaces it, so a repeated call leaves one
+comment; on a tracker other people can write to, only a comment the posting
+account wrote counts as earlier. The caller passes `body_md` through
 `common.outgoing_body` first; an adapter never sends text that hasn't been.
 
 `post_digest(date, body_md)` stores the digest written for `date` (a checked

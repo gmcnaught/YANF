@@ -355,10 +355,26 @@ What each tracker does:
   `gh api repos/<owner>/<repo>/issues/<n>/comments --method POST -f body=<text>`,
   where `<n>` is the artifact's `tracker_ref`. With `--key`, the comment's
   first line is the hidden marker `<!-- yanf-note:<key> -->`. The command
-  first reads the issue's comments (100 to a page); if one of them, by any
-  author, has that marker as its first line, that comment is edited and none
-  is added. The first such comment is used when there are several. If the
-  read fails, nothing is written, so running it again can't leave two.
+  first reads the account `gh` is authenticated as (`gh api user`, with
+  `--hostname <host>` off github.com; one call, and only with `--key`), then
+  the issue's comments (100 to a page). A comment is the account's own when
+  its author's `user.id` is that account's id; the login isn't compared, so a
+  renamed account still finds its comments. If one of the account's own
+  comments has the marker as its first line, that comment is edited and none
+  is added. The first such comment is used when there are several. If a read
+  fails, nothing is written, so running it again can't leave two.
+
+  **A comment by anyone else that carries the marker is ignored**: never
+  edited, and never a reason to fail. When there are any, `warnings` gains
+  `ignored <n> comment(s) by other accounts carrying this marker`: the count
+  only, never their text or authors. The comment list is parsed as `gh`
+  printed it, unredacted, so nothing in another person's comment can stop the
+  post; nothing from it is shown or logged.
+
+  If the account can't be read, nothing is posted: `auth`, `unreachable` or
+  `rate-limited` as usual, and `gh-failed` for any other failure or a reply
+  without an id. A GitHub App installation token (such as Actions'
+  `GITHUB_TOKEN`) can't read `/user` and isn't supported.
 - **`markdown`**: appends the text to the artifact's `updates/<ref>/log.md`
   (`updates/epic-<name>/log.md` for an epic), under a heading with the time
   and who ran it. `--key` is accepted and ignored: the log keeps every entry.
@@ -381,7 +397,8 @@ asked to do anything, on every tracker:
   `reviewer:principal-reviewer@yanf-sdlc`, so they don't refuse. The body is
   sent with each match replaced by `[redacted]`, and the result's `warnings`
   names the lines (`line 2: redacted a credential-shaped value`; printed as
-  `!` lines in the text output).
+  `!` lines in the text output). The tracker's own warnings (the ignored
+  comments above) follow them.
 
 `data` is `{ref, tracker, tracker_ref, action, url, warnings}`. `action` is
 `created`, `updated` (a keyed comment was replaced) or `appended`
@@ -399,7 +416,7 @@ key, never the body.
 | `body-too-long` | the body is over the size limit |
 | `bad-type` | `<ref>` isn't an epic or task |
 | `bad-key` | the artifact's `tracker_ref` isn't an issue number |
-| `gh-failed` | a `gh` call failed (a read that failed adds nothing; a failed edit doesn't add a comment instead) |
+| `gh-failed` | a `gh` call failed (a read that failed adds nothing; a failed edit doesn't add a comment instead). With `--key`, also: the account `gh` uses can't be read (`gh api user` failed, as it does with a 403 for an installation token, or its reply has no integer `id`); nothing was posted |
 | `auth`, `unreachable`, `rate-limited` | as for `sync` |
 
 Exit 2: `usage` (no ref, no `--body-file`, a bad `--key`, an empty or
@@ -423,7 +440,10 @@ that day's digest.
 
 What each tracker does:
 
-- **`github`**: reads the open issues labelled `yanf-digest`
+- **`github`**: first reads the account `gh` is authenticated as
+  (`gh api user`, with `--hostname <host>` off github.com; one call per
+  post). If that fails, nothing is posted and no issue, label or pin is
+  created. Then it reads the open issues labelled `yanf-digest`
   (`gh issue list --label yanf-digest --state open`).
   - With one, the digest goes there.
   - With none, it creates the `yanf-digest` label if it is missing, creates
@@ -437,10 +457,14 @@ What each tracker does:
     others.
 
   The digest is a comment whose first line is the hidden marker
-  `<!-- yanf-digest:<date> -->`. If a comment on the issue already has that
+  `<!-- yanf-digest:<date> -->`. If a comment on the issue written by that
+  account (its author's `user.id` is the account's id) already has the
   marker as its first line, that comment is edited; otherwise one is added.
   The lookup is the one `tracker comment --key` uses (at most 500 comments;
-  a failed read writes nothing). The digest issue carries no `yanf-ref`
+  a failed read writes nothing; a comment by anyone else carrying the marker
+  is never edited and never stops the post, and `warnings` gains
+  `ignored <n> comment(s) by other accounts carrying this marker`). The
+  digest issue carries no `yanf-ref`
   label, so `yanf tracker sync` never reads or changes it.
 - **`markdown`**: writes `.yanf/reports/<date>.md` (creating the directory),
   replacing that date's file. **It does not commit**: the file is left for a
@@ -456,7 +480,7 @@ What each tracker does:
 | `issue`, `url` | `github`: the digest issue's number and the comment's address (`null` if `gh`'s reply didn't carry one) |
 | `issue_created` | `github`: `true` when this run created the digest issue |
 | `path` | `markdown`: the file, relative to the project |
-| `warnings` | Redacted lines, a failed pin, several open digest issues |
+| `warnings` | Redacted lines, a failed pin, several open digest issues, the count of ignored marker comments by other accounts |
 
 The command logs `report-post` with the tracker, date, action and the issue
 or path, never the body.
@@ -467,7 +491,7 @@ or path, never the body.
 | `body-too-long` | the body is over 60,000 characters or 120,000 bytes |
 | `too-many-comments` | the digest issue has more than 500 comments; nothing is added |
 | `not-found` | GitHub answered 404 for the digest issue's comments; no issue is created in its place |
-| `gh-failed` | a `gh` call failed. After a failed label or issue create nothing was posted; an issue that was created is found by its label on the next run |
+| `gh-failed` | a `gh` call failed. After a failed label or issue create nothing was posted; an issue that was created is found by its label on the next run. Also: the account `gh` uses can't be read (`gh api user` failed, as it does with a 403 for a GitHub App installation token such as Actions' `GITHUB_TOKEN`, which isn't supported, or its reply has no integer `id`); nothing was posted or created |
 | `auth`, `unreachable`, `rate-limited`, `no-remote` | as for `sync`; no local file changes |
 
 Exit 2: `usage` (no `--body-file`, an empty or unreadable body, a bad
