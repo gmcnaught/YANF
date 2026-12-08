@@ -46,7 +46,7 @@ import os
 import re
 import tempfile
 
-from .base import BaseDriver, NativeCommand, check_branch, combine_ci, host_error, stacking_result
+from .base import BaseDriver, NativeCommand, check_branch, combine_ci, host_error, protection, stacking_result
 from ..errors import YanfFail
 
 _STATES = {"OPEN": "open", "MERGED": "merged", "CLOSED": "closed"}
@@ -60,6 +60,11 @@ HEAD_FIELDS = "headRepositoryOwner,headRepository,isCrossRepository"
 LIST_FIELDS = "url,number,state," + HEAD_FIELDS
 VIEW_FIELDS = "state,reviewDecision,statusCheckRollup,baseRefName,headRefName,mergedAt,url," + HEAD_FIELDS
 FIRST_PARTY_OWNERS = {"github", "cli"}
+# The rules that apply to a branch, from every ruleset; gh fills in {owner} and {repo}.
+RULES_PATH = "repos/{owner}/{repo}/rules/branches/"
+# Rule type -> the flag it sets. Any other type is ignored.
+_RULE_FLAGS = {"pull_request": "pull_request_required", "non_fast_forward": "force_push_blocked",
+               "deletion": "deletion_blocked"}
 _PR_URL = re.compile(r"^https?://[^\s/]+/[^\s/]+/[^\s/]+/pull/\d+(?:[/?#]\S*)?$|^\d+$")
 
 
@@ -221,6 +226,16 @@ class GitHubDriver(BaseDriver):
 
     def retarget(self, pr, base):
         self._ok("pr", "edit", _pr_ref(pr), "--base", check_branch(base))
+
+    def branch_protection(self, branch):
+        """The rules GitHub's rulesets apply to `branch`, as `base.protection`. One read
+        (`gh api` with no method or field flags). Classic branch protection isn't read: it
+        needs admin rights. Raises `host-error` when the call fails or returns no list."""
+        rules = self._json("api", RULES_PATH + check_branch(branch))
+        if not isinstance(rules, list):
+            raise host_error("`gh api` returned no list of rules for the branch")
+        types = [r.get("type") for r in rules if isinstance(r, dict)]
+        return protection(branch, "rulesets", {flag: kind in types for kind, flag in _RULE_FLAGS.items()})
 
     def edit_pr(self, pr, title, body):
         """Set a pull request's title and body. The body goes through a file, as in `create_pr`."""

@@ -678,7 +678,11 @@ control that keeps unreviewed commits off `main` is server-side: branch
 protection that refuses direct pushes, and reviews dismissed when a pull
 request gets new commits. On YANF's own repository that is the "Protect Main"
 ruleset (pull request required, stale reviews dismissed on push, no force
-pushes, no deletion). The `PreToolUse` push rule sits in front of it. It reads
+pushes, no deletion). `yanf forge preflight` reports whether the base branch
+has that control (`base_protection`, read from GitHub's rulesets; classic
+branch protection isn't read, so a repository protected only that way gets a
+false warning). It is a report: nothing gates on it and YANF changes no host
+setting. The `PreToolUse` push rule sits in front of the ruleset. It reads
 the command text only, runs no git, and allows one explicit push form with
 both ends named. It finds `git` anywhere in a command (behind wrappers, in
 subshells and substitutions) and allows only git's builtin commands. It

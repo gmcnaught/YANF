@@ -87,7 +87,7 @@ Transitions are checked against the contract:
 | `yanf tracker preflight` | Can the tracker be reached? For `github`: is `gh` logged in for `origin`'s host, and is the repository public (a warning)? See [Trackers](#trackers) |
 | `yanf tracker sync` | Bring the tracker in line with `.yanf/`: create, update and close issues, recording each `tracker_ref`. A no-op for `markdown` |
 | `yanf tracker record <ref> <key> [--replace]` | Save a tracker key (an issue number) on an epic or task by hand; `--replace` changes one already recorded |
-| `yanf forge preflight` | Is the code host's CLI (`gh`/`glab`) logged in, and is native stacking available? See [Code hosts](#code-hosts-yanf-forge) |
+| `yanf forge preflight` | Is the code host's CLI (`gh`/`glab`) logged in, is native stacking available, and is the base branch protected (`base_protection`, a report only)? See [Code hosts](#code-hosts-yanf-forge) |
 | `yanf forge status <task>` | The task's pull request: `state`, `review_decision`, `ci`, `base` |
 | `yanf forge open <task>` | Push a verified task's verified commit to its branch, open its pull request against its stack base with the `yanf packet` body (or record the one already open), save `pr`, move it to `in-pr`. With native stacking on GitHub it puts the branch into a `gh stack` and submits it |
 | `yanf forge restack <task>` | After the task's pull request merged: move it to `done`, merge the new base into each dependent's branch (never a rebase), push them, retarget their pull requests. On GitHub, a dependent's branch that GitHub already rewrote is first set to `origin/<branch>` (`synced`), and a dependent whose pull request merged too is moved to `done`. The same with native stacking on GitHub; with native stacking on GitLab, `needs-person` |
@@ -288,6 +288,41 @@ succeeds and no third-party `gh` extension provides `stack` (GitHub's own
 `github/gh-stack` or `cli/gh-stack` count). GitLab stacks natively when
 `glab stack --help` succeeds. A failed check is `ok: false` with `auth`,
 `unreachable` or `rate-limited`.
+
+`preflight` also reports `base_protection`: whether the host protects the
+base branch (`[git] base`, else `origin`'s default branch, else `main` or
+`master`), which is the
+control that keeps unreviewed commits off it (design §8). It is a report
+only: no command refuses on it, and it never changes `ok` or the exit code.
+Only the `preflight` command asks for it; `status`, `open` and `restack`
+don't.
+
+| Key | Value |
+|---|---|
+| `branch` | the base branch that was asked about |
+| `pull_request_required` | `true` when a rule of type `pull_request` applies to the branch |
+| `force_push_blocked` | `true` for a `non_fast_forward` rule |
+| `deletion_blocked` | `true` for a `deletion` rule |
+| `source` | `rulesets`, `not-implemented` or `not-checked` |
+
+Each flag is `true`, `false` or `null` (unknown). On GitHub, `source` is
+`rulesets`: one read, `gh api repos/{owner}/{repo}/rules/branches/<base>`,
+the rules every ruleset applies to the branch. A rule type that is listed
+is `true`, one that isn't is `false`, and other types are ignored; a branch
+with no rules has three `false`. If that call fails (not found, the host
+unreachable, rate limited after the usual retries, output that isn't a list
+of rules), the three flags are `null`, `source` stays `rulesets`, and the
+human output says `couldn't be checked` with the error code. When
+authentication fails, the rules aren't asked for: three `null`, `source:
+"not-checked"`. On GitLab it isn't implemented: three `null`, `source:
+"not-implemented"`, no host call.
+
+The human output adds one line for base protection, and a second line
+starting `warning:` when `pull_request_required` is `false` (never for
+`null`). Classic branch protection isn't read, because reading it needs
+admin rights on the repository. A repository protected only that way, with
+no ruleset, reports three `false` and gets the warning although it is
+protected.
 
 **`status <task>`** reads the task's `pr` (`no-pr` without one): `state`
 (`open`, `merged`, `closed`), `review_decision` (`approved`,
