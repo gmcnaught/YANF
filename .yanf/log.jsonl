@@ -1220,3 +1220,4 @@
 {"ts": "2026-12-09T13:16:50Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-101", "frm": "in-progress", "to": "in-verify", "why": null}
 {"ts": "2026-12-09T13:17:15Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-101", "frm": "in-verify", "to": "in-progress", "why": "T-100 finding: Claude Code matches dir/** at any depth; rules.pathspecs must agree"}
 {"ts": "2026-12-09T13:18:34Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-094", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-09T13:20:27Z", "actor": "Grant McNaught", "event": "review", "ref": "T-094", "result": "PASS"}
