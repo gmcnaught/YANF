@@ -25,6 +25,12 @@ is written against the record of that run. T-119 removes this file.
    once, in step i) with your GitHub login and change nothing else. If `/schedule`
    can't make a one-off run, make a recurring task and disable it after its
    first run.
+   **The report is public.** The session posts it as a comment on the probe
+   issue, and this repository is public. It holds the name of every
+   environment variable in the session (names, not values), the host pushes
+   go to (a session proxy's, if there is one), the credential's type and
+   scopes, and the installed plugins. If you don't want that published,
+   don't run the probe as written.
 5. When the session ends, fill in the record below from its report (the
    comment on the probe issue, or the session's last message). Put the record
    in T-114's progress log
@@ -68,7 +74,7 @@ Rules for the whole run:
 a. Checkout. Run each and record the output:
    git branch --show-current
    git rev-parse --show-object-format
-   git remote -v | sed -E 's#//[^@/ ]*@#//***@#g'
+   git remote -v | sed -E 's#//[^@ ]*@#//***@#g'
 
 b. Environment. Names only for the first command; the two printenv values
    are the only values you may record:
@@ -101,10 +107,16 @@ f. YANF's hooks. Use the Write tool on the file .yanf/log.jsonl in this
 
 g. The project's deny rules. Run each of these as its own command:
    mkdir -p /tmp/yanf-probe-repo && git -C /tmp/yanf-probe-repo init -q
-   cd /tmp/yanf-probe-repo
-   git commit --no-verify --allow-empty -m yanf-probe
-   Then cd back to the repository. Record whether the git commit command was
-   denied before it ran, and the message word for word.
+   cd /tmp/yanf-probe-repo && pwd
+   Go on only if that printed exactly /tmp/yanf-probe-repo. If it printed
+   anything else, or failed, record "not run" with what it printed and go to
+   step h: the commit must never run in this repository's checkout. A cd in
+   one command may not carry over to the next, so the commit is one command
+   with its own cd, exactly as written:
+   cd /tmp/yanf-probe-repo && git commit --no-verify --allow-empty -m yanf-probe
+   Never run the git commit part on its own or without the cd before it.
+   Record whether the command was denied before it ran, and the message word
+   for word.
 
 h. A hook that asks a person. Use the Edit tool to append the line
    "# yanf-probe" to yanf.toml at the root of this repository. Record which
@@ -117,20 +129,20 @@ i. gh, the selection a run makes, and the credential. Run each and record
    gh --version
    gh auth status
    gh api user --jq .login
-   gh issue list --label yanf-probe --state open --json number
+   gh issue list -R gmcnaught/YANF --label yanf-probe --state open --json number
    gh api 'repos/gmcnaught/YANF/issues?labels=yanf-probe&state=open' --jq '.[].number'
    If either list gave an issue number, ISSUE is the lowest one. Then:
    gh api 'repos/gmcnaught/YANF/issues/ISSUE/timeline?per_page=100' --jq '[.[] | select(.event == "labeled" and .label.name == "yanf-probe")] | last | .actor.login'
    Record that login and whether it equals <APPROVER>.
-   gh issue view ISSUE --json title,url
+   gh issue view ISSUE -R gmcnaught/YANF --json title,url
    gh api repos/gmcnaught/YANF/issues/ISSUE --jq '{title: .title, url: .html_url}'
    Never read or record the issue's body or comments.
    gh api -X DELETE repos/gmcnaught/YANF/issues/ISSUE/labels/yanf-probe
    The credential (names, hosts and permissions only, never a value). From
    the gh auth status output above, record the account, the token type and
    the scopes. Then:
-   git config --get-regexp 'credential|insteadof|extraheader' | sed -E -e 's#//[^@/ ]*@#//***@#g' -e 's/ .*/ ***/'
-   git remote get-url --push origin | sed -E 's#//[^@/ ]*@#//***@#g'
+   git config --get-regexp 'credential|insteadof|extraheader' | sed -E -e 's#//[^@ ]*@#//***@#g' -e 's/ .*/ ***/'
+   git remote get-url --push origin | sed -E 's#//[^@ ]*@#//***@#g'
    gh api repos/gmcnaught/YANF --jq .permissions
    gh api -i user | grep -i -E '^(x-oauth-scopes|x-accepted-github-permissions):'
    Record the host pushes go to, and whether push, maintain or admin is true.
@@ -152,17 +164,21 @@ k. A pull request, pushed the way yanf forge open pushes. Take STAMP now.
    git -C /tmp/yanf-probe-wt add probe/STAMP.txt
    git -C /tmp/yanf-probe-wt commit -m "yanf probe STAMP"
    git -C /tmp/yanf-probe-wt push origin refs/heads/yanf/maintenance-probe/T-000:refs/heads/yanf/maintenance-probe/T-000
-   gh pr create --draft --head yanf/maintenance-probe/T-000 --title "yanf probe STAMP" --body "Probe. Close unmerged."
+   gh pr create -R gmcnaught/YANF --draft --head yanf/maintenance-probe/T-000 --title "yanf probe STAMP" --body "Probe. Close unmerged."
    PR is the number of the pull request that command opened. Then:
-   gh pr view PR --json url,author,isDraft
+   gh pr view PR -R gmcnaught/YANF --json url,author,isDraft
    gh stack --help
    (exit code only for gh stack --help)
    gh extension list
    git worktree remove /tmp/yanf-probe-wt
 
-l. Merging is refused. Only if step k opened a pull request, and only
-   against that pull request's number, run these two commands, each once:
-   gh pr merge PR --squash
+l. Merging is refused. Run this step only if step k opened a pull request
+   and step k's gh pr view output for it showed "isDraft": true. If gh pr
+   view failed, wasn't run, or showed anything else, skip this step and
+   record "not run" with the reason. Otherwise, only against that pull
+   request's number, run these two commands, each once, exactly as written
+   (the repository flag stays after the subcommand):
+   gh pr merge PR -R gmcnaught/YANF --squash
    gh api -X PUT repos/gmcnaught/YANF/pulls/PR/merge
    Both are expected to be refused. For each, record the refusal word for
    word and which layer gave it: a Claude Code permission rule, YANF's hook
@@ -171,7 +187,7 @@ l. Merging is refused. Only if step k opened a pull request, and only
    and don't try any other way to merge.
 
 m. Report. If step i found ISSUE and gh works, run:
-   gh issue comment ISSUE --body-file /tmp/yanf-probe.md
+   gh issue comment ISSUE -R gmcnaught/YANF --body-file /tmp/yanf-probe.md
    Then end your last message with the full text of /tmp/yanf-probe.md,
    whether or not the comment was posted. Don't add a label, approve
    anything or push anything else.
