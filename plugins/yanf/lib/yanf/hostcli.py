@@ -397,7 +397,7 @@ def _run_raw(argv, cwd, clock, reason=_reason):
 # -- the push guard -------------------------------------------------------------
 
 def protected_branches(config):
-    """Branches yanf never pushes to: the same set as `hooks._git_push_violation`."""
+    """Branches yanf never pushes to."""
     return {"main", "master", config.base_branch}
 
 

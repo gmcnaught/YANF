@@ -920,8 +920,8 @@ up where the last run stopped.
   with native stacking on GitHub: restack runs no `gh stack` command. The
   sync (a branch GitHub already rewrote, set to `origin/<branch>`) is local
   only and pushes nothing; neither does moving a merged dependent to `done`.
-- These pushes run inside `yanf`, so the hooks' push rules don't see them;
-  the guard applies the same limits. The conductor runs `yanf forge open` and
+- These pushes run inside `yanf`, where neither Claude Code's hooks nor its
+  permission rules see them; the guard is their limit. The conductor runs `yanf forge open` and
   `yanf forge restack` under its `Bash(yanf *)` permission, without a prompt;
   the owner approved this for restack.
 
@@ -944,15 +944,13 @@ Exit 2: `no-cli`, `bad-config` (an unknown `forge`), `usage`.
 ## Hooks (with the plugin enabled)
 
 The `yanf` plugin's hooks apply to Claude's tool calls, never to your own
-terminal. In a project with a `yanf.toml`, they:
+terminal. In a project with a `yanf.toml`, they hold YANF's own rules (what
+the hook leaves to other tools is [below](#what-other-tools-hold)):
 
 | Rule | Applies to |
 |---|---|
 | Deny `yanf gate approve`, `--allow-unchecked`, `yanf risk set --lower`, and merging PRs/MRs: the `gh pr merge`, `gh stack merge` and `glab mr merge` commands, and the same merge through the host's API (see [The merge rule](#the-merge-rule)) | all agents and the main conversation (except recorded chat approvals; see below) |
 | Deny edits that lower `impact`, `likelihood` or `risk` | all agents and the main conversation |
-| Allow one push form and deny every other push, wherever `git` appears in a command; deny git commands the hook can't read (see [The push rule](#the-push-rule)) | all agents and the main conversation |
-| Deny git config that can turn a command into a push or change one: `-c`/`--config-env`, `GIT_CONFIG*` variables, `git config` writes, and edits or shell writes to git's config files | all agents and the main conversation |
-| Deny writes to verify evidence: `check.json`, and a verify report's `commit:` | all agents and the main conversation |
 | Deny writes that add approval fields or `status: approved`; deny edits to `.yanf/log.jsonl` | all agents and the main conversation |
 | Deny edits to a task worktree's own `.yanf/` copy | all agents and the main conversation |
 | Ask before an edit outside the task's `scope` | edits in a task worktree |
@@ -987,138 +985,46 @@ merged in GitHub's web or mobile app (`gh pr merge` fails on one; GitHub
 requires its asynchronous merge API), merging one also merges the open pull
 requests below it in the stack, and GitHub then restacks the rest itself.
 
-### The push rule
+### What other tools hold
 
-The hook is defense in depth, not the control: what keeps unreviewed commits
-off `main` is the host's branch protection (design §8). It reads the command
-text only and runs no git. The one push it allows is
+The hook holds YANF's own rules: they know YANF's files, and no shared tool
+does. It doesn't read git commands. It has no rule about pushes, git settings
+or check evidence, so a search for the words `git push`, a here-document that
+mentions git settings, or git output piped to `python3` all run. What those
+rules guarded is held by maintained tools (design §8):
 
-```
-git [-C <path>]… push [opts] <remote> <src>:<dst> [<src>:<dst>…]
-```
+| Concern | Held by |
+|---|---|
+| The base branch: a pull request is required; no force push, no deletion | the code host's ruleset or branch protection (`yanf forge preflight` reports it) |
+| Tests and file hygiene on every pull request | CI, as required status checks |
+| Secrets, private keys, conflict markers, broken YAML, TOML and JSON, large files | [pre-commit](https://pre-commit.com) with pre-commit-hooks and gitleaks (`.pre-commit-config.yaml`), run by `yanf check` and by CI |
+| Early refusal of the usual wrong commands (merging, force-pushing, pushing to the base branch, committing with `--no-verify`) | Claude Code permission rules (`.claude/settings.json`) |
+| Check evidence (`check.json`, a verify report's `commit:`) | CI runs the whole suite on each pull request, so evidence written by hand can't merge a failing change |
 
-- `opts` are only these exact words, anywhere after `push`: `-u`,
-  `--set-upstream`, `-n`, `--dry-run`, `-v`, `--verbose`, `-q`, `--quiet`,
-  `--porcelain`, `--no-follow-tags`, `--no-recurse-submodules`. Clusters
-  (`-uv`), abbreviations and every other option (`-f`, `--force*`,
-  `--mirror`, `--all`, `--branches`, `--tags`, `--delete`, `-o`,
-  `--push-option`, `--receive-pack`, `--no-verify`, …) are denied.
-- `-C <path>` is the only global option; `-c`, `--config-env`, `--git-dir`,
-  `--work-tree`, `--namespace` and the rest are denied on a push.
-- One remote, then at least one refspec. Each has a non-empty `src`, a `:`
-  and a non-empty `dst`, with no leading `+` or `^` and no `*`.
-- `dst`, with leading `refs/heads/` and `heads/` removed and compared without
-  case, isn't `main`, `master`, the base branch, `HEAD` or `@`.
-- `git` is the command itself, with nothing before it (no `env`, `nice` or
-  other wrapper, no assignments, no `xargs`); every word is written out (no
-  `$`, globs, braces, `~` or backslashes); and nothing in the same command
-  defines a function or alias or changes `PATH`.
+**A project whose host doesn't protect its base branch has no check on
+pushes to it.** Protect the base branch on the host; `/yanf:init` says so, and
+`yanf readiness` reports whether CI runs a pre-commit config.
 
-With both ends named, git ignores `remote.*.push`, `push.default` and
-`branch.*`, so the destination is the one written. The base branch is
-`[git] base`, or else is read from git's files the way YANF reads it
-elsewhere; if they can't be read, every push is denied until a person sets
-`[git] base` in `yanf.toml`.
+Permission rules match the command text Claude writes and aren't a security
+boundary (Claude Code's documentation says so): `git push origin main` is
+refused, `sh -c 'git push origin main'` isn't. They catch mistakes; the ruleset
+is the control. No permission rule covers `yanf gate approve`: a deny rule
+can't tell the main conversation from a subagent, so it would end approvals in
+chat. The hook holds that one.
 
-Agents ship with `yanf forge open <task>`. To push a task branch by hand,
-use the explicit form: `git push origin refs/heads/B:refs/heads/B`. A push
-that would need `-c` (for example `-c push.negotiate=true`) sets it once
-instead, with `git config push.negotiate true`, then pushes in that form.
-
-**Every git is found.** The command is split into simple commands at `;`,
-`&`, `&&`, `|`, `||`, `|&`, newlines, `(`, `)`, `{`, `}`, `$(`, `<(`, `>(`
-and backticks, outside quotes, and any word whose basename is `git` starts a
-git invocation, wherever it is. Beyond the push form, for every git that
-runs:
-
-- **Builtins only.** The subcommand must be one of git's built-in commands
-  (git 2.43's list): no aliases, `git submodule`, `git lfs` or other
-  `git-<name>` programs, since an alias can come from config the hook can't
-  see. Run the builtin it stands for. A subcommand that is quoted, escaped or
-  built by the shell, a global option the hook doesn't know (put options after
-  the subcommand), and `git send-pack` or `git http-push` are denied.
-- **No hidden arguments.** git run by `xargs`, `parallel` or `find -exec` is
-  denied.
-- **Pipes.** In a command that runs git, a pipe may lead only into `grep`,
-  `egrep`, `fgrep`, `head`, `tail`, `wc`, `sort`, `uniq`, `cut`, `tr`, `cat`,
-  `less`, `column`, `jq`, `nl`, `tac`, `tee`, or `sed` whose script uses only
-  `s`, `y`, `p`, `d`, `q` and similar (no `e` command or `w` flag). Anything
-  else could run text from git's output, such as a commit message, as a push.
-- **Substitutions.** `$(…)`, backticks, `<(…)` or `>(…)` holding git may feed
-  only `git`, `echo`, `printf`, `test`, `[`, `[[`, `cd` and the filters above
-  (plus `diff`, `cmp` and `comm` for `<(…)` and `>(…)`). An assignment isn't
-  one of them, so `sha=$(git rev-parse HEAD)` is denied: run the git command
-  on its own, then use its output. A shell or `eval` fed by a pipe,
-  substitution or here-document in a command with git is denied too.
-- **The fallback.** A `push` word after a `git` word (or in the same simple
-  command, or anywhere once the command runs a shell, `eval`, `source`,
-  `exec`, `xargs`, `parallel`, `find -exec` or `env -S`) must be the subcommand of a push checked
-  above, or sit in the literal `-m`/`--message` of a command that is only one
-  `git commit`, `git tag` or `git merge`. Any other denies the command:
-  `sh -c 'git push …'`, `eval "git push …"`, `g=git; $g push …`,
-  `git rebase --exec 'git push …'`, and also `grep "git push" docs/cli.md`.
-  Search text with the Grep tool and write commit messages with
-  `git commit -F <file>`; otherwise rephrase the text or put it in a file.
-
-Every push denial shows the allowed form and `yanf forge open <task>`.
-
-### Git config
-
-Config can turn a command into a push (`alias.*`, `include.*`,
-`includeIf.*`, `help.autocorrect`) or change one (`push.pushOption`,
-`remote.<r>.push`, `remote.<r>.mirror`). For all agents and the main
-conversation the hook denies:
-
-- `-c` or `--config-env` that sets one of those keys, on any git command
-  (keys compared without case), or whose key the shell builds;
-- a command with git in it that assigns or exports a `GIT_CONFIG*` variable
-  (inline, through `env`, or with `export` or `declare`);
-- `git config` writes of those keys, in every form (`<key> <value>`, `set`,
-  `--add`, `--replace-all`, `--rename-section` of their sections) and to every
-  file (`--file`, `--global`, `--local`, `--worktree`, `--system`), plus
-  `git config --edit`, options the hook doesn't know and keys it can't read.
-  Reads (`--get*`, `--list`, `get`, `list`) and removals (`--unset*`,
-  `unset`) are fine, as is any other key, like `push.negotiate`;
-- Edit, Write, MultiEdit and NotebookEdit of git's config files
-  (`.git/config`, `config.worktree`, `~/.gitconfig`, `gitconfig`,
-  `~/.config/git/config` or under `$XDG_CONFIG_HOME`, and a `.git` file),
-  and shell writes to them (redirects, `tee`, `sed -i`, `cp`/`mv` targets,
-  `dd of=`, file-writing code), whether or not the command runs git. Reading
-  them is fine.
-
-### Verify evidence
-
-`check.json` and a verify report's `commit:` bind a verify to the commit it
-covered ([Verify is bound to a commit](#verify-is-bound-to-a-commit)). Only
-`yanf check --task` and `yanf review record` write them, and those writes
-aren't hooked. For all agents and the main conversation the hook denies:
-
-- Edit, Write, MultiEdit and NotebookEdit of `.yanf/**/updates/*/check.json`,
-  creating one included;
-- edits to `.yanf/**/updates/*/verify*.md` that add, remove or change the
-  frontmatter's `commit:`. An edit that leaves it as it is (a fix to the
-  Summary, say) is fine;
-- shell writes it can detect: a redirect into `check.json`, or into a verify
-  report in a command that mentions `commit:`, and in-place writers (`sed -i`,
-  `perl -i`, `tee`, `write_text`, a write-mode `open`, `os.O_*` flags) in a
-  command that names `check.json`, or names a verify report and mentions
-  `commit:`. Read them with the Read or Grep tool, `jq` or
-  `cat`.
+In this repository, `pre-commit run --all-files` is the `hygiene` entry under
+`[feedback]`; if pre-commit isn't installed, `yanf check` fails with the
+install command. At commit time gitleaks reads staged changes only, so CI's
+`hygiene` job also runs
+`pre-commit run --all-files --hook-stage manual gitleaks-dir`, which scans
+every file's contents. Agents ship with `yanf forge open <task>`; to push a
+task branch by hand, use `git push origin refs/heads/B:refs/heads/B`.
 
 ### When a hook fails
 
-Every rule but one fails open: if a hook hits an internal error it allows the
-call and writes the error to `.yanf/cache/hook-errors.log`, so a bug can't
-lock you out. The push checks fail closed. They run on every Bash command
-whose text contains `git`, and an internal error there denies the call (and
-logs the traceback), because a false allow could land unreviewed commits on a
-protected branch. Commands without `git` are unaffected, and your own
-terminal never is.
-
-If a bug locks agents out of git, read `.yanf/cache/hook-errors.log`, then
-roll back from your own terminal: revert the release's merge on main
-(`git revert -m 1 <merge>`) and reinstall the previous yanf release, or
-disable the yanf plugin in `/plugin` until then.
+Every rule fails open: if a hook hits an internal error it allows the call and
+writes the error to `.yanf/cache/hook-errors.log`, so a bug can't lock you
+out. Your own terminal is never affected.
 
 ## Risk rules
 

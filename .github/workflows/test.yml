@@ -25,6 +25,31 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+      # tests/test_hooks_tools.py runs pre-commit on planted files in a temporary repository.
+      - run: pip install pre-commit==4.7.0
       - run: python3 -m unittest discover -s tests -v
       - run: python3 plugins/yanf/bin/yanf validate
       - run: python3 plugins/yanf/bin/yanf components
+
+  # File hygiene and secrets (.pre-commit-config.yaml). Marketplace actions that check out don't
+  # work in a SHA-256 repository, so this installs and runs pre-commit directly.
+  hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
+          git fetch -q --depth 1 origin "${{ github.ref }}"
+          git checkout -q FETCH_HEAD
+          git log -1 --format='%H %s'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install pre-commit==4.7.0
+      - run: pre-commit run --all-files
+      # At commit time gitleaks reads staged changes only, and a fresh checkout has none:
+      # this stage reads every file's contents.
+      - run: pre-commit run --all-files --hook-stage manual gitleaks-dir

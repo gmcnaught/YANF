@@ -433,29 +433,6 @@ SUBPROCESS_LIMIT = 100
 #: entry may be removed or its limit lowered, but a new id or a higher limit needs a person's
 #: approval; test_subprocess_guard pins both.
 SUBPROCESS_ALLOWANCE = {
-    # The hook tables (R11 keeps them whole): hooks.handle runs git for each case.
-    "test_hooks_gitconfig.FailClosedConfigTest.test_push_check_error_denies_config_commands": (
-        860, "every DENIED config command through hooks.handle with the push check failing (776)"),
-    "test_hooks_push.FailClosedTest.test_hook_runs_no_git": (
-        860, "the unpatched pass runs every push case through hooks.handle with real git (774)"),
-    "test_hooks_push.NoBaseBranchTest.test_hook_runs_no_git": (
-        860, "the unpatched pass runs every push case through hooks.handle with real git (774)"),
-    "test_hooks_gitconfig.FailClosedConfigTest.test_hook_runs_no_subprocess": (
-        680, "the unpatched pass runs every config case through hooks.handle with real git (618)"),
-    "test_hooks_push.AllowListTest.test_denied_pushes_show_the_allowed_form": (
-        510, "every DENIED_PUSH case through hooks.handle, which runs git for each (462)"),
-    "test_hooks_gitconfig.ConfigBashTest.test_denied_with_the_rule_and_the_allowed_form": (
-        350, "every DENIED and DENIED_FILES_NO_GIT case through hooks.handle (318)"),
-    "test_hooks_gitconfig.ConfigBashTest.test_allowed": (
-        330, "every ALLOWED config command through hooks.handle, which runs git for each (300)"),
-    "test_hooks_push.AllowListTest.test_allowed": (
-        210, "every ALLOWED command through hooks.handle, which runs git for each (189)"),
-    "test_hooks_push.NoBaseBranchTest.test_allowed_push_needs_the_base_branch_set": (
-        210, "every ALLOWED command through hooks.handle without a base branch (189)"),
-    "test_hooks_push.AllowListTest.test_fallback_denies_and_says_how_to_get_around_it": (
-        140, "every DENIED_FALLBACK case through hooks.handle (123)"),
-    "test_hooks_evidence.EvidenceHookTest.test_shell_writes_denied": (
-        210, "each shell write to the evidence files through hooks.handle (186)"),
     # Real git against a bare origin, plus the gh/glab doubles.
     "test_forge_restack.RestackMergeOptionsTest.test_merge_options_dont_change_the_merges": (
         300, "a full restack of a fresh chain for each of four merge options (268)"),

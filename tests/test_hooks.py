@@ -126,15 +126,28 @@ class HookTest(ProjectTest):
                 else:
                     self.assertIsNone(out)
 
-    def test_git_push_rules(self):
-        self.assertEqual(self.bash("git push -u origin yanf/login/T-001"), "deny")  # no explicit :dst
-        self.assertEqual(self.bash("git status && git push origin main"), "deny")
-        self.assertEqual(self.bash("git push origin HEAD:refs/heads/master"), "deny")
-        self.assertEqual(self.bash("git push --force origin yanf/login/T-001"), "deny")
-        self.assertEqual(self.bash("git push --force-with-lease"), "deny")
-        self.assertEqual(self.bash("git push origin +yanf/login/T-001"), "deny")
-        self.assertEqual(self.bash("GIT_TRACE=1 git -C /x push origin main"), "deny")
-        self.assertEqual(self.bash("git log --oneline main"), "allow")
+    def test_the_hook_reads_no_git_commands(self):
+        # T-175: the code host's ruleset holds the base branch, and Claude Code permission rules
+        # refuse the usual wrong pushes. The hook has no rule about pushes or git settings, so the
+        # commands the old shell reader denied by mistake run, for every caller.
+        for command in (
+            "grep -rn 'git push' docs/",
+            "cat > notes.md <<'EOF'\nSet it once with git config alias.co checkout, then git push.\nEOF",
+            "git log --format=%s -5 | python3 -c 'import sys; print(sys.stdin.read())'",
+            "git push origin refs/heads/yanf/login/T-001:refs/heads/yanf/login/T-001",
+            "git log --oneline main",
+        ):
+            for agent in (None, IMPL):
+                with self.subTest(command=command, agent=agent):
+                    self.assertEqual(self.bash(command, agent), "allow")
+
+    def test_merges_and_approvals_are_denied_to_subagents_too(self):
+        for command in ("gh pr merge 12 --squash", "gh stack merge", "glab mr merge 3",
+                        "gh api -X PUT repos/o/r/pulls/9/merge", "yanf gate approve prd/login",
+                        'yanf gate approve prd/login --via chat --as Pat --quote "approve prd/login"'):
+            for agent in (IMPL, PM):
+                with self.subTest(command=command, agent=agent):
+                    self.assertEqual(self.bash(command, agent), "deny")
 
     def test_shell_writes_to_approval_fields(self):
         self.assertEqual(self.bash("grep -n approved_by .yanf/prds/login.md"), "allow")

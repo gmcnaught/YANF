@@ -78,6 +78,8 @@ validate   = "python3 plugins/yanf/bin/yanf validate"
 components = "python3 plugins/yanf/bin/yanf components"
 # lint = "ruff check ."
 test = "python3 tests/parallel.py"   # every test, one module per CPU; CI runs plain unittest discover
+# File hygiene and secrets (.pre-commit-config.yaml), as CI's hygiene job runs it.
+hygiene = "if command -v pre-commit >/dev/null; then pre-commit run --all-files; elif command -v uvx >/dev/null; then uvx pre-commit@4.7.0 run --all-files; else echo 'error: pre-commit is not installed. Fix: pipx install pre-commit, or uv tool install pre-commit, then run yanf check again.'; exit 1; fi"
 
 # [feedback.suites.qa]
 # e2e = "npx playwright test"

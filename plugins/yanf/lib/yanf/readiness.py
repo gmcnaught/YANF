@@ -18,6 +18,10 @@ SKIP_DIRS = {".git", "node_modules", "vendor", "dist", "build", ".venv", "venv",
              ".tox", ".mypy_cache", ".pytest_cache", "third_party"}
 KEEP_HIDDEN = {".github", ".gitlab", ".claude"}
 LARGE_FILE_LINES = 1000
+# gitleaks under `pre-commit run --all-files` reads staged changes only; the second command scans
+# committed files (the manual-stage `gitleaks-dir` hook /yanf:init offers).
+_HYGIENE_IN_CI = ("run `pre-commit run --all-files` in CI on every pull request, and scan committed files for "
+                  "secrets there too (`pre-commit run --all-files --hook-stage manual gitleaks-dir`)")
 
 
 def _files(root):
@@ -42,6 +46,13 @@ def _is_test(p):
     return bool(parts & {"test", "tests", "spec", "specs", "__tests__", "testbench", "tb"}) or (
         name.startswith("test_") or "_test." in name or ".test." in name or ".spec." in name or name.endswith("_tb.v")
     )
+
+
+def _text(path):
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
 
 
 def _check(id_, label, max_, status, detail, fix=None):
@@ -120,7 +131,19 @@ def assess(config):
                          f"{len(ci)} config file(s)" if ci else "no CI configuration found",
                          None if ci else "run the [feedback] checks in CI on every pull request"))
 
-    # 8. Large files
+    # 8. File hygiene and secrets: a pre-commit config, run by CI. The hook has no rule for
+    # these, and CI is where they hold for every pull request.
+    in_ci = [n for n in ci if "pre-commit" in _text(root / n)]
+    st = "fail" if ".pre-commit-config.yaml" not in names else "pass" if in_ci else "warn"
+    checks.append(_check("hygiene", "Pre-commit checks in CI", 5, st,
+                         {"fail": "no .pre-commit-config.yaml", "warn": "a pre-commit config that CI doesn't run",
+                          "pass": f"run by {', '.join(sorted(in_ci))}"}[st],
+                         {"fail": "add a .pre-commit-config.yaml (file checks and a secret scanner; /yanf:init "
+                                  f"offers one) and {_HYGIENE_IN_CI}",
+                          "warn": _HYGIENE_IN_CI,
+                          "pass": None}[st]))
+
+    # 9. Large files
     big = []
     for f in code:
         try:
@@ -136,7 +159,7 @@ def assess(config):
                          "none over the limit" if not big else ", ".join(f"{p} ({n})" for n, p in big[:5]),
                          None if not big else "split large files so agents can read and change them in pieces"))
 
-    # 9. Module documentation
+    # 10. Module documentation
     mods = sorted({f.parts[0] if f.parts[0] != "src" or len(f.parts) < 3 else "/".join(f.parts[:2])
                    for f in code if len(f.parts) > 1})
     if not mods:
