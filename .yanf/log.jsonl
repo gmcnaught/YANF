@@ -1378,3 +1378,12 @@
 {"ts": "2026-12-09T18:14:10Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/role-overlays", "frm": "open", "to": "in-progress", "why": "rollup from T-082"}
 {"ts": "2026-12-09T18:14:19Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-063", "frm": "open", "to": "in-progress", "why": null}
 {"ts": "2026-12-09T18:14:19Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/pm-proposals", "frm": "open", "to": "in-progress", "why": "rollup from T-063"}
+{"ts": "2026-12-09T18:14:48Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-107", "frm": "in-verify", "to": "in-progress", "why": "Harness review: four medium fixes (Grep/Glob denial and canary checks for token reads, /proc/version probe, setup-python pinned by SHA, tests read the allow sources)"}
+{"ts": "2026-12-09T18:14:48Z", "actor": "Grant McNaught", "event": "new", "ref": "I-057", "type": "intake"}
+{"ts": "2026-12-09T18:16:09Z", "actor": "Grant McNaught", "event": "review", "ref": "T-113", "result": "PASS"}
+{"ts": "2026-12-09T18:16:35Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-113", "pr": "https://github.com/gmcnaught/YANF/pull/190", "created": true}
+{"ts": "2026-12-09T18:16:36Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-113", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-09T18:16:44Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-178", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-09T18:16:45Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-102", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-09T18:16:45Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/learnings-tune", "frm": "in-progress", "to": "done", "why": "rollup from T-102"}
+{"ts": "2026-12-09T18:16:45Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-056", "frm": "triaged", "to": "duplicate", "why": "Fixed by T-102's follow-up PR #189 (merged)"}

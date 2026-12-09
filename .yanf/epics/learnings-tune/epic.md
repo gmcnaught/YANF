@@ -2,9 +2,9 @@
 name: learnings-tune
 title: "Learnings: review feedback that stays with the project, and yanf tune to prune stale rules"
 prd: learnings-tune
-status: in-progress
+status: done
 created: 2026-12-08T20:22:49Z
-updated: 2026-12-09T13:05:35Z
+updated: 2026-12-09T18:16:45Z
 tracker_ref: "61"
 ---
 
