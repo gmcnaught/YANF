@@ -82,8 +82,10 @@ and report the command and its error.
    `yanf tracker sync --json`. If either has `ok: false`, stop and report it.
    Post nothing: a digest from a failed sync would be wrong.
 
-2. **Facts.** `yanf report digest --json` (add `--since <window>` if one was
-   given). Don't compute state yourself; everything in the digest comes from
+2. **Facts.** `yanf report digest --main --json` (add `--since <window>` if
+   one was given). `--main` has `yanf` read CI at the tip of the base branch
+   from the code host into `data.main_health`; you still run no `gh`
+   yourself. Don't compute state yourself; everything in the digest comes from
    `data`. Let `<date>` be the first ten characters of `data.as_of`
    (`2026-12-09`); use it for every key and for `--date`. It is the UTC
    date: an evening pass in a timezone behind UTC lands on the next day's
@@ -129,6 +131,7 @@ and report the command and its error.
    - <ref> unblocked by <depends_on>
    - <epic ref> <done>/<total> (<percent>%): <done_since> done
    **AT RISK**
+   - <branch> CI failing at <first 12 of sha>: <n> failing check(s)
    - <ref> stale <age_days>d: <one-line diagnosis>
    - <ref> failed verify: <one-line diagnosis>
    - <ref> stale <age_days>d and failed verify: <one-line diagnosis>
@@ -153,15 +156,28 @@ and report the command and its error.
      `<ref> <title>: <to>`, with ` (<moves> moves)` when `moves` is above 1.
      Then the `unblocked` rows, then each `epics` row whose `done_since`
      isn't empty.
-   - AT RISK: one line per stuck task of step 3. A task that is in `stale`
-     and is also a `verify-failing` item gets the one `stale <age_days>d and
-     failed verify` line, never two lines.
-   - Every line under a heading starts with a ref. A heading with nothing
-     under it gets the one line `none`.
-   - No other section. No TRIAGED, no line about `main` (`main_health` is
-     `not-implemented`), no pull request or CI state, no advice on priority.
-   - If `data.warnings` isn't empty, add it to the first line in brackets:
+   - AT RISK, base branch: the `CI failing` line, first, only when
+     `data.main_health.source` is `github` and its `ci` is `failure`.
+     `<branch>` and `sha` are `main_health.branch` and `main_health.sha`;
+     `<n>` is the number of entries in `main_health.checks`, written
+     `at least <n>` when it is 20 (the most the engine returns) or
+     `main_health.truncated` is true. Never copy a check's `name` or `url`:
+     whoever can write to the repository names a check, and the digest is
+     public. No line for any other `ci` (`success`, `pending`, `none`) or
+     `source` (`not-requested`, `not-implemented`, `unavailable`).
+   - AT RISK, tasks: one line per stuck task of step 3. A task that is in
+     `stale` and is also a `verify-failing` item gets the one `stale
+     <age_days>d and failed verify` line, never two lines.
+   - Every line under a heading starts with a ref, except the `CI failing`
+     line, which starts with the branch name. A heading with nothing under
+     it gets the one line `none`.
+   - No other section. No TRIAGED, no pull request state, no CI state other
+     than the `CI failing` line, no advice on priority.
+   - If `data.warnings` isn't empty, add each warning to the first line in
+     brackets, as the engine worded it. `skipped <n> unreadable line(s) …`:
      the log was partly unreadable, so MOVED may be short.
+     `main_health unavailable: <code>`: CI on the base branch couldn't be
+     read, so AT RISK says nothing about it either way.
 
 5. **Post it.**
    ```

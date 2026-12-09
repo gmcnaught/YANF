@@ -139,7 +139,7 @@ roles use it rather than editing frontmatter by hand.
 | | |
 |---|---|
 | **Extends** | `Explore` (read-only) plus the built-in `/code-review` approach |
-| **Owns** | first-pass code review in verify; plan review (always for high-risk tasks); the review guide in each pull request; decision artifacts comparing variants; diagnosing watch-stage failures (§9.2) |
+| **Owns** | first-pass code review in verify; plan review (always for high-risk tasks); the review guide in each pull request; decision artifacts comparing variants |
 | **Produces** | Review records (PASS/FAIL with findings ranked by severity), review guide, decisions, fix-task drafts |
 | **Checks** | Correctness against the task's acceptance criteria; security; common bugs; edits outside the task's `scope`; whether the actual diff justifies a higher risk rating; contract tests still pass |
 | **Practice skill** | `practice-review`: review checklist, severity scale, review-guide template, project learnings that apply to review |
@@ -391,13 +391,8 @@ per      = "task"
 skill    = "yanf-sdlc:open-pr"          # one PR per task, with a review guide: design, cross-system effects, security boundaries
 gate     = "human-merge"
 
-[stage.watch]                           # ownership continues after merge; see §9.2
-per      = "task"
-script   = "yanf watch"                 # CI on main + deploy status; opens a fix task on failure
-role     = "reviewer"                   # only on failure: diagnose and draft the fix task
-environments = ["staging", "production"]  # deploy environments to follow, in order
-timeout  = "4h"                         # give up waiting and flag it in the inbox
-optional = true
+# No stage follows a task after merge (§9.2): the ruleset's required checks
+# test each change before it merges, and the digest reports CI on `main`.
 
 # Feedback loop: every check a person would run, runnable by agents.
 # Build can't report done until `yanf check` passes.
@@ -518,7 +513,8 @@ per host call, all through `hostcli`:
 | native stack membership | `gh stack view --json`, then `gh stack init --base <base> <branches…>` or `gh stack add <branch>` for a branch in no stack; none of them pushes | none |
 | native submit | `gh stack submit --auto --open`: pushes every branch of the stack with `--force-with-lease`. YANF runs it only after its own guarded push of the same commits, so that push changes nothing, and checks every remote ref afterwards | `glab stack sync`: force-pushes, so never run (`needs-person`) |
 | native restack | `gh stack sync`: rewrites, never run. With native stacking, `yanf forge restack` runs the chained restack instead. On merge GitHub rewrites and retargets the rest of a native stack itself; restack sets a local branch GitHub rewrote to `origin/<branch>` first (`synced`) | `glab stack sync`: rewrites, never run (`needs-person`) |
-| `deploy_status(sha, env)` | Planned for the watch stage (M4, §9.2) | Planned for the watch stage (M4, §9.2) |
+| CI at the tip of a branch (`commit_ci`) | `gh api repos/{owner}/{repo}/commits/<branch>/status`, then `…/commits/<sha>/check-runs`, each with `--jq`; reads only, called by `yanf report digest --main` only (§9.1) | Not implemented (`not-implemented`, no host call) |
+| `deploy_status(sha, env)` | Not built and not planned (§9.2) | Not built and not planned (§9.2) |
 
 A driver has no merge method and no push method.
 
@@ -844,8 +840,12 @@ maintenance = false
 section is the design; these parts of it exist:
 
 - **Digest facts:** `yanf report digest`, from the local files and the audit
-  log. It returns no health of `main` (`main_health` is `not-implemented`)
-  and nothing from the tracker.
+  log, with no host call and nothing from the tracker. With `--main` it also
+  fills `main_health` from GitHub's CI for the tip of the base branch (two
+  REST reads; `ci` is `success`, `failure`, `pending` or `none`, with the
+  failing checks). A read that fails is reported in the digest
+  (`unavailable`), not as an error; GitLab is `not-implemented`. Without
+  `--main`, `main_health` is `not-requested`.
 - **Stuck-task notes:** `yanf tracker comment <ref> --key stuck-<date>`, one
   comment per task per day, on `github` and `markdown`. It is the only kind
   of note; there are no labels.
@@ -854,7 +854,10 @@ section is the design; these parts of it exist:
   not committed).
 - **Run by hand:** a person starts the pass with `/yanf-sdlc:pm-pass`. Its
   digest has the sections NEEDS YOU, MOVED, AT RISK and NEW INTAKE; it lists
-  new intake and does not triage it.
+  new intake and does not triage it. It runs the digest with `--main`, and
+  AT RISK gains one line when CI on the base branch is failing: the branch,
+  the commit and how many checks fail, with no check name or URL (anyone who
+  can write to the repository names a check, and the digest is public).
 - **Its own role:** the pass runs as the agent `yanf-sdlc:pm-pass`, not the
   `product-manager` slot. Its tool list is narrower (Read, Grep, Glob, Bash,
   Write; no Edit, web, skills or agents), and its charter allows five
@@ -904,7 +907,9 @@ The digest script computes facts only:
 - what's waiting on people: failed verifies, pull requests waiting for review
   and for how long, PRDs waiting for approval, open proposals
 - epic progress and the trend since the last run
-- health of `main`: CI status and deploy status, from the watch stage (§9.2)
+- health of `main`: CI at the tip of the base branch, read from the code
+  host on `--main` (`main_health`; built, see above). Deploy status is not
+  read (§9.2)
 
 **Step 2: Judge (agent)**
 
@@ -971,7 +976,28 @@ TRIAGED (3 new)
 markdown-only projects `Bash(yanf pm commit *)`, which commits and pushes only
 to the `yanf/pm` branch.
 
-### 9.2 The watch stage
+### 9.2 After merge: CI on `main`
+
+**The watch stage is not built, and is not planned for M4** (prd/watch-stage,
+re-planned 2026-12-08). What covers a merged change instead:
+
+- **Before merge:** the ruleset on `main` requires a pull request and its
+  required checks, so each change was tested before it merged.
+- **After merge:** GitHub keeps the check runs of every commit on `main` and
+  notifies about failed runs.
+- **In the digest:** `yanf report digest --main` reads CI at the tip of the
+  base branch (`main_health`, §9.1), and the PM pass puts a failing `main`
+  first under AT RISK.
+
+Accepted limits: a failure is reported for `main`, not for the task whose
+merge caused it (the commit in the digest leads to its pull request on
+GitHub); `main_health` is a snapshot taken when the digest runs; no inbox
+item is raised.
+
+**Not built.** The rest of this section is the earlier design, kept as a
+record. None of it exists: there is no `in-watch` status, no `yanf watch`
+command, no `[stage.watch]` table, no reading of deployments, none of the
+failure steps below, and nothing "runs from the PM loop's light run".
 
 Ownership doesn't end at merge. After a task's pull request merges, the
 watch stage follows its merge commit on two signals, both read from the code
@@ -1128,7 +1154,7 @@ request.
 | M2 ✅ | Conductor + `yanf-sdlc` default skills and roles (ported from ccpm); gate, scope and done-means-checked hooks; approval packets; PR review guide; `yanf role new`; first release tag | `/yanf:run` takes a fixture from idea to pull request with both gates, touching you only through `yanf inbox` |
 | M2.5 ✅ | **Dogfooding:** YANF's own `yanf.toml` and `.yanf/`, committing lifecycle state (§13.10), safety impact rules, `skill-author` and `harness-engineer` roles; remaining milestones entered as PRDs | M3 is planned and built through YANF, using the released M2 version |
 | M3 ✅ | Built: the `github` tracker adapter (`yanf tracker preflight/sync/record`, `[tracker]` table, `yanf-ref` labels); `yanf forge preflight/status/open/restack` for `github` and `gitlab`, with native stacking where it doesn't rewrite branches (corrected by prd/forge-open-fixes: `gh stack submit` pushes with `--force-with-lease` after YANF's own push of the same commits, §7) and the chained fallback; the task's `pr` field and the `restack.json` conflict note; one guarded push path (`hostcli`); `open-pr` and the conductor use `yanf forge`. **Deferred by the owner:** the `jira` (MCP) adapter (`tracker = "jira"` exits `not-implemented`). `jira-rest` is a later PRD | The `tests/e2e` fixture with `tracker = "github"` syncs its issues and reaches pull requests through `yanf forge open`; the owner's check against a scratch GitHub repository opens a two-task stack and restacks it after the bottom pull request merges |
-| M4 | Scheduled PM loop (§9.1): digest, triage, proposals, `pm commit`; `maintenance` profile; `watch` stage. **First slice built** (prd/pm-digest): digest facts, stuck-task comments and the digest post, run by hand with `/yanf-sdlc:pm-pass`; see §9.1 | A daily digest arrives without anyone at the terminal; the loop raises a proposal and can't apply it; a low-risk bug goes to a pull request unprompted |
+| M4 | Scheduled PM loop (§9.1): digest, triage, proposals, `pm commit`; `maintenance` profile; CI on `main` in the digest (`yanf report digest --main`, built; the `watch` stage was dropped, §9.2). **First slice built** (prd/pm-digest): digest facts, stuck-task comments and the digest post, run by hand with `/yanf-sdlc:pm-pass`; see §9.1 | A daily digest arrives without anyone at the terminal; the loop raises a proposal and can't apply it; a low-risk bug goes to a pull request unprompted |
 | M5 | Fixture comparisons, variants + decisions, contracts, learnings, `tune`, `[[extend]]`, `discovery` profile, role overlays (`yanf roles build`), role proposals | Two PRD writers can be compared on fixtures; a new role can be added with config alone; a stale rule is flagged and removed; the PM loop proposes a role from a cluster of findings |
 
 ## 13. Open questions
@@ -1161,9 +1187,10 @@ request.
    role rates above it, verify re-checks against the actual diff, and only a
    person can lower a rating. Each project defines its own path rules in
    `yanf.toml`.
-8. ~~Watch stage signals~~ **Decided:** CI on `main` and deploy status are
-   enough (§9.2). Both come from the code host's API. Error rates and other
-   production metrics are left out for now.
+8. ~~Watch stage signals~~ **Decided, then re-planned (2026-12-08):** no
+   watch stage. The digest reports CI at the tip of `main`, read from the
+   code host's API (§9.2). Deploy status, error rates and other production
+   metrics are left out.
 9. ~~Default build skill~~ **Decided (M2):** `yanf-sdlc:build` is the
    default. It builds in `yanf start`'s worktree and holds to "done means
    checked". Superpowers' `subagent-driven-development` doesn't know about
