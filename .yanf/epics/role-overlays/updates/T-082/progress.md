@@ -81,6 +81,10 @@ Open:
 - Did: the `AgentFile` docstring says an empty `tools:` line reads as `[]` here although YAML
   reads null and Claude Code may give every tool, so T-083 and T-085 must not report such a
   base as having no tools. The subset check against `[]` stays, with a test.
+- Did (second harness review): a `disallowedTools` entry now also covers every tool of an
+  MCP server it names (`mcp__gh` covers `mcp__gh__create_issue`) and every name its `*`
+  matches (`mcp__gh__*`, `Web*`). Tests cover each form, with and without a base `tools`
+  line, and one test turns the first check off to reach the read-back check.
 - Open, for the owner at T-083's plan approval (the epic's second decision): `generate`
   still copies a base's `permissionMode`, `hooks` and `mcpServers` lines byte for byte, as R7
   says. Claude Code ignores those keys in a plugin's agent and honors them in a project's,

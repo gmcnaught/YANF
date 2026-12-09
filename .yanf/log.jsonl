@@ -1427,3 +1427,12 @@
 {"ts": "2026-12-09T18:38:01Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-063", "frm": "in-verify", "to": "in-pr", "why": null}
 {"ts": "2026-12-09T18:38:05Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-156", "frm": "in-verify", "to": "in-progress", "why": "learn/SKILL.md:54 (landed with T-102) still shows the old finding format; added to scope so one criterion can be met"}
 {"ts": "2026-12-09T18:40:42Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-082", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-09T18:41:19Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-176", "frm": "in-verify", "to": "in-progress", "why": "Harness review: read yanf.toml as utf-8-sig so a BOM doesn't become bad-config before T-177 makes bad-config deny all agent work"}
+{"ts": "2026-12-09T18:42:19Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-082", "frm": "in-verify", "to": "in-progress", "why": "Harness re-review: disallowedTools MCP server entries (mcp__X, mcp__X__*) must refuse that server's tools"}
+{"ts": "2026-12-09T18:43:31Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-176", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-09T18:44:19Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-082", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-09T18:45:14Z", "actor": "Grant McNaught", "event": "review", "ref": "T-176", "result": "PASS"}
+{"ts": "2026-12-09T18:45:49Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-176", "pr": "https://github.com/gmcnaught/YANF/pull/194", "created": true}
+{"ts": "2026-12-09T18:45:50Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-176", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-09T18:45:57Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-177", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-09T18:46:05Z", "actor": "Grant McNaught", "event": "review", "ref": "T-082", "result": "PASS"}

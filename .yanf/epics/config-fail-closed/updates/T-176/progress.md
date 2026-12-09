@@ -33,3 +33,16 @@
   agent Bash and edit calls, so a key in `TOP_LEVEL_TYPES` with a type some
   valid config doesn't use would lock a project out. The harness-engineer
   step in verify is added by hand (task Technical Notes).
+
+## 2026-12-09 (harness review fix)
+- Did: `Config.load` accepts a leading UTF-8 byte order mark (commit
+  `aca1982`). It reads the bytes, drops a leading `EF BB BF`, decodes as
+  UTF-8 and parses with `tomllib.loads`. Before, tomllib rejected the BOM as
+  a syntax error, which T-177 would turn into a lockout for a project whose
+  editor writes one.
+- Decided: only a leading BOM is dropped; one later in the file is still a
+  syntax error, and a UTF-16 BOM is still not UTF-8 (`bad-config`). The
+  non-UTF-8 message's byte offset counts from the start of the file, BOM
+  included. Tests pin each (19 tests in the file now).
+- Check: `yanf check --task T-176` PASS on `aca1982`.
+- Open: none.
