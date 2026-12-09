@@ -64,14 +64,22 @@ def _rel(repo, p):
 
 
 def cmd_init(args):
-    root = Path(getattr(args, "root", None) or ".").resolve()
+    import tomllib  # here, not at the top: T-178 keeps its edit inside this function
+
+    root =Path(getattr(args, "root", None) or ".").resolve()
     cfg_path = root / CONFIG_NAME
     created = []
     if cfg_path.exists() and not args.force:
         raise YanfFail(f"{CONFIG_NAME} already exists (use --force to overwrite)", code="exists")
-    text = template_path().read_text(encoding="utf-8")
+    template = template_path()
+    text = template.read_text(encoding="utf-8")
     if args.tracker:
         text = text.replace('tracker = "markdown"', f'tracker = "{args.tracker}"', 1)
+    try:  # parsed before anything is written: a broken template or replacement writes nothing
+        tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise YanfError(f"the {CONFIG_NAME} built from the template {template} isn't valid TOML: {e}",
+                        code="bad-config") from None
     cfg_path.write_text(text, encoding="utf-8")
     created.append(CONFIG_NAME)
     state = root / STATE_DIR
