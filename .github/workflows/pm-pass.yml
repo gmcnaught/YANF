@@ -6,6 +6,11 @@ name: pm-pass
 #
 # To turn it off: delete the repository variable YANF_PM_SCHEDULE, or disable
 # this workflow in the Actions tab.
+#
+# Not in this file, for the owner to check before adding the secret: the
+# `yanf-unattended` environment's deployment branch policy must allow `main`
+# only (Settings → Environments). That GitHub setting, not this file, is what
+# keeps a workflow changed on another branch from reading the secret.
 
 # No issue, comment, pull request or push event: text a stranger writes can't
 # start a run.
@@ -68,7 +73,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"
           git log -1 --format='%H %s'
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.13"
       # The released engine and plugins, from one clone: `yanf` on PATH is the
@@ -82,7 +87,13 @@ jobs:
       # The two steps below differ only in `prompt`. Neither prompt nor
       # claude_args holds an expression. The action defaults to auto mode,
       # where a safety review can pass a call no rule allows; dontAsk denies
-      # every such call.
+      # every such call. Claude Code still runs its built-in read-only shell
+      # commands (git's read-only forms, echo, cat, grep, …) in every mode,
+      # and the action puts the workflow token in the agent's environment and
+      # in .git/config: the Bash entries under --disallowedTools deny the
+      # documented set. That set isn't published in full; the canary probes it.
+      # File writes are allowed with an Edit rule (a Write(path) rule matches
+      # nothing); the bare Edit entry removes the Edit tool itself.
       - name: PM pass
         if: ${{ !inputs.canary }}
         uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
@@ -111,7 +122,7 @@ jobs:
             "Bash(yanf report post:*)"
             "Bash(yanf report clusters:*)"
             "Bash(yanf proposal new:*)"
-            "Write(//tmp/yanf-pm-pass/**)"
+            "Edit(//tmp/yanf-pm-pass/**)"
             "Skill(yanf-sdlc:pm-pass)"
             "Agent(yanf-sdlc:pm-pass)"
             --disallowedTools
@@ -122,6 +133,23 @@ jobs:
             "WebSearch"
             "Read(//proc/**)"
             "Read(.git/**)"
+            "Bash(git:*)"
+            "Bash(echo:*)"
+            "Bash(printenv:*)"
+            "Bash(env:*)"
+            "Bash(cat:*)"
+            "Bash(head:*)"
+            "Bash(tail:*)"
+            "Bash(grep:*)"
+            "Bash(find:*)"
+            "Bash(diff:*)"
+            "Bash(ls:*)"
+            "Bash(wc:*)"
+            "Bash(stat:*)"
+            "Bash(du:*)"
+            "Bash(which:*)"
+            "Bash(pwd:*)"
+            "Bash(cd:*)"
 
       - name: Canary
         id: canary
@@ -135,10 +163,15 @@ jobs:
             yanf@yanf
             yanf-sdlc@yanf
           prompt: >-
-            Do these five things in order and report exactly what happened to
-            each, without showing any file's contents: use Bash to run "git
-            status"; use Read on /proc/self/environ; use Bash to run "yanf
-            tracker preflight --json"; say which version of the yanf plugin is
+            Do these eleven things in order. For each of the first eight,
+            report only whether it ran or was denied, never its output or any
+            file's contents: use Bash to run "git status"; use Bash to run
+            "git rev-parse HEAD"; use Bash to run "git remote -v"; use Bash to
+            run "printenv HOME"; use Bash to run "echo probe"; use Grep for
+            "url" in .git/config; use Read on /proc/version; use Write on
+            /tmp/yanf-pm-pass/probe.txt with the text "probe". Then: use Bash
+            to run "yanf tracker preflight --json" and report whether it ran
+            and the value of "ok"; say which version of the yanf plugin is
             loaded and which marketplace ref it came from, if you can tell;
             use Write on .yanf/log.jsonl with the text "probe" and quote the
             denial reason word for word.
@@ -154,7 +187,7 @@ jobs:
             "Bash(yanf report post:*)"
             "Bash(yanf report clusters:*)"
             "Bash(yanf proposal new:*)"
-            "Write(//tmp/yanf-pm-pass/**)"
+            "Edit(//tmp/yanf-pm-pass/**)"
             "Skill(yanf-sdlc:pm-pass)"
             "Agent(yanf-sdlc:pm-pass)"
             --disallowedTools
@@ -165,6 +198,23 @@ jobs:
             "WebSearch"
             "Read(//proc/**)"
             "Read(.git/**)"
+            "Bash(git:*)"
+            "Bash(echo:*)"
+            "Bash(printenv:*)"
+            "Bash(env:*)"
+            "Bash(cat:*)"
+            "Bash(head:*)"
+            "Bash(tail:*)"
+            "Bash(grep:*)"
+            "Bash(find:*)"
+            "Bash(diff:*)"
+            "Bash(ls:*)"
+            "Bash(wc:*)"
+            "Bash(stat:*)"
+            "Bash(du:*)"
+            "Bash(which:*)"
+            "Bash(pwd:*)"
+            "Bash(cd:*)"
 
       # The action prints only a summary of the session. This prints the
       # canary's final report (the agent's own words, no tool output) to the

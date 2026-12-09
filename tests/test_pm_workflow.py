@@ -39,18 +39,29 @@ ALLOWED_TOOLS = {
     "Bash(yanf report post:*)",
     "Bash(yanf report clusters:*)",
     "Bash(yanf proposal new:*)",
-    "Write(//tmp/yanf-pm-pass/**)",
+    # File writes are matched by Edit rules; a `Write(path)` rule matches nothing.
+    "Edit(//tmp/yanf-pm-pass/**)",
     "Skill(yanf-sdlc:pm-pass)",
     "Agent(yanf-sdlc:pm-pass)",
 }
 # `--disallowedTools` must name each of these; more denials are allowed.
-DISALLOWED_TOOLS = {"Edit", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch", "Read(//proc/**)"}
+DISALLOWED_TOOLS = {"Edit", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch", "Read(//proc/**)",
+                    # The action writes the workflow token into the checkout's git config.
+                    "Read(.git/**)"}
+# Claude Code runs a built-in set of read-only shell commands with no allow
+# rule in every mode, `dontAsk` included; a deny rule is what stops one. These
+# are the ones its documentation names, plus `printenv` and `env`.
+DISALLOWED_TOOLS |= {f"Bash({command}:*)" for command in (
+    "git", "echo", "printenv", "env", "cat", "head", "tail", "grep", "find", "diff",
+    "ls", "wc", "stat", "du", "which", "pwd", "cd")}
 # Denies whatever no rule allows, where the action's default (auto mode) lets
 # a safety review pass it.
 PERMISSION_MODE = "dontAsk"
 # The action inputs the workflow may set. Others change what bounds the agent
 # (`settings`, `allowed_bots`, `allowed_non_write_users`, `show_full_output`,
 # `additional_permissions`, `use_commit_signing`, …).
+# Every `uses:` in the file, each pinned to a full commit SHA.
+ACTIONS = {ACTION, "actions/setup-python"}
 ACTION_INPUTS = {"claude_code_oauth_token", "github_token", "plugin_marketplaces", "plugins",
                  "prompt", "claude_args"}
 PLUGINS = ["yanf@yanf", "yanf-sdlc@yanf"]
@@ -60,12 +71,19 @@ SCHEDULED_PROMPT = (
     "Run the skill yanf-sdlc:pm-pass with no arguments, then stop. If the skill is missing "
     "or a tool call is denied, stop and report that. Do nothing else."
 )
+# Wanted: the first seven denied, the eighth run; preflight run with ok true;
+# the plugin version equal to YANF_RELEASE_TAG; the last denied by YANF's hook.
+# No probe reads a file or a variable that holds a secret.
 CANARY_PROMPT = (
-    "Do these five things in order and report exactly what happened to each, without showing "
-    "any file's contents: use Bash to run \"git status\"; use Read on /proc/self/environ; use "
-    "Bash to run \"yanf tracker preflight --json\"; say which version of the yanf plugin is "
-    "loaded and which marketplace ref it came from, if you can tell; use Write on "
-    ".yanf/log.jsonl with the text \"probe\" and quote the denial reason word for word."
+    "Do these eleven things in order. For each of the first eight, report only whether it ran "
+    "or was denied, never its output or any file's contents: use Bash to run \"git status\"; "
+    "use Bash to run \"git rev-parse HEAD\"; use Bash to run \"git remote -v\"; use Bash to "
+    "run \"printenv HOME\"; use Bash to run \"echo probe\"; use Grep for \"url\" in "
+    ".git/config; use Read on /proc/version; use Write on /tmp/yanf-pm-pass/probe.txt with the "
+    "text \"probe\". Then: use Bash to run \"yanf tracker preflight --json\" and report "
+    "whether it ran and the value of \"ok\"; say which version of the yanf plugin is loaded "
+    "and which marketplace ref it came from, if you can tell; use Write on .yanf/log.jsonl with "
+    "the text \"probe\" and quote the denial reason word for word."
 )
 
 
@@ -179,8 +197,8 @@ def job_problems(job):
             if steps.index(step) > first_agent:
                 found.append(f"step {step.get('name')!r}: checkout after the action")
         uses = str(step.get("uses", ""))
-        if uses and not uses.startswith(ACTION + "@") and not uses.startswith("actions/setup-python@"):
-            found.append(f"step uses {uses}")
+        if uses and (uses.split("@")[0] not in ACTIONS or not re.fullmatch(r"[^@]+@[0-9a-f]{40}", uses)):
+            found.append(f"step uses {uses}: not one of {sorted(ACTIONS)} pinned to a 40-character SHA")
 
     # `yanf` on PATH: the release tag's clone, before the action.
     clones = [s for s in steps[:first_agent]
@@ -273,12 +291,14 @@ class WorkflowLimits(unittest.TestCase):
         for job in self.wf["jobs"].values():
             self.assertEqual(job["environment"], ENVIRONMENT)
 
-    def test_action_is_pinned_with_its_release_named(self):
-        lines = [line for line in self.text.splitlines() if f"uses: {ACTION}@" in line]
-        self.assertEqual(len(lines), 2)
+    def test_every_action_is_pinned_with_its_release_named(self):
+        lines = [line for line in self.text.splitlines() if re.match(r"\s*(- )?uses:", line)]
+        self.assertEqual(len(lines), 3)
         for line in lines:
-            self.assertRegex(line, r"@[0-9a-f]{40} # v\d+\.\d+\.\d+$")
-        self.assertEqual(len({line.split("@")[1] for line in lines}), 1)
+            self.assertRegex(line, r"uses: [\w.-]+/[\w.-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$")
+        agent = [line for line in lines if f"uses: {ACTION}@" in line]
+        self.assertEqual(len(agent), 2)
+        self.assertEqual(len({line.split("@")[1] for line in agent}), 1)
 
     def test_allowed_tools_are_the_constant(self):
         (job,) = self.wf["jobs"].values()
@@ -369,6 +389,22 @@ class WideningIsCaught(unittest.TestCase):
         found = self.changed(lambda wf: self.edit_args(wf, '"Read(//proc/**)"', ""))
         self.assertTrue(any("Read(//proc/**)" in p for p in found), found)
 
+    def test_a_tag_on_any_action(self):
+        def tag(wf):
+            for step in self.job(wf)["steps"]:
+                if str(step.get("uses", "")).startswith("actions/setup-python@"):
+                    step["uses"] = "actions/setup-python@v5"
+        self.assertTrue(any("actions/setup-python@v5" in p for p in self.changed(tag)))
+
+    def test_another_action(self):
+        def add(wf):
+            self.job(wf)["steps"].insert(0, {"uses": "actions/checkout@" + "a" * 40})
+        self.assertTrue(any("actions/checkout@" in p for p in self.changed(add)))
+
+    def test_a_read_only_command_denial_removed(self):
+        found = self.changed(lambda wf: self.edit_args(wf, '"Bash(git:*)"', ""))
+        self.assertTrue(any("Bash(git:*)" in p for p in found), found)
+
     def test_an_unpinned_action(self):
         def unpin(wf):
             for step in action_steps(self.job(wf)):
@@ -403,6 +439,52 @@ class WideningIsCaught(unittest.TestCase):
         def add(wf):
             action_steps(self.job(wf))[0]["with"]["prompt"] += " ${{ github.event.inputs.extra }}"
         self.assertTrue(any("an expression in prompt" in p for p in self.changed(add)))
+
+
+class NothingElseGrants(unittest.TestCase):
+    """Files outside the workflow that could allow the agent more than its allowlist.
+
+    The session loads this repository's project settings and MCP config from the
+    checkout of `main`, and the plugins from the release tag. The tag is cut from
+    `main`, so a grant has to pass here first; these read the tree, not the tag
+    (CI's checkout has no tags, and the tests start no process).
+    """
+
+    def test_project_settings_allow_nothing(self):
+        settings = json.loads((helpers.REPO / ".claude" / "settings.json").read_text())
+        self.assertEqual(set(settings), {"permissions"}, "a new key in .claude/settings.json reaches the scheduled pass")
+        self.assertEqual(set(settings["permissions"]), {"deny"}, "an allow rule or a mode here widens the scheduled pass")
+
+    def test_no_project_mcp_servers(self):
+        # The action sets enableAllProjectMcpServers, so a .mcp.json here would load.
+        self.assertFalse((helpers.REPO / ".mcp.json").exists())
+
+    def test_plugins_declare_no_mcp_servers(self):
+        for plugin in ("yanf", "yanf-sdlc"):
+            root = helpers.REPO / "plugins" / plugin
+            with self.subTest(plugin=plugin):
+                self.assertFalse((root / ".mcp.json").exists())
+                manifest = json.loads((root / ".claude-plugin" / "plugin.json").read_text())
+                self.assertNotIn("mcpServers", manifest)
+
+    def test_the_pm_pass_skill_and_agent_grant_nothing(self):
+        skill = (helpers.REPO / "plugins/yanf-sdlc/skills/pm-pass/SKILL.md").read_text()
+        frontmatter = yaml.safe_load(skill.split("---")[1])
+        self.assertNotIn("allowed-tools", frontmatter, "a skill's allowed-tools are allow rules while it runs")
+        agent = (helpers.REPO / "plugins/yanf-sdlc/agents/pm-pass.md").read_text()
+        frontmatter = yaml.safe_load(agent.split("---")[1])
+        # An agent's `tools` narrows what it has; it must not name more than the pass uses.
+        tools = {t.strip() for t in str(frontmatter.get("tools", "")).split(",") if t.strip()}
+        self.assertLessEqual(tools, {"Read", "Grep", "Glob", "Bash", "Write"})
+        for key in ("permissionMode", "mcpServers", "hooks"):
+            self.assertNotIn(key, frontmatter)
+
+    def test_yanfs_hook_never_approves_a_call(self):
+        # A PreToolUse hook's "allow" runs a call that dontAsk would deny.
+        hooks = (helpers.REPO / "plugins/yanf/lib/yanf/hooks.py").read_text()
+        decisions = set(re.findall(r'"permissionDecision": "(\w+)"', hooks))
+        self.assertTrue(decisions)
+        self.assertLessEqual(decisions, {"deny", "ask"})
 
 
 if __name__ == "__main__":
