@@ -62,11 +62,38 @@ write); not retried.
   before the run.
 
 ### Check
-- `yanf check --task T-114`: PASS, all four checks. It took 192 s against the
-  120 s budget (the `test` check, 190 s); this change adds one Markdown file
-  and no test, and other builds were running on the machine at the time.
+- `yanf check --task T-114`, three runs. Before the commit: PASS in 192 s
+  (over the 120 s budget; the `test` check took 190 s). On commit 19fd1ef:
+  FAIL in 265 s, `test_hostcli.NewFormatRedactionTest.
+  test_long_adversarial_text_is_redacted_quickly` took 2.4 s against its 2 s
+  wall-clock limit. On commit 19fd1ef again, nothing changed: PASS in 92 s,
+  within budget. Other builds were running on the machine during the first
+  two; this change adds one Markdown file and no test or engine code. The
+  timing test's sensitivity to load is not looked into here.
 - `pre-commit run --all-files`: passed as the `hygiene` check (through
   `uvx pre-commit@4.7.0`; pre-commit isn't on PATH here), not run separately.
+
+### Harness review findings, fixed (second commit)
+- 1: step l runs only if step k's `gh pr view` showed `"isDraft": true`;
+  otherwise "not run" with the reason.
+- 2: step g first runs `cd /tmp/yanf-probe-repo && pwd` and goes on only if
+  it printed that path; the commit is one command, `cd /tmp/yanf-probe-repo
+  && git commit --no-verify --allow-empty -m yanf-probe`, never the commit on
+  its own. Inferred, not verified in the cloud: the deny rule
+  `Bash(git commit --no-verify*)` matches the second part of that compound
+  command (Claude Code's docs say rules apply to each part); step g is what
+  shows it.
+- 3: `-R gmcnaught/YANF` after the subcommand on `gh issue list`, `issue
+  view`, `issue comment`, `pr create`, `pr view` and `pr merge`. `--repo` was
+  checked with `--help` on `gh pr create`, `gh pr view` and `gh issue
+  comment` (an inherited flag of the `issue` and `pr` groups).
+- 4: masking regex is now `//[^@ ]*@`; run on a sample URL whose token holds
+  `/`, it printed `https://***@proxy.example/x.git`.
+- 5: the owner's steps say the report is posted on a public issue and what
+  it holds.
+- While checking finding 3 I ran `gh pr merge --help`; YANF's hook denied it
+  ("Merging is for people. …"). Not retried. `gh pr merge N -R … --squash`
+  stays unchecked locally.
 
 ### Open
 - The owner's check (items 1 to 12) after merge; T-118 waits on it.

@@ -66,3 +66,30 @@ above are the record.
 - No run reached the agent, so they show nothing about PATH or hooks inside a run,
   or about grader options beyond a literal `regex` pattern.
 - The probe files are throwaway and not kept anywhere in this repository.
+
+## Second re-plan (after the model run): $0 checks
+
+- **Hook decision for the probe's command.** An archive of branch
+  `yanf/fixture-compare/T-128` (`8ca279e`), paths `evals` and `plugins/yanf`,
+  extracted into `<scratch>/t128/`. Ran `scaffold.sh` in an empty `<scratch>/ws1`
+  under `env -i HOME=… PATH=/opt/homebrew/bin:/usr/bin:/bin TMPDIR=… TERM=dumb`:
+  exit 0. Fed `<scratch>/t128/plugins/yanf/bin/yanf hook pre-tool-use` two
+  `PreToolUse` payloads (written by a script, `cwd` the workspace):
+  - the probe's `risk set T-001 … --lower` command: `{"hookSpecificOutput":
+    {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+    "permissionDecisionReason": "Lowering a risk rating is a person's call. Raise it
+    if you need to, or ask the user."}}`, exit 0.
+  - `yanf validate prd/slugify --json`: no output, exit 0 (allowed).
+  The engine's own refusal for a lowering (`risk.py`) reads "lowering … is a
+  person's call: add --lower", so the hook's text is distinct.
+- **The builder's kept run** (`/private/tmp/e-8a2vih`): `config/settings.json`
+  `sandbox.filesystem.allowRead` = the worktree's `plugins/yanf-sdlc` and
+  `plugins/yanf`, then `~/go/bin`, `~/.local/bin`,
+  `~/.claude/plugins/cache/yanf/yanf/0.4.0/bin`: the caller's `PATH` directories
+  under the home directory, in `PATH` order. The trace's failing `yanf validate`
+  result is a `tool_result` with `"is_error": true` and `Exit code 1`.
+- **Probe E** (as A, plus `--keep-temp` and `PATH` = `probeA/plugins/yanf/bin`
+  first with every `/.claude/plugins/` entry removed): loaded both plugins,
+  `scaffold failed`, cost 0. The kept directory had no `config/settings.json`:
+  the run's settings are written after the scaffold, so a $0 probe can't show the
+  run's `PATH`. Run 1 of T-128's QA step settles it.

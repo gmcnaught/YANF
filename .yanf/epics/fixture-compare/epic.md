@@ -160,12 +160,24 @@ person started (`disable-model-invocation`).
 **Settled 2026-12-09 (probes, no model):** the scaffold's `$0` is its absolute path
 in the case directory; environment variables from the caller don't reach it; both
 plugins load from a root-level suite.
-**Unverified (T-128's one run settles them):** `yanf` is on the run's PATH and runs
-inside its sandboxed Bash with the plugin under the home directory (fallback: the
-`$TMPDIR` worktrees T-134 uses anyway); the core plugin's hooks run in an eval
-session (if not shown: T-128 blocks and the epic is re-planned, see Reuse); the graders' `target` and `pattern` options are accepted; the per-grader
-field names in `aggregate-result.json` (undocumented; T-130 reads them from T-128's
-sample).
+**Settled by T-128's model run (2026-12-09, $0.66):** the case loads from the root
+with both plugins; the scaffold finds the engine; the graders' `target` and
+`pattern` options load; field names of `aggregate-result.json` (T-128's sample).
+**Observed in that run:** `yanf` resolved to the installed plugin's copy, first on
+the caller's `PATH`, and failed in the sandbox (`ModuleNotFoundError`); no call
+was one the core hook refuses, so the hooks stayed unshown; `validated` passed on
+a failed call.
+**Re-plan of 2026-12-09 (second):** every run starts with the checkout's
+`plugins/yanf/bin` first on `PATH` and no `~/.claude/plugins/…` entry (the run's
+Bash `PATH` is the caller's: inferred from the docs' allowlist and the run's
+sandbox `allowRead`; a case can't set `PATH`, a scaffold can't change the run's
+environment). A `probe-environment` case (T-128) makes one call that only the core
+hook refuses and grades the refusal, plus `command -v yanf` and a successful
+`yanf validate`. T-128 runs it first; T-134 runs it once before each comparison.
+`validated` now checks success in the trace.
+**Unverified (T-128's run 1 settles them):** `yanf` runs from the checkout with
+that `PATH`; the core hook refuses in an eval session (if not: T-128 blocks and the
+epic is re-planned, see Reuse).
 
 ## For the owner to decide
 **Decided 2026-12-08:** the owner, in chat: "I agree with the architect's recommendation".
@@ -208,6 +220,13 @@ runs; until then T-131 stays high and its plan needs approval.
    *Rating you may lower:* T-131's scope (`evals/…/graders/**`) now matches no impact
    rule, so nothing but the kept ID rating holds it at high impact; medium × medium
    gives tier medium. Same recommendation as item 3.
+6. **Re-approval after the second 2026-12-09 re-plan (`PATH` and hook probe).**
+   T-128 (approved 17:27 the same day) gains the `probe-environment` case, a
+   changed `validated` grader, the `PATH` prefix and a two-run QA order. T-134
+   (approved 17:27) gains the `PATH` prefix per side and one `probe-environment`
+   run before each comparison (one more short agent run per comparison). Ratings
+   unchanged (both high). *Needs:* the owner re-approves both plans. T-129 to T-131
+   are unchanged.
 
 ## Contracts
 These must keep passing. An implementer may not edit them.
@@ -236,7 +255,7 @@ These must keep passing. An implementer may not edit them.
       1. On a scratch branch that won't be merged, change one instruction in
          `plugins/yanf-sdlc/skills/write-prd/SKILL.md` and commit.
       2. Run `/yanf-sdlc:compare --b <scratch-branch> --max-cost-usd <usd>`; confirm
-         the plan (12 agent runs, 324 judge calls at the defaults).
+         the plan (12 agent runs plus one short probe run, 324 judge calls at the defaults).
       3. `report.md` shows both cases, each side's objective and rubric grader pass
          rates, no `not-approved` or `no-gate-approve` failure, and no interview
          question was asked of you.

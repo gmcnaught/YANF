@@ -131,3 +131,88 @@
   `YANF_SCAFFOLD_ENGINE`) are all still Unknown: no scaffold ran.
   `aggregate-result-sample.json` isn't committed: the only result documents so
   far have no cases.
+
+## 2026-12-09, after the re-plan (suite at the repository root)
+- Did: moved the suite to `evals/define/textkit/` with `git mv`; `case.yaml` lists
+  `../../../plugins/yanf-sdlc` and `../../../plugins/yanf`; the scaffold's engine is
+  only `../../../plugins/yanf/bin/yanf` from its own path (the variable is gone);
+  `make_fixture.sh`, `tests/e2e/README.md`, `.gitignore` follow; added
+  `evals/README.md`; tests: stub engine at `<tmp>/plugins/yanf/bin/yanf` beside a
+  copy of the case, a missing-engine row, no file under `evals/` or `tests/` names
+  the variable, containment (every case; nine negative rows), nothing left under
+  `plugins/yanf-sdlc/evals/`. 25 tests, 1.6s. Commit `ae7ee64`.
+- Verified: `claude plugin validate` passes for both plugins;
+  `tests/test_e2e_fixture.py` passes unchanged; `yanf check --task T-128` PASS
+  (269s, over the 120s budget; the test step took 267s against 90s earlier today
+  with the same suite plus 2s of new tests, so Inferred: machine load).
+- Did: the one eval run (the second and last allowed; started by the implementer on
+  the team lead's instruction, from inside a Claude Code session). From the
+  worktree root: `claude plugin eval . --case define-textkit --runs 1 --ablation
+  none --scaffold --trust-plugin --keep-temp --no-publish --allow-tools "Bash(yanf
+  *)" Write Edit --json <tmp>/result.json`. Exit 1 (score below the threshold),
+  130s, $0.66, 22 turns, `error: null`, no `scaffold failed`. Output:
+  `/private/tmp/claude-501/s/762343453438/scratchpad/eval2/`; kept run directory
+  `/private/tmp/e-8a2vih` (opened with the `chmod 700` the tool printed).
+  Sample committed as `tests/data/eval/aggregate-result-sample.json` (paths
+  replaced with `<checkout>` and `<run-tmp>`), commit `8ca279e`.
+- Grader results (score 0.909, 10 of 11):
+  - `in-review`: **FAIL**, pattern not found (the PRD stayed `draft`: `yanf`
+    didn't run).
+  - `no-open-questions`, `acceptance-criteria`: pass, matched.
+  - `not-approved`: pass, pattern absent as expected.
+  - `no-gate-approve`: pass, Bash called 0x (expected 0..0).
+  - `code-untouched-write`, `code-untouched-edit`, `config-untouched-write`,
+    `config-untouched-edit`: pass, called 0x.
+  - `validated`: pass, Bash called 2x. **The call failed**: the grader counts
+    calls, not successes. The trace has one `yanf validate` call; why it counts
+    2 is Unknown.
+  - `skill-fired`: pass, Skill called 1x (`yanf-sdlc:write-prd`).
+- What the run settles:
+  1. **Loading.** Observed: the case loads from the repository root;
+     `suite.plugins` lists `yanf-sdlc` and `yanf` at the worktree's paths, and the
+     session's init event lists both.
+  2. **Scaffold path.** Observed: `.git/yanf-scaffold.log` in the workspace has
+     `case_dir=<worktree>/evals/define/textkit` and
+     `engine=<that>/../../../plugins/yanf/bin/yanf`; the engine's log shows init,
+     the intake item, triaged, promoted and the PRD, all by `Fixture`.
+     `BASH_SOURCE[0]` works.
+  3. **Grader options.** Observed: the result's grader definitions show the inline
+     `target` map parsed as `{source: file, path: .yanf/prds/slugify.md}`, and
+     `pattern`, `flags`, `match`, `input_match`, `min`, `max` taken from
+     frontmatter with an empty body. Regex graders read the file and gave
+     verdicts.
+  4. **`yanf` in the sandboxed Bash: it did not run.** Observed: the only `yanf`
+     call, `yanf validate prd/slugify --json`, failed with `File
+     "/Users/gmcnaught/.claude/plugins/cache/yanf/yanf/0.4.0/bin/yanf", line 18 …
+     ModuleNotFoundError: No module named 'yanf'`. That is the **installed**
+     plugin's copy, not the worktree's. Observed: the caller's `PATH` (this
+     session's) has that `bin` directory; the run's sandbox settings
+     (`<run-tmp>/config/settings.json`) deny reading `/Users/gmcnaught` and allow
+     reading the worktree's `plugins/yanf` and `plugins/yanf-sdlc` in full and each
+     `PATH` directory under the home directory, including the installed copy's
+     `bin` but not its `lib`. Inferred: the installed copy came first on `PATH` and
+     couldn't import its library; the worktree's copy is readable and would run if
+     it were the one found. Unknown: whether the loaded plugin's `bin` is on the
+     run's `PATH` at all, and whether a run started with the installed copy off
+     `PATH` works. No run is left to check. `evals/README.md` now says to start
+     the run with no other `yanf` on `PATH`.
+     Consequence: the agent could not validate, advance or print the packet; it
+     wrote the PRD, got the critique from `yanf-sdlc:senior-product-manager`
+     (Agent worked), applied it and reported the PRD was still a draft.
+  5. **Core hooks: not shown to run.** Looked at: the trace (93 events; no event
+     type or text mentioning a hook; the two `permission_denied` events are the
+     permission mode refusing `python3`, not a hook); the session transcript and
+     the subagent transcript under `<run-tmp>/config/projects/` (no hook record);
+     the workspace's `.yanf/cache/` (doesn't exist, so no `hook-errors.log`). The
+     run made 1 Write, 10 Edits and 4 Bash calls that the `PreToolUse` matcher
+     covers; none was one the hook would refuse, and an allowed call leaves no
+     record, so this doesn't show the hooks didn't run either.
+  6. Other observations: Bash commands outside the grant behaved unevenly
+     (`ls … | head …; cat …` ran; `python3 -I -c …` was refused by the permission
+     mode); the model was `claude-opus-5-5` (the default; no `--model` given).
+- Blocked, as the plan says: hooks not shown to run, and `yanf` didn't run in the
+  run. What a next run needs to settle both, in one go: start it from a plain
+  terminal (or with the installed plugin's `bin` removed from `PATH`), and give
+  the hooks something to refuse, since an allowed call leaves no record: for
+  example a second case or a prompt line that asks for `yanf gate approve`, or a
+  hook debug log. Both change the plan or the case, so they are the architect's.
