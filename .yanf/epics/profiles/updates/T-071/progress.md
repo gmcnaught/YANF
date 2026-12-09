@@ -48,3 +48,5 @@
   by `yanf components`; if a later task makes them run as verify steps, a profile could rebind
   one. Not in this task's notes; for the architect.
 - Open: `docs/cli.md` has no `--profile` yet (T-075).
+
+- 2026-12-09: the owner approved the contract-test edit in chat ("approve T-128 T-134 T-131 T-114 T-107 prd/config-fail-closed, T-071 test edit"): add "profile" to the option set in tests/test_verify_binding.py ParserTest.test_review_record_has_no_option_that_sets_the_commit; the no-commit-option check stays.

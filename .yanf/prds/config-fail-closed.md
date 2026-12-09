@@ -1,12 +1,14 @@
 ---
 name: config-fail-closed
 title: An invalid yanf.toml fails closed
-status: in-review
+status: approved
 created: 2026-12-09T16:41:16Z
-updated: 2026-12-09T16:53:11Z
-approved_by:
-approved_at:
+updated: 2026-12-09T17:27:39Z
+approved_by: Grant McNaught
+approved_at: 2026-12-09T17:27:39Z
 intake: I-053
+approved_via: chat
+approved_quote: "approve T-128 T-134 T-131 T-114 T-107 prd/config-fail-closed, T-071 test edit"
 ---
 
 # PRD: An invalid yanf.toml fails closed
