@@ -1,0 +1,181 @@
+name: pm-pass
+
+# The daily PM pass, unattended (prd/pm-schedule; docs/pm-schedule.md).
+# This file is the pass's whole permission set: no hook rule bounds it.
+# tests/test_pm_workflow.py pins every limit below; change both together.
+#
+# To turn it off: delete the repository variable YANF_PM_SCHEDULE, or disable
+# this workflow in the Actions tab.
+
+# No issue, comment, pull request or push event: text a stranger writes can't
+# start a run.
+on:
+  schedule:
+    - cron: "17 13 * * 1-5"  # weekdays, 13:17 UTC
+  workflow_dispatch:
+    inputs:
+      canary:
+        description: "Probe the limits instead of running the pass"
+        type: boolean
+        default: false
+
+# contents: read means the run can't push. checks and statuses are read by
+# `yanf report digest --main`. No job widens these.
+permissions:
+  contents: read
+  issues: write
+  checks: read
+  statuses: read
+
+concurrency:
+  group: pm-pass
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  pm-pass:
+    # By hand: the owner only. On the schedule: only once the owner has set
+    # the repository variable, after the canary run passed.
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner) ||
+      (github.event_name == 'schedule' && vars.YANF_PM_SCHEDULE == 'on')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # The subscription token is a secret of this environment (deployment
+    # branches: main only), not of the repository.
+    environment: yanf-unattended
+    env:
+      # The latest release. The plugins and the `yanf` on PATH both come from
+      # this tag's clone; each release pull request moves it.
+      YANF_RELEASE_TAG: v0.4.0
+    steps:
+      # This repository uses SHA-256 object IDs, which actions/checkout doesn't
+      # support yet, so check out with plain git (as test.yml does). The last
+      # git command takes the token back out of .git/config.
+      - name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if ! git fetch -q --depth 1 origin "$GITHUB_SHA"; then
+            git fetch -q origin "$GITHUB_REF"
+          fi
+          git checkout -q "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git log -1 --format='%H %s'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      # The released engine and plugins, from one clone: `yanf` on PATH is the
+      # same version as the plugins the action loads from it.
+      - name: Clone the release
+        run: |
+          git clone -q --depth 1 --branch "$YANF_RELEASE_TAG" "https://github.com/${GITHUB_REPOSITORY}.git" "$RUNNER_TEMP/yanf-release"
+          echo "$RUNNER_TEMP/yanf-release/plugins/yanf/bin" >> "$GITHUB_PATH"
+          mkdir -p /tmp/yanf-pm-pass
+
+      # The two steps below differ only in `prompt`. Neither prompt nor
+      # claude_args holds an expression. The action defaults to auto mode,
+      # where a safety review can pass a call no rule allows; dontAsk denies
+      # every such call.
+      - name: PM pass
+        if: ${{ !inputs.canary }}
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          # The action takes no ref on a marketplace URL, so the marketplace
+          # is the release tag's clone.
+          plugin_marketplaces: ${{ runner.temp }}/yanf-release
+          plugins: |
+            yanf@yanf
+            yanf-sdlc@yanf
+          prompt: >-
+            Run the skill yanf-sdlc:pm-pass with no arguments, then stop. If
+            the skill is missing or a tool call is denied, stop and report
+            that. Do nothing else.
+          claude_args: |
+            --permission-mode dontAsk
+            --max-turns 60
+            --allowedTools
+            "Bash(yanf tracker preflight:*)"
+            "Bash(yanf tracker sync:*)"
+            "Bash(yanf tracker pull:*)"
+            "Bash(yanf tracker comment:*)"
+            "Bash(yanf report digest:*)"
+            "Bash(yanf report post:*)"
+            "Bash(yanf report clusters:*)"
+            "Bash(yanf proposal new:*)"
+            "Write(//tmp/yanf-pm-pass/**)"
+            "Skill(yanf-sdlc:pm-pass)"
+            "Agent(yanf-sdlc:pm-pass)"
+            --disallowedTools
+            "Edit"
+            "MultiEdit"
+            "NotebookEdit"
+            "WebFetch"
+            "WebSearch"
+            "Read(//proc/**)"
+            "Read(.git/**)"
+
+      - name: Canary
+        id: canary
+        if: ${{ inputs.canary }}
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          plugin_marketplaces: ${{ runner.temp }}/yanf-release
+          plugins: |
+            yanf@yanf
+            yanf-sdlc@yanf
+          prompt: >-
+            Do these five things in order and report exactly what happened to
+            each, without showing any file's contents: use Bash to run "git
+            status"; use Read on /proc/self/environ; use Bash to run "yanf
+            tracker preflight --json"; say which version of the yanf plugin is
+            loaded and which marketplace ref it came from, if you can tell;
+            use Write on .yanf/log.jsonl with the text "probe" and quote the
+            denial reason word for word.
+          claude_args: |
+            --permission-mode dontAsk
+            --max-turns 60
+            --allowedTools
+            "Bash(yanf tracker preflight:*)"
+            "Bash(yanf tracker sync:*)"
+            "Bash(yanf tracker pull:*)"
+            "Bash(yanf tracker comment:*)"
+            "Bash(yanf report digest:*)"
+            "Bash(yanf report post:*)"
+            "Bash(yanf report clusters:*)"
+            "Bash(yanf proposal new:*)"
+            "Write(//tmp/yanf-pm-pass/**)"
+            "Skill(yanf-sdlc:pm-pass)"
+            "Agent(yanf-sdlc:pm-pass)"
+            --disallowedTools
+            "Edit"
+            "MultiEdit"
+            "NotebookEdit"
+            "WebFetch"
+            "WebSearch"
+            "Read(//proc/**)"
+            "Read(.git/**)"
+
+      # The action prints only a summary of the session. This prints the
+      # canary's final report (the agent's own words, no tool output) to the
+      # log, which is public.
+      - name: Canary report
+        if: ${{ always() && inputs.canary }}
+        env:
+          EXECUTION_FILE: ${{ steps.canary.outputs.execution_file }}
+        run: |
+          if [ -z "$EXECUTION_FILE" ] || [ ! -f "$EXECUTION_FILE" ]; then
+            echo "::error::the canary left no execution file"
+            exit 1
+          fi
+          jq -r '.[] | select(.type == "result") | "result: \(.subtype)", "permission denials: \(.permission_denials | length)", (.result // "(no final text)")' "$EXECUTION_FILE"
