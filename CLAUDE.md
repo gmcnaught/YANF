@@ -21,8 +21,12 @@ reference.
 
 ## Rules
 
-- **Python 3.11+, standard library only.** No third-party imports in the
-  engine.
+- **Python 3.11+. Reuse maintained components.** Prefer a maintained
+  open-source library, a Claude Code feature or a code-host feature over
+  hand-written parsers, protocol code or enforcement. There is no
+  standard-library-only rule. A third-party import in the engine needs a way
+  to ship with the plugin (vendored or installed); settle that before the
+  first one is added.
 - **Every command returns a `Result`.** With `--json` it prints exactly
   `{"ok", "data", "errors", "next"}`. Exit codes: 0 ok, 1 expected failure
   (`YanfFail`), 2 usage or environment error (`YanfError`). Don't print from
