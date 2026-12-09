@@ -9,6 +9,7 @@ The commits are made with an identity given on the command line, so the test doe
 the machine's git configuration.
 """
 
+import helpers  # noqa: F401  (every test module imports it: it installs the subprocess guard)
 from fake_github import GitHubTest
 
 REFS = ("epic/login", "T-001", "T-002", "T-003")
