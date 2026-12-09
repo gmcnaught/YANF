@@ -18,7 +18,7 @@ from . import check as check_mod
 from . import components as components_mod
 from . import gates, hooks as hooks_mod, inbox as inbox_mod, lifecycle, log, readiness as readiness_mod
 from . import packet as packet_mod, roles as roles_mod, statecommit, worktree as worktree_mod
-from . import forge as forge_mod, report as report_mod, risk as risk_mod
+from . import forge as forge_mod, report as report_mod, risk as risk_mod, rules as rules_mod
 from .artifacts import Repo, normalize_ref
 from .config import CONFIG_NAME, STATE_DIR, Config, find_root, template_path
 from .deps import waves
@@ -803,6 +803,21 @@ def cmd_report(args):
     return report_mod.post(repo, _read_body(args.body_file, repo.config), args.date)
 
 
+def _count(value, option, default):
+    """A non-negative integer option given as text; anything else is a usage error (exit 2)."""
+    if value is None:
+        return default
+    if not re.fullmatch(r"[0-9]+", value):
+        raise YanfError(f"{option} takes a non-negative whole number", code="usage")
+    return int(value)
+
+
+def cmd_tune(args):
+    days = _count(args.days, "--days", rules_mod.DAYS)
+    min_reports = _count(args.min_reports, "--min-reports", rules_mod.MIN_REPORTS)
+    return rules_mod.tune(_repo(args).config, days, min_reports, args.candidates)
+
+
 def cmd_log(args):
     repo = _repo(args)
     entries = log.read(repo.config, args.limit)
@@ -821,7 +836,7 @@ COMMANDS = {
     "components": cmd_components, "check": cmd_check, "inbox": cmd_inbox, "readiness": cmd_readiness,
     "review": cmd_review, "tracker": cmd_tracker, "log": cmd_log,
     "start": cmd_start, "packet": cmd_packet, "role": cmd_role, "hook": cmd_hook, "commit": cmd_commit,
-    "risk": cmd_risk, "forge": cmd_forge, "report": cmd_report,
+    "risk": cmd_risk, "forge": cmd_forge, "report": cmd_report, "tune": cmd_tune,
 }
 
 
@@ -987,6 +1002,12 @@ def build_parser():
     s.add_argument("--body-file", dest="body_file",
                    help="post: the file holding the digest text, in the temp directory; - reads standard input")
     s.add_argument("--date", help="post: the digest's date, YYYY-MM-DD (default: today)")
+
+    s = sub.add_parser("tune", parents=[common], help="list .claude/rules/ and flag stale rules; writes nothing")
+    s.add_argument("--days", help="quiet: the rule's last change is at least this many days old (default 30)")
+    s.add_argument("--min-reports", dest="min_reports",
+                   help="quiet: at least this many verify reports in the rule's area since (default 5)")
+    s.add_argument("--candidates", action="store_true", help="only the flagged rules")
 
     s = sub.add_parser("log", parents=[common], help="recent audit log entries")
     s.add_argument("--limit", type=int, default=20)

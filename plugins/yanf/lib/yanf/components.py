@@ -15,7 +15,7 @@ from .config import BUILTIN_AGENTS
 KNOWN_SCRIPTS = {
     "init", "new", "show", "validate", "status", "next", "advance", "gate", "deps", "components",
     "check", "inbox", "readiness", "review", "tracker", "log", "start", "packet", "role", "hook", "commit", "risk",
-    "forge", "report",
+    "forge", "report", "tune",
 }
 # Planned commands: bindings to them are reported, not rejected.
 PLANNED_SCRIPTS = {"proposal": "M4", "pm": "M4"}
