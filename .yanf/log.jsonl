@@ -1195,3 +1195,5 @@
 {"ts": "2026-12-09T05:06:24Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-117", "by": "Grant McNaught", "via": "chat", "quote": "approve T-108 T-113 T-115 T-116 T-117"}
 {"ts": "2026-12-09T05:06:31Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-116", "frm": "open", "to": "in-progress", "why": null}
 {"ts": "2026-12-09T05:06:31Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/profiles-maintenance", "frm": "open", "to": "in-progress", "why": "rollup from T-116"}
+{"ts": "2026-12-09T05:11:08Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-090", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-09T05:11:48Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-116", "frm": "in-progress", "to": "in-verify", "why": null}

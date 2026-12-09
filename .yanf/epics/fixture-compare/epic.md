@@ -78,16 +78,22 @@ project's `local:` skill can't be compared (eval runs load no project
 `.claude/`); the old `measure` ADR is moot, since the agent's commands run in the
 eval sandbox and YANF runs nothing an agent wrote.
 
-**ADR: the scaffold builds the workspace with the real engine.**
+**ADR: both sides' workspaces are built with the control checkout's engine.**
 *Context:* the run must start from the same state on both sides: textkit's files, an
-initialized project, a promoted intake item and a draft PRD.
-*Decision:* each case's `scaffold.sh` copies `repo/` and runs `yanf` from the
-worktree it sits in (`../../../../yanf/bin/yanf`), so side `b` builds its workspace
-with side `b`'s engine. The skill copies the control checkout's suite into both
-worktrees so the cases are identical.
-*Consequences:* a ref whose engine can't build the workspace fails at
-`scaffold failed`, which the report shows. `make_fixture.sh` reads textkit from the
-case (one copy).
+initialized project, a promoted intake item and a draft PRD. A side's own engine
+could build a different starting state, and the comparison would then measure the
+engine, not the skill.
+*Decision:* each case's `scaffold.sh` copies `repo/` and runs the engine named by
+`YANF_SCAFFOLD_ENGINE`, falling back to `../../../../yanf/bin/yanf` beside it. The
+compare skill sets the variable to the control checkout's engine for both sides
+and copies the control checkout's suite into both worktrees, so the cases and the
+starting state are identical; the sides differ only in `plugins/yanf-sdlc/`
+(T-134). If the variable doesn't reach the scaffold (T-128's run shows it), the
+skill copies the control checkout's `plugins/yanf/` into both worktrees instead.
+*Consequences:* engine changes on a side aren't compared, only skill changes.
+`make_fixture.sh` reads textkit from the case (one copy). Each fixture's
+`CLAUDE.md` is stored as `repo/CLAUDE.fixture.md` and renamed by the scaffold, so no
+session in this repository loads a fixture's instructions.
 
 **Reuse.** `yanf advance … in-review` validates a PRD as it would be in review, so
 the `in-review` grader stands for R4's `review_ready` without new code. The core
@@ -133,9 +139,20 @@ runs; until then T-131 stays high and its plan needs approval.
 3. **Ratings you may lower** (the hook kept this ID's earlier rating): T-131 is high
    impact only because the ID was; on its merits medium × medium.
    *Recommendation:* `yanf risk set T-131 --lower` to medium impact, or approve its
-   plan as is. T-128 and T-129 are high impact because each fixture's `repo/` holds
-   its own `CLAUDE.md`, which the `CLAUDE.md` impact rule matches; that floor is
-   correct as written, so no change is recommended.
+   plan as is.
+4. **T-128 and T-129, re-rated on their merits** (plan review of 2026-12-09). Their
+   high impact came from a scope floor, not from the fixture's `CLAUDE.md`
+   (Observed: `risk.floor` matched the old scope globs
+   `plugins/yanf-sdlc/evals/define/<case>/**` against `plugins/*/agents/**` and
+   `plugins/*/skills/**` by their common `plugins/` prefix; the `CLAUDE.md` rule,
+   anchored at the root, doesn't match `repo/CLAUDE.md`). Their scopes now list
+   files, which no impact rule matches, and the fixture's `CLAUDE.md` is stored
+   under another name. On the merits: T-128 medium impact × high likelihood, tier
+   **high** still (first use of `claude plugin eval`), so its plan approval stays;
+   T-129 low × low, tier **low**. *Recommendation:* `yanf risk set T-128 --lower`
+   to medium impact, and `yanf risk set T-129 --lower` to low impact (tier low),
+   each with the reason in its `risk_why`. Lowering is a person's call; until then
+   the files keep high impact.
 
 ## Contracts
 These must keep passing. An implementer may not edit them.

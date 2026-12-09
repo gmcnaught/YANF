@@ -42,11 +42,14 @@ nothing here uses profiles or the changed-file helper.
 **Reuse.** Loading and scoping: Claude Code's `.claude/rules/` (no YANF
 code). Approval and removal: the pull request review that every change to
 `main` already gets. Frontmatter: `frontmatter.py` (it reads inline and block
-lists; `paths:` may also be a comma-separated string). Globs:
-`util.glob_match` and `risk.globs_overlap`. Verify reports: the files under
+lists; `paths:` may also be a comma-separated string). Matching a
+pattern to files: git's own pathspec matching, `git ls-files -z --
+':(glob)<pattern>'`, against tracked files and a task's changed files; no
+YANF glob matcher and no comparison of two globs. Verify reports: the files under
 `.yanf/epics/*/updates/T-*/verify*.md`, read through `frontmatter.py`. Git
-facts: two `git` calls per `yanf tune` run (`git ls-files` and one
-`git log --name-only` over `.claude/rules/`). Pull requests in the learn
+facts: one `git log --name-only` over `.claude/rules/` per run, one
+`git ls-files` per rule with `paths`, and one per task whose verify reports
+are counted. Pull requests in the learn
 skill: `git` and the forge's own CLI (`gh pr create` / `glab mr create`);
 `yanf forge open` is per task and isn't used.
 
@@ -58,18 +61,20 @@ extended by T-098). Only `cli.py` imports it. It never writes.
 | Name | Meaning |
 |---|---|
 | `rules.load(config)` (T-101) | `([Rule], warnings)`: every `.md` file under `<root>/.claude/rules/`, recursively, symlinks skipped with a warning. `Rule` has `file` (relative path), `paths` (list, or `None` when the rule has none), `problem` (`None`, or why its frontmatter couldn't be read: Claude Code then loads it unconditionally, so YANF reports it and treats it as having no `paths`) |
-| `rules.matches(pattern, path)` (T-101) | Claude Code's `paths:` pattern semantics on a repository-relative path, built on `util.glob_match`: a leading `/` anchors to the root and is removed; a pattern with no `/` matches at any depth (`*.md` → `**/*.md`); brace groups are expanded (at most 1,000 patterns per rule, as Claude Code does; beyond that the pattern matches nothing). A pattern containing `[` is not supported: it matches nothing and a warning `unsupported-pattern` names it |
-| `rules.overlaps(pattern, scope_glob)` (T-101) | The same translation, then `risk.globs_overlap` |
+| `rules.pathspecs(pattern)` (T-101) | `(list of git pathspecs, warnings)`: a rule pattern written as git `:(glob)` pathspecs. A leading `/` anchors to the root and is removed; otherwise a pattern with no `/` gets `**/` in front (Claude Code: matches at any depth); one level of brace groups is expanded (`src/*.{ts,tsx}` → two pathspecs; at most 1,000 per rule, as Claude Code does). A nested brace group gives a warning `unsupported-pattern` and no pathspec. Git does the matching |
+| `rules.tracked(config, pathspecs, cwd=None)` (T-101) | The set of tracked files git lists for those pathspecs: one `git ls-files -z -- <pathspecs>` in `cwd` (default the root). Empty pathspecs: the empty set, no call |
+| `rules.task_files(config, task)` (T-098) | The files a task touches, from git: `rules.tracked` of its `scope` globs as pathspecs, plus `risk.changed_files` when its worktree exists, computed in the worktree (else the root) |
 | `yanf tune --json` (T-101) | `data`: `{rows, warnings, days, min_reports}`; each row `{file, paths, changed_at, age_days, reports_in_area, findings_in_area, last_finding, flags, remove}` |
 
 **What `yanf tune` flags.** Nothing records when a rule was loaded or helped,
 so a flag is a fact a person judges, not a verdict:
-- `paths-gone`: a git project, the rule has `paths`, and no file from
-  `git ls-files` matches any of them.
+- `paths-gone`: a git project, the rule has `paths`, and `git ls-files`
+  lists no file for its pathspecs.
 - `quiet`: `age_days` (days since the last commit that touched the rule file)
   is at least `--days` (default 30); `reports_in_area` (verify reports
-  created after that commit, for tasks whose scope overlaps one of the rule's
-  `paths`, archived `verify-<n>.md` included) is at least `--min-reports`
+  created after that commit, for tasks whose scope globs, as pathspecs, list
+  at least one tracked file the rule's pathspecs also list, archived
+  `verify-<n>.md` included) is at least `--min-reports`
   (default 5); and `findings_in_area` is 0 (no finding line in a report
   created after that commit names a file the rule's `paths` match). It means:
   the area was reviewed several times and the problem never came back. The
@@ -139,8 +144,12 @@ carried by pm-schedule's T-112, the owner's `yanf.toml` task; 3 no load log.
 - A candidate rule whose pull request was closed unmerged may be drafted
   again; the skill checks closed pull requests where the forge CLI can list
   them and says so in its result.
-- Claude Code's glob semantics are reproduced, not shared: `[` patterns are
-  reported, not matched.
+- Git's `:(glob)` pathspec matching stands in for Claude Code's matcher,
+  which YANF can't call. They agree on `**`, `*`, `?` and anchoring as
+  translated by `rules.pathspecs` (Inferred from both docs; T-101's table
+  test pins git's side); where they may differ (`[...]` classes, dotfiles,
+  nested braces) `docs/cli.md` says so. Matching is against tracked files, so
+  a finding that names a file deleted since doesn't count.
 
 ## Contracts
 These must keep passing. An implementer may edit only what is named here.

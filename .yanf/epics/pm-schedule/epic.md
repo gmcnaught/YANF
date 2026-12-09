@@ -28,9 +28,18 @@ loaded and the owner's subscription token, limited by the workflow's
 Discarded: T-105, T-106 (hook rules; the owner's "no new hook rules"), T-110
 (`yanf pm preflight`).
 
-**Order.** Wave 1: T-107, T-108, T-112 (T-112 after its owner's steps).
-Wave 2: T-109 on T-108. Wave 3: T-111 on T-109, started once T-107 has
-merged.
+**Order.** Wave 1: T-108, T-112 (T-112 after its owner's steps), and T-107
+once profiles-maintenance's T-114 has merged and its owner's check is recorded
+(T-107 depends on T-114: the probe shows the plugin ref form, `yanf` on PATH,
+YANF's hooks and the `/proc/` denial in the action). Wave 2: T-109 on T-108.
+Wave 3: T-111 on T-109, started once T-107 has merged.
+
+**Shared workflow setup.** The parts every unattended workflow has in common
+(the action pinned by SHA, the plugins at the latest release tag, the
+checkout with the token removed, `/proc/` denied, one Python version, `yanf`
+on PATH, secrets in the `main`-only `yanf-unattended` environment) are
+written once, in profiles-maintenance's epic under "Shared workflow setup".
+T-107 follows it and adds only what is particular to the PM pass.
 
 **What later epics can depend on.** T-107's allowlist: a pass step that runs
 a new `yanf` command needs an entry there (and in its test), not a hook
@@ -51,15 +60,17 @@ allowlist and whose proxy refuses GraphQL, so it needed three hook rules
 The owner then asked for maintained tools over YANF's own code and no new
 hook rules.
 *Decision:* a workflow with claude-code-action, `schedule` and
-`workflow_dispatch` triggers only, `contents: read` and `issues: write`,
-`--allowedTools` listing the pass's `yanf` commands and Write to
-`/tmp/yanf-pm-pass/`.
+`workflow_dispatch` triggers only, `contents: read`, `issues: write`,
+`checks: read` and `statuses: read` (the digest reads `main`'s CI, watch-stage
+T-090), `--allowedTools` listing the pass's `yanf` commands and Write to
+`/tmp/yanf-pm-pass/`, and the shared workflow setup.
 *Alternatives considered:* the cloud scheduled task (the PRD's; needs the
 hook rules and REST); a cron job with `claude -p` on a machine of the
 owner's (needs the machine on).
 *Consequences:* a long-lived credential (the subscription token) now sits in
-the run's environment, where the PRD's design had none; T-107 denies reads
-of `/proc/` and T-108 adds Anthropic's token format to the body check.
+the run's environment, where the PRD's design had none; it is an
+environment secret only workflow code on `main` can read, T-107 denies reads
+of `/proc/`, and T-108 adds Anthropic's token format to the body check.
 Comments post as `github-actions[bot]`, so `[tracker] account_id` is needed.
 A hand run in a local session is bounded by instructions only, as today.
 
@@ -148,8 +159,9 @@ of `.claude/rules/**` to the medium rule.
    repository's marketplace at the latest release tag, updated by each
    release pull request (§11.1: the factory runs a released version), if the
    action accepts a ref; otherwise `main`, said in the docs.
-3. **T-112, as decided, now costs more:** fifteen open tasks rise to high
-   impact, not ten. Recommended: keep both files (the reason is in T-112).
+3. **T-112, as decided, now costs more:** twelve tasks that aren't done
+   rise to high impact (recounted 2026-12-09 with the added paths; T-112
+   lists them). Recommended: keep both files (the reason is in T-112).
 4. **An impact rule for `.github/workflows/**`** (optional, a `yanf.toml`
    change): routes workflow changes to the `harness-engineer`. Recommended:
    yes, as part of T-112's edit if you approve both together; otherwise the
@@ -161,12 +173,15 @@ of `.claude/rules/**` to the medium rule.
    with the existing `risk_why` plus "Raised to high impact: edits cli.py or
    hostcli.py (prd/pm-schedule R9)"; wait for any task that is `in-progress`
    or `in-verify`); merge that state to `main`; then start T-112.
-2. **Decide items 1 and 2 above**, then approve T-107 and T-108.
+2. **Approve T-108.** Approve T-107 once profiles-maintenance's T-114 owner's
+   check is recorded (items 1 and 2 above are decided).
 3. **Approve T-111** once T-107 has merged.
 4. **Release** once T-111 has merged; update the plugins.
-5. **Secret:** run `claude setup-token` and add the output as the
-   repository secret `CLAUDE_CODE_OAUTH_TOKEN` (Settings → Secrets and
-   variables → Actions). No other secret.
+5. **Secret:** run `claude setup-token` and add the output as the secret
+   `CLAUDE_CODE_OAUTH_TOKEN` of the `yanf-unattended` environment (Settings →
+   Environments; deployment branches `main` only, no required reviewers; see
+   profiles-maintenance's "Shared workflow setup" item 7). Not a repository
+   secret. No other secret.
 6. **`[tracker] account_id`** in `yanf.toml`: the id of
    `github-actions[bot]`, read from a comment it posted or as
    `docs/pm-schedule.md` says.
