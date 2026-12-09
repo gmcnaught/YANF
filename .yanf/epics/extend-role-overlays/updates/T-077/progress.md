@@ -48,3 +48,18 @@
 - Open: `Config.roles` and `Config.stage` still raise if `[roles]` or
   `[stage]` is not a table. `extensions` is only safe against what `extend`
   holds, as the task asks.
+
+## 2026-12-09 (merge of main)
+- Did: merged `origin/main` into the branch as merge commit `94371df` (no
+  rebase). One conflict, in `plugins/yanf/lib/yanf/components.py`.
+- Decided: the conflict was three edits to adjacent lines. Kept all three:
+  main's `"tune"` in `KNOWN_SCRIPTS` (T-101), main's `PLANNED_SCRIPTS`
+  without `"watch"` (T-090), and this branch's `PER_TASK_STAGES`. The rest of
+  this branch's change to `components.report` merged without conflict.
+- Observed: no other file is changed on both sides. This branch's other files
+  (`config.py`, `worktree.py`, `tests/test_branch_files.py`,
+  `tests/test_extend_config.py`) are untouched by main.
+- Observed: `yanf check --task T-077` on the merged tree: PASS, all four
+  checks, tests 136.1s (total 138.1s, over the 120s budget). The run covers
+  both sides' tests, including `tests/test_extend_config.py`,
+  `tests/test_tune.py` and `tests/test_main_health.py`.

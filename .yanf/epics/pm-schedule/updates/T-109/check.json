@@ -1,8 +1,8 @@
 {
   "suite": "default",
-  "ran_at": "2026-12-09T13:57:44Z",
+  "ran_at": "2026-12-09T14:35:57Z",
   "ok": true,
-  "total_seconds": 81.9,
+  "total_seconds": 83.19,
   "budget_seconds": 120,
   "over_budget": false,
   "checks": [
@@ -25,18 +25,18 @@
       "command": "python3 tests/parallel.py",
       "ok": true,
       "exit_code": 0,
-      "seconds": 80.41
+      "seconds": 81.66
     },
     {
       "name": "hygiene",
       "command": "if command -v pre-commit >/dev/null; then pre-commit run --all-files; elif command -v uvx >/dev/null; then uvx pre-commit@4.7.0 run --all-files; else echo 'error: pre-commit is not installed. Fix: pipx install pre-commit, or uv tool install pre-commit, then run yanf check again.'; exit 1; fi",
       "ok": true,
       "exit_code": 0,
-      "seconds": 1.08
+      "seconds": 1.11
     }
   ],
   "cwd": "/Users/gmcnaught/projects/YANF/.yanf/worktrees/T-109",
-  "head": "72ccf1d5f48ac8028bf8b4861272cb8cda5bcedbbdba2d5c5552d36783c2096c",
+  "head": "a2022d45e67c3434302ebd1ac1f150f75cacf88ed8c4d7d747f83140e34dbd64",
   "branch": "yanf/pm-schedule/T-109",
   "clean": true
 }

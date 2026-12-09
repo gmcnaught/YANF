@@ -38,3 +38,22 @@
 - Open: the example digest in §9.1 still shows the older design's line
   `main CI red since 02:14 (flaky e2e test …)`; it is in the design part of
   the section, not the "built so far" list, and was left.
+
+## 2026-12-09 (merge of origin/main)
+- Did: merged `origin/main` into `yanf/watch-stage/T-094` as merge commit
+  `ee3e677` (no rebase). One conflict, `docs/cli.md`, two hunks:
+  - command table: kept this task's `yanf report digest [--since <when>]
+    [--main]` and `yanf report post` rows (main's copies of those two rows
+    were the unchanged base text) and added main's `yanf tune` row after them;
+  - body: kept this task's "The base branch's CI (`--main`)" subsection,
+    followed by main's "Stale rules (`yanf tune`)" section, before "Trackers".
+- Checked: every other file in the merge came from main without conflict
+  (`docs/rules-loading.md`, `rules.py`, `cli.py`, `components.py`, `gates.py`,
+  `trackers/github.py`, `worktree.py`, `tests/helpers.py` and six new test
+  files). Nothing under `plugins/yanf-sdlc` changed in the merge, so
+  `claude plugin validate` was not rerun.
+- Checked: `yanf check --task T-094` PASS (validate, components, test,
+  hygiene), run on the resolved tree before the merge was committed; the
+  committed tree is the same content.
+- Then: `yanf advance T-094 in-verify` (previous verify report archived as
+  `verify-1.md`).
