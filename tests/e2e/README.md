@@ -28,6 +28,15 @@ the task branch to `origin` (a local bare repository, `/tmp/fx.origin.git`)
 and calls `gh pr create`. Agents don't call `gh` themselves, so the run needs
 no `gh` permission.
 
+textkit itself (the package, its test, its `CLAUDE.md`, the test check and the
+intake idea) is kept once, in the `define-textkit` eval case:
+`plugins/yanf-sdlc/evals/define/textkit/` (`repo/` and `scaffold.sh`).
+`make_fixture.sh` reads it from there and adds the origin and the `gh` double.
+The fixture's `CLAUDE.md` is stored there as `repo/CLAUDE.fixture.md`, so
+Claude Code doesn't load it as instructions for this repository. The case
+also runs on its own, as an eval of the define stage:
+`claude plugin eval plugins/yanf-sdlc --case define-textkit --scaffold …`.
+
 What to look for:
 - each stop is at a person's decision, with the exact command to run
 - the roles run as `yanf-sdlc:*` subagents (in `--output-format stream-json`)
