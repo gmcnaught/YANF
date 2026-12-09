@@ -1091,3 +1091,13 @@
 {"ts": "2026-12-09T00:16:11Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-165", "frm": "in-verify", "to": "in-pr", "why": null}
 {"ts": "2026-12-09T00:16:16Z", "actor": "Grant McNaught", "event": "new", "ref": "I-053", "type": "intake"}
 {"ts": "2026-12-09T00:16:24Z", "actor": "Grant McNaught", "event": "tracker-sync", "tracker": "github", "updated": [{"ref": "epic/guardrail-hardening", "tracker_ref": "151", "changes": ["body", "labels"]}, {"ref": "T-165", "tracker_ref": "152", "changes": ["body", "labels"]}]}
+{"ts": "2026-12-09T00:19:58Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-165", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-09T00:20:02Z", "actor": "Grant McNaught", "event": "new", "ref": "T-174", "type": "task"}
+{"ts": "2026-12-09T00:20:14Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-174", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-09T00:28:07Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-174", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-09T00:29:45Z", "actor": "Grant McNaught", "event": "risk-set", "ref": "T-174", "before": {"impact": "low", "likelihood": "low", "risk": "low"}, "after": {"impact": "medium", "likelihood": "low", "risk": "low"}, "why": "Test-only change in one file; no engine code. Raised to the path floor (medium) for tests of engine code. Likelihood low: the helper only adds identity variables to the git subprocess environment."}
+{"ts": "2026-12-09T00:32:14Z", "actor": "Grant McNaught", "event": "review", "ref": "T-174", "result": "PASS"}
+{"ts": "2026-12-09T00:32:34Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-174", "pr": "https://github.com/gmcnaught/YANF/pull/163", "created": true}
+{"ts": "2026-12-09T00:32:35Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-174", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-09T00:34:49Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-174", "tracker_ref": "164"}
+{"ts": "2026-12-09T00:34:54Z", "actor": "Grant McNaught", "event": "tracker-sync", "tracker": "github", "created": [{"ref": "T-174", "tracker_ref": "164", "linked": "sub-issue"}], "updated": [{"ref": "T-165", "tracker_ref": "152", "changes": ["body", "labels"]}], "closed": [{"ref": "T-165", "tracker_ref": "152"}]}
