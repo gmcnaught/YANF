@@ -1107,3 +1107,7 @@
 {"ts": "2026-12-09T00:59:55Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-166", "frm": "open", "to": "in-progress", "why": null}
 {"ts": "2026-12-09T01:21:05Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-167", "by": "Grant McNaught", "via": "chat", "quote": "approve T-167, T-169"}
 {"ts": "2026-12-09T01:21:06Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-169", "by": "Grant McNaught", "via": "chat", "quote": "approve T-167, T-169"}
+{"ts": "2026-12-09T01:30:06Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-166", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-09T01:44:04Z", "actor": "Grant McNaught", "event": "review", "ref": "T-166", "result": "FAIL"}
+{"ts": "2026-12-09T01:44:04Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-166", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
+{"ts": "2026-12-09T01:44:27Z", "actor": "Grant McNaught", "event": "new", "ref": "I-054", "type": "intake"}
