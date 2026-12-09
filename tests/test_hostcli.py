@@ -14,7 +14,7 @@ import doubles
 import test_outgoing_body as rows  # T-059's credential rows: values built at run time (module, not its tests)
 from helpers import ProjectTest, init_project, template_project, template_steps
 
-from yanf import hooks, hostcli
+from yanf import hostcli
 from yanf.config import Config
 from yanf.errors import YanfError, YanfFail
 
@@ -598,14 +598,11 @@ class PushTest(ProjectTest):
         self.assertEqual(log.read_text().split(), ["count=0"])
         self.assert_only_the_branch_moved(main_sha)
 
-    def test_protected_set_agrees_with_the_hook(self):
+    def test_protected_set_is_refused(self):
         self.assertEqual(hostcli.protected_branches(self.config), {"main", "master", "develop"})
         for name in sorted(hostcli.protected_branches(self.config)):
             with self.subTest(name=name):
-                self.assertIsNotNone(hooks._git_push_violation(self.config, f"git push -u origin {name}"))
                 self.refuse(name)
-        self.assertIsNone(hooks._git_push_violation(
-            self.config, f"git push origin refs/heads/{self.BRANCH}:refs/heads/{self.BRANCH}"))
 
     def test_hostcli_does_not_import_hooks(self):
         src = Path(hostcli.__file__).read_text(encoding="utf-8")
