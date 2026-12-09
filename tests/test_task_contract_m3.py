@@ -74,7 +74,7 @@ class SchemaTest(unittest.TestCase):
 
     def test_rest_of_contract_unchanged(self):
         task = schemas.SCHEMAS["task"]
-        self.assertEqual(schemas.GATED, {"prd": {"approved"}})
+        self.assertEqual(schemas.GATED, {"prd": {"approved"}, "proposal": {"accepted", "rejected"}})
         self.assertEqual(schemas.DEP_SATISFIED, {"in-pr", "done"})
         self.assertEqual(task["required"], ["id", "title", "epic", "status", "created", "updated"])
         self.assertEqual(task["enums"]["status"],
