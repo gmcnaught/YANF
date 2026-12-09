@@ -1,8 +1,0 @@
-{
-  "parent": "T-108",
-  "base": "main",
-  "files": [
-    "plugins/yanf/lib/yanf/report.py"
-  ],
-  "at": "2026-12-09T14:26:47Z"
-}
