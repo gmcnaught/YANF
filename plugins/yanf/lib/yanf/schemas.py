@@ -13,6 +13,7 @@ The task schema declares `pr`, the task's pull request URL, which
 `yanf forge open` writes. The verify schema declares `commit`, the sha of the
 branch tip a review was recorded against, which `yanf review record` writes
 (null outside a git project). Reports from before it have none and stay valid.
+The verify schema's optional list `steps` names the review steps a PASS declares done.
 """
 
 RISK_LEVELS = ["low", "medium", "high"]
@@ -110,6 +111,7 @@ SCHEMAS = {
     "verify": {
         "required": ["task", "result", "created"],
         "enums": {"result": ["PASS", "FAIL"]},
+        "lists": ["steps"],
         "fields": {"commit": "sha"},
         "transitions": {},
         "sections": ["Summary", "Findings"],
