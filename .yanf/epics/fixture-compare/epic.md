@@ -4,214 +4,167 @@ title: "Fixture repos: run two bindings of a stage side by side and compare the 
 prd: fixture-compare
 status: open
 created: 2026-12-08T21:00:15Z
-updated: 2026-12-09T03:37:01Z
+updated: 2026-12-09T04:51:10Z
 tracker_ref: "52"
 ---
 
 # Epic: Fixture repos: run two bindings of a stage side by side and compare the outputs
 
 ## Overview
-Delivers prd/fixture-compare (R1 to R10): sample projects under `fixtures/`, a
-`yanf compare` command that sets up one fixture twice, measures and reports, and
-a skill that has agents do the writing and the scoring. Stage `define` only.
+Re-planned 2026-12-08 onto `claude plugin eval` (owner: "re-plan";
+code.claude.com/docs/en/plugin-evals.md). The fixtures become eval cases of the
+`yanf-sdlc` plugin, each with a scaffold script that builds the sample project; the
+objective checks and the PRD rubric become the cases' graders. `claude plugin eval`
+runs a suite against one plugin version and doesn't compare two, so YANF adds only
+that: a skill that runs the same suite against two git refs and a short script that
+puts the two result files side by side. No engine code, no new `yanf` command.
+Stage `define` only.
 
 | Task | Delivers | PRD |
 |---|---|---|
-| T-128 | The fixture format; `yanf compare fixtures`; the command's registration | R1, part of R10 |
-| T-129 | `fixtures/textkit` and `fixtures/ledger`; `make_fixture.sh` reads textkit | R2 |
-| T-130 | Building a comparison and its workspaces; the rubric; `clean` | R3 (workspaces), R6, part of R7 |
-| T-131 | `measure` | R4 |
-| T-132 | `score` and `report` | R5, R7 |
-| T-133 | `setup`: the two sides from profiles; the whole path as one test | R3 (the command) |
-| T-134 | The `compare` skill; documentation | R8, R10 |
-| T-135 | The six hook tests | R9 |
+| T-128 | `textkit` as an eval case: scaffold, objective graders; `make_fixture.sh` reads it; one real run | R1, R2, R4 |
+| T-129 | `ledger` as a second case | R2 |
+| T-130 | `side_by_side.py`: two `aggregate-result.json` files into one report | R7 |
+| T-131 | The PRD rubric as nine `llm` graders on both cases | R5, R6 |
+| T-134 | The `compare` skill (worktrees, two eval runs, the report); docs | R8, R10 |
 
-Eight tasks, the PRD's limit.
+T-132 (`score`/`report` commands) and T-133 (`setup` from profiles) are
+discarded; T-135 (hook tests) was discarded earlier.
 
 **"Two PRD writers can be compared on fixtures"** (M5's done-when):
 
 | Step | Who | Built by |
 |---|---|---|
-| Two writers exist: `[stage.define].skill` and one bound in a `[profile.<x>]` | owner | profiles epic; the owner's check uses a throwaway |
-| The same input for both | fixture author | T-128 (format), T-129 (two fixtures) |
-| `/yanf-sdlc:compare define --b <x>` | owner | T-134 |
-| One workspace per fixture and writer | engine | T-133, on T-130 |
-| Each writer drafts the PRD in its workspace | two agents | T-134's brief; T-135 shows neither can approve it |
-| Objective checks | engine | T-131 |
-| Rubric scores | `reviewer` agent | T-134's brief, recorded by T-132 |
-| The report | engine | T-132 |
-| Which to bind | owner | nothing here changes a binding |
+| Two writers: `write-prd` on `main` and on a branch that changes it | owner | the owner's check (below) |
+| The same input for both | eval cases | T-128, T-129 (scaffolds and prompts with written answers) |
+| `/yanf-sdlc:compare --b <branch>` | owner | T-134 |
+| Each writer drafts the PRD in an isolated workspace | `claude plugin eval` | its scaffold and sandbox |
+| Objective checks | `regex`/`tool_used` graders | T-128 |
+| Rubric verdicts | `llm` graders, judge model | T-131 |
+| Side-by-side report | script | T-130 |
+| Which to keep | owner | nothing here changes a binding |
 
-T-133's `tests/test_compare_flow.py` covers it without a model, with the test
-writing the PRDs and scores. The owner's check covers it with one.
+**Order.** T-128 first. Then T-129 → T-131 on one side and T-130 on the other; T-134
+last. T-129 and T-130 both build on T-128: while T-128 is unmerged only one of them
+can be opened as a stacked PR, so the other waits for T-128's merge. Build T-134 from
+a base that has both T-130 and T-131 (after one merges, stack on the other).
 
-**Order.** T-135 stands alone, from `main`, and can be built at any time. The rest
-is one chain, T-128 to T-134, because two tasks stacked on the same unmerged branch
-can't both be opened. T-128 depends on T-075, the end of the profiles epic. Only
-T-133 reads a profile, but a second dependency there could start its branch from
-one without the profile code or without this epic's, and a branch isn't rebuilt
-once made.
+**T-075 dropped as a dependency.** A side is now a git ref, and an eval run loads
+plugin directories, not `yanf.toml`: nothing in this epic reads a `[profile.*]`
+table, so profiles don't gate it.
 
-**What later epics can depend on.** One task: T-134.
+**What later epics can depend on.** T-134. Tasks in other epics still list T-128
+in `conflicts_with` (from when it edited `cli.py`); T-128 no longer touches those
+files, so those entries only serialize more than needed. They aren't this epic's
+files to edit.
 
 ## Approach
-**Reuse.** A workspace is made with the code behind `yanf init`, `new` and
-`advance`; `review_ready` is `validate_artifact` on an unsaved copy whose status
-is `in-review`; the scores file is read by `yanf tracker comment`'s reader; the
-sides come from `Config.with_profile` (T-071).
+**ADR: build on `claude plugin eval`; YANF adds the second side.**
+*Context:* the earlier plan was a `yanf compare` command (setup, measure, score,
+report, clean) of about eight tasks, with its own workspaces, a hostile-input ADR
+for running fixture checks, and a scoring agent. `claude plugin eval` already
+builds an isolated workspace per run (scaffold), runs the agent sandboxed, and
+grades with objective and judge graders. It doesn't compare two versions.
+*Decision:* fixtures are eval cases; checks and rubric are graders; a side is a git
+ref checked out as a worktree; a skill runs the suite on each and a script
+(`side_by_side.py`, in the skill's directory) compares the two JSON results.
+*Alternatives considered:* (1) an engine command `yanf compare-results`: it would
+edit `cli.py` and `components.py`, which 20-odd tasks of other epics also edit, for
+a pure file-to-file transform; (2) the skill reading both JSON files and writing the
+table itself: model arithmetic over many numbers, and nothing to test.
+*Consequences:* the engine is untouched; the comparison costs model usage the
+person caps with `--max-cost-usd`; sides are versions of plugin files, so a
+project's `local:` skill can't be compared (eval runs load no project
+`.claude/`); the old `measure` ADR is moot, since the agent's commands run in the
+eval sandbox and YANF runs nothing an agent wrote.
 
-**Module boundaries.** A package, `plugins/yanf/lib/yanf/compare/`, as `forge/`
-is. It declares its own arguments, so `cli.py` and `components.py`, which 26
-tasks of other epics also edit, change in T-128 only. `validate.py`, which the
-PRD expected to change, doesn't.
+**ADR: the scaffold builds the workspace with the real engine.**
+*Context:* the run must start from the same state on both sides: textkit's files, an
+initialized project, a promoted intake item and a draft PRD.
+*Decision:* each case's `scaffold.sh` copies `repo/` and runs `yanf` from the
+worktree it sits in (`../../../../yanf/bin/yanf`), so side `b` builds its workspace
+with side `b`'s engine. The skill copies the control checkout's suite into both
+worktrees so the cases are identical.
+*Consequences:* a ref whose engine can't build the workspace fails at
+`scaffold failed`, which the report shows. `make_fixture.sh` reads textkit from the
+case (one copy).
 
-**Interfaces** (later tasks are written against these):
+**Reuse.** `yanf advance … in-review` validates a PRD as it would be in review, so
+the `in-review` grader stands for R4's `review_ready` without new code. The core
+plugin's hooks load in the run (case `plugins:` lists both plugins), so the
+existing approval rules apply there as in a session (T-128 confirms).
 
-| Name | Meaning |
-|---|---|
-| `compare.add_parser(sub, common)`, `compare.run(args, read_file)` (T-128) | Called by `cli.py`. `read_file(path, config)` is its body-file reader. `run` loads the base config itself and never reads `--profile` or `YANF_PROFILE` |
-| `fixtures.load(root)` (T-128) | Every fixture, in name order: `name`, `path`, `description`, `stages`, `issues`, `text` (of `fixture.toml`) and `data` (parsed; `None` if it can't be) |
-| `workspace.create(repo, stage, sides, fixtures, rubric)` (T-130) | Builds a comparison; returns what it wrote to `comparison.json`. `sides` is `{"a": {"profile", "binding"}, "b": …}`; a `binding` is `{skill, role, agent, steps}` |
-| `store.load(repo, id)` (T-130) | A checked comparison, or exit 1 `not-found` or `bad-comparison` |
-| `gitrun` (T-130) | Every git call of `compare`: no inherited environment or configuration, a timeout, an exception on any failure |
-| `store.rubric(root, stage)` (T-130) | `[{id, text}, …]`, or exit 1 `no-rubric` or `bad-rubric` |
+**Scripts never call a model.** `side_by_side.py` reads two files and writes one.
+The model runs are `claude plugin eval`'s, started by the skill in a session a
+person started (`disable-model-invocation`).
 
-Files: `comparison.json` (T-130), `measure.json` and `output/prd.md` (T-131),
-`scores.json` and `report.md` (T-132), as R3 to R7 name them.
+**Interpretations of the PRD** (for the person approving the plans):
+- *"Bindings"* are read as two versions of the plugin's define skill (git refs), not
+  two `[profile.*]` tables. M5's done-when is met: two PRD writers, same fixtures,
+  side by side.
+- *R6's 1-to-5 scale* becomes PASS/FAIL per criterion, by majority of three judge
+  votes; a side's score per criterion is its pass rate over runs.
+- *Q1's ceiling of 30 dispatches* becomes a cost ceiling the person passes, shown
+  with the run and judge-call counts before the first model call.
+- *R4's `check` (the fixture's tests)* is dropped: a define run must not change
+  code, and `code-untouched` checks that directly.
+- *R8's retries* are dropped: `claude plugin eval` runs each case three times; a
+  rerun is the person's call.
 
-**Scripts never call a model.** The engine arranges inputs and reads outputs;
-every dispatch is in the skill. Where that could slip:
-- *T-131* runs a fixture's `[feedback]` commands. A fixture that names `claude`
-  there would make a script call a model. T-129 tests that the shipped ones are
-  Python's unittest, and T-134's fixture documentation forbids it. The engine doesn't look for it: fixtures are
-  reviewed like code.
-- *T-132* must not choose a winner or summarize the scorer's reasons.
-- *T-133* must not start the runs it lists. Its flow test records every
-  subprocess.
+**Unverified (T-128's one run settles them):** the scaffold's `$0` is the case
+directory; `yanf` runs inside the run's sandboxed Bash with the plugin under the
+home directory (fallback: the `$TMPDIR` worktrees T-134 uses anyway); the core
+plugin's hooks run in an eval session; the per-grader field names in
+`aggregate-result.json` (undocumented; T-130 reads them from T-128's sample).
 
-**ADR: `measure` trusts only the fixture.**
-*Context:* an agent can write anything in a workspace and in `comparison.json`. R4
-says commands never come from there. Each of these ran a planted command when
-tried: git in the workspace (`core.fsmonitor` in its `.git/config`); a throwaway
-git directory over the workspace, when the recorded base has a nested repository;
-ignored bytecode, when the checks run in the workspace; and the agent's own commit
-recorded as the base, when they run in an export of it.
-*Decision:* read a snapshot of the workspace that has regular files and no `.git`;
-do git's work in throwaway directories; require the base commit's code to equal
-`fixtures/<name>/repo/`; and run the checks in an export of that. T-131 is rated
-high for this.
-*Alternatives considered:* overriding each dangerous git setting (the list is
-open-ended); an export of the workspace's own index (the last route above).
-*Consequences:* a fixture's `repo/` edited between `setup` and `measure` is
-`fixture-changed` too. The snapshot also settles links, FIFOs and upward searches.
+## For the owner to decide
+**Decided 2026-12-08:** the owner, in chat: "I agree with the architect's recommendation".
+Items 1 and 2 are accepted as recommended. Item 3's lowering is a command only a person
+runs; until then T-131 stays high and its plan needs approval.
 
-**ADR: side `b` is a copy of side `a`.**
-*Context:* R3 wants two identical workspaces.
-*Decision:* build one per fixture and copy the directory, `.git` included.
-*Consequences:* same base commit and timestamps on both sides, and half the
-subprocesses, so five fixtures stay under a test's limit of 100.
-
-**R9 was checked while planning.** On 2026-12-08, against this checkout's
-`hooks.py`, all six decisions came out as required, with the working directory
-at the project root and inside a workspace. So no task changes `hooks.py`.
-
-**Interpretations of the PRD** (for the person approving the plan):
-- *Uncommitted after `setup`:* `log.jsonl` too, since R7 has `setup` log.
-- *`fixture-changed`* covers the fixture's `repo/` as well as its `fixture.toml`.
-- *`measure-failed`* (exit 1) is new: a run that git can't measure, or that is too
-  large. R4 has no code for it.
-- *A bad fixture stops `setup`* when it is one `setup` would use: a named one,
-  or any when none is named. R3 could be read as skipping it silently.
-- *More fixture issues than R1 lists* (T-128): a line break in a one-line field,
-  because of I-047; a `yanf.toml` or `.yanf` at the top of `repo/`, which `setup`
-  creates itself; and a `.git` anywhere in it.
-- *`no-output`* also covers a PRD file that is gone, or isn't a regular UTF-8
-  file of at most 1 MiB. There is nothing to score.
-- *The scorer's `why`* stays in `scores.json`. In the report, free text could
-  hold the recommendation R7 rules out.
-- *`git` missing* exits 2 `no-git`.
-- *`YANF_PROFILE` unset for workspace calls* is `--profile ""` on each call,
-  which prd/profiles defines as the base composition, whatever the variable
-  says. The command still starts with `yanf`, so it needs no extra permission.
-- *A side with a skill and no agent* is run by `general-purpose`. R3 allows such
-  a side, and R8 doesn't say who runs it.
-- *Only a person can start the skill* (`disable-model-invocation`): Q1's budget
-  is for a run a person started.
-
-**For the owner to confirm, by approving T-131's plan: where the checks run.** R4
-says in the workspace. Ignored files there can run an agent's code while the
-workspace looks unchanged, outside the session's permission rules and hooks.
-- *As planned:* not at all if the run changed code (`check.ok` null); otherwise in a
-  clean export of the fixture. The cost: for `define`, where a run shouldn't change
-  code, a check says only that the fixture is sound, the same for both sides.
-- *As R4 is worded:* in the workspace, accepting that the run agent's code then runs
-  on your machine. To have that, say so instead of approving; T-131 changes.
-
-**Known residual risks** (accepted, or a fix would change the PRD):
-- *An agent edits the fixture before `setup`.* The PRD accepts it.
-- *The JSON files can be edited by hand.* No hook rule guards them (R9). A forged
-  score or `comparison.json` can make the report wrong. The report is advice and
-  changes no binding, and T-131 keeps a forged record from running anything.
-- *A command given a workspace that is gone acts on the project*, because `--root`
-  searches upward. `measure` doesn't; run agents are told to stop (T-134). The
-  engine's fallback is a bug of its own, outside this epic.
-- *I-047 inside a workspace:* a run agent could forge `approved_by` on the
-  fixture's PRD. It shows as the `approved` violation and reaches nothing else.
-- *Run agents the planning-role edit rule doesn't hold:* `general-purpose`, which is
-  in no role slot, anywhere; and, from inside a workspace, an agent bound only in a
-  profile, which isn't in that workspace's `yanf.toml`. They could edit the
-  project's code; the approval rules hold both.
-
-## Raised by T-112
-T-128 touches `cli.py` and is rated medium × low. Raised to high × low it is a
-medium risk: the `harness-engineer` joins its verify, and it still needs no plan
-approval. No other task touches `cli.py` or `hostcli.py`.
+1. **Sides are git refs, not profiles.** A project's `local:` skill or a profile
+   binding can't be compared, since eval runs load only plugin directories.
+   *Recommendation:* accept; it covers M5 and YANF's own skill changes. Revisit if a
+   project needs to compare a `local:` skill.
+2. **Cost.** Default 3 runs per case, 2 cases, 2 sides: 12 agent runs and 324 short
+   judge calls per comparison, under a `--max-cost-usd` the person must pass.
+   *Recommendation:* accept these defaults; the skill refuses to start without a
+   ceiling.
+3. **Ratings you may lower** (the hook kept this ID's earlier rating): T-131 is high
+   impact only because the ID was; on its merits medium × medium.
+   *Recommendation:* `yanf risk set T-131 --lower` to medium impact, or approve its
+   plan as is. T-128 and T-129 are high impact because each fixture's `repo/` holds
+   its own `CLAUDE.md`, which the `CLAUDE.md` impact rule matches; that floor is
+   correct as written, so no change is recommended.
 
 ## Contracts
 These must keep passing. An implementer may not edit them.
 - `tests/test_e2e_fixture.py`, unchanged: `make_fixture.sh` behaves as before.
 - Every test in `tests/test_hooks*.py` and `tests/test_chat_approvals.py`.
 - `tests/test_check_inbox_readiness.py` (with the test that `cli.COMMANDS` and
-  `components.KNOWN_SCRIPTS` match), `tests/test_body_file.py`,
-  `tests/test_report_digest.py`, `tests/test_statecommit.py`, and the profiles
-  epic's `tests/test_profiles_*.py`.
+  `components.KNOWN_SCRIPTS` match: neither changes here).
 - `tests/test_subprocess_guard.py`: no new entry in `SUBPROCESS_ALLOWANCE` or
-  `FROZEN_ALLOWANCE` (a test may start 100 subprocesses).
-- Not changed: `hooks.py`, `hooks/hooks.json`, `gates.py`, `risk.py`,
-  `schemas.py`, `lifecycle.py`, `validate.py`, `check.py`, `config.py`, every
-  agent file, `yanf.toml`, the template `yanf.toml`, `CLAUDE.md`.
-- No `yanf compare` subcommand makes a network call, writes to the tracker or
-  the code host, or changes `yanf.toml`.
-- With a comparison present, `yanf validate`, `status`, `next`, `inbox` and
-  `report digest` print what they did before it, apart from timestamps.
-- `yanf check` within its 120-second budget.
-- The `--json` envelope `{ok, data, errors, next}` and exit codes 0, 1, 2.
+  `FROZEN_ALLOWANCE`.
+- Not changed: everything under `plugins/yanf/`, every agent file, `yanf.toml`,
+  `CLAUDE.md`, `.claude/settings*.json`.
+- No test starts `claude` or a model; `yanf check` within its 120-second budget.
+- `side_by_side.py` prints no recommendation and starts no subprocess.
 
 ## Owner's steps
-1. **Approve T-131's plan** (the only high-risk task) any time, having decided where
-   the checks run (above).
-   T-128 needs no approval, so it may start as soon as T-075 is in review. While
-   T-075 is unmerged, only one task can stack on it: approve the others that build
-   on it (T-088, T-113) after it merges.
-2. **Release once T-134 has merged**, within the other epics' limits: not
-   between the merges of T-079 and T-081. Update the plugins and restart running
-   sessions: the skill runs from the installed plugin.
-- [ ] **Owner's check (the PRD's last criterion; M5's evidence).** On a scratch
-      branch that won't be merged:
-      1. copy `plugins/yanf-sdlc/skills/write-prd/` to
-         `.claude/skills/write-prd-b/`, and change its `name` and one
-         instruction;
-      2. add to `yanf.toml`:
-         `[profile.writer-b.stage.define]` with `skill = "local:write-prd-b"`, and
-         restart the session so that it sees the new skill;
-      3. run `/yanf-sdlc:compare define --b writer-b`. Expect 4 run and 2 scoring
-         dispatches, and no interview question;
-      4. `report.md` shows both fixtures, both sides' checks and scores, and no
-         `approved` violation.
+1. **Approve the high-risk plans:** T-128 (first use of `claude plugin eval`),
+   T-131 (rating kept; see above) and T-134 (spends usage, worktrees).
+2. **T-128's QA step is one model run** (one case, one run, no judge graders yet).
+3. **Release once T-134 has merged**, then update the plugins and restart: the skill
+   runs from the installed plugin, the suite from this checkout.
+- [ ] **Owner's check (the PRD's last criterion; M5's evidence).**
+      1. On a scratch branch that won't be merged, change one instruction in
+         `plugins/yanf-sdlc/skills/write-prd/SKILL.md` and commit.
+      2. Run `/yanf-sdlc:compare --b <scratch-branch> --max-cost-usd <usd>`; confirm
+         the plan (12 agent runs, 324 judge calls at the defaults).
+      3. `report.md` shows both cases, each side's objective and rubric grader pass
+         rates, no `not-approved` or `no-gate-approve` failure, and no interview
+         question was asked of you.
+      To keep the evidence, copy `report.md` into `.yanf/reports/`.
 
-      To keep the evidence, bring over `.yanf/comparisons/C-001/` only. `yanf
-      commit` also commits `yanf.toml`, so a commit made on the scratch branch
-      carries the profile.
-
-**Rollback:** revert the pull requests. The comparisons are files nothing else
-reads.
+**Rollback:** revert the pull requests. Nothing outside the eval directory, the skill
+and two test files reads what this epic adds.

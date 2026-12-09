@@ -96,7 +96,7 @@ project root (`<name>` kebab-case, not `rubrics`) holding:
     name), `intake` (`I-NNN`, one of the above), `answers` (string, 1 to
     20,000 characters: the interview answers a person would give).
 
-`yanf compare fixtures [--json]` lists each fixture with `name`,
+`yanf compare fixtures [--json]` (dropped 2026-12-08) lists each fixture with `name`,
 `description`, `stages` (those it has a table for; here `define` or none)
 and `issues`; exit 1 `bad-fixture` if any fixture has an issue.
 
@@ -112,7 +112,7 @@ and `issues`; exit 1 `bad-fixture` if any fixture has an issue.
 `fixtures/textkit/` (one copy, not two); its arguments, output and the
 `gh`/ssh doubles are unchanged.
 
-**R3. `yanf compare setup <stage> --b <profile> [--a <profile>] [--fixture <name>]…`.**
+**R3. `yanf compare setup <stage> --b <profile> [--a <profile>] [--fixture <name>]…`.** (dropped 2026-12-08)
 - `<stage>` must be `define` (else exit 1 `stage-not-supported`).
 - Side `a` is the project's base bindings when `--a` is omitted; otherwise
   each side is the named profile. The stage's binding for each side
@@ -153,7 +153,7 @@ and `issues`; exit 1 `bad-fixture` if any fixture has an issue.
   fixture). For 5 fixtures: 10, 5 and 30 (20 run dispatches and 10 scoring
   dispatches).
 
-**R4. `yanf compare measure <id>`.** For each run it reads the workspace
+**R4. `yanf compare measure <id>`.** (dropped 2026-12-08) For each run it reads the workspace
 and writes `.yanf/comparisons/<id>/runs/<fixture>/<side>/measure.json`;
 it can be rerun and overwrites. It runs no agent and makes no network
 call. Fields:
@@ -190,7 +190,7 @@ under `.yanf/comparisons/` are never read as the project's artifacts:
 `yanf validate`, `status`, `next`, `inbox` and `report digest` give the
 same result with and without a comparison present.
 
-**R5. `yanf compare score <id> --fixture <name> --scores-file <path|->`.**
+**R5. `yanf compare score <id> --fixture <name> --scores-file <path|->`.** (dropped 2026-12-08)
 The file is JSON: `{"a": {"<criterion>": {"score": n, "why": "…"}, …},
 "b": {…}}`. Every rubric criterion must be present for both sides, with no
 others; `score` an integer 1 to 5; `why` 1 to 300 characters. The path
@@ -205,17 +205,18 @@ the `no-output` violation (exit 1 `no-output`).
 and `text`; 1 to 20 criteria. For a stage it is
 `fixtures/rubrics/<stage>.toml` in the project if present, else the
 engine's default at `plugins/yanf/templates/rubrics/<stage>.toml`; neither:
-`setup` exits 1 `no-rubric`. The default `define` rubric has ten criteria:
+`setup` exits 1 `no-rubric` (dropped 2026-12-08). The default `define` rubric has ten criteria:
 one per row of the practice-product PRD rubric (`summary`, `problem`,
 `users`, `requirements`, `acceptance-criteria`, `failure-behavior`,
 `verification-plan`, `out-of-scope`, `open-questions`), each with that
 row's "passes when" text, plus `grounded` (every claim traces to the
-intake item, the answers or the fixture's code; nothing invented). Scale,
+intake item, the answers or the fixture's code; nothing invented). Scale
+(dropped 2026-12-08),
 stated in the rubric file and the skill: 1 fails the criterion, 3 passes
 with a gap a builder would have to ask about, 5 passes with nothing to
 ask.
 
-**R7. `yanf compare report <id>` and `clean <id>`.**
+**R7. `yanf compare report <id>` and `clean <id>`.** (dropped 2026-12-08)
 - `report` builds, from the files only: per fixture and side, the R4
   fields and the scores; per side, the rubric total (sum over criteria)
   for each fixture and the mean per criterion across fixtures; the number
@@ -235,7 +236,8 @@ ask.
   in `yanf report digest`'s `moved`.
 
 **R8. The `yanf-sdlc:compare` skill** (`plugins/yanf-sdlc/skills/compare/`),
-run in the main conversation:
+run in the main conversation (steps 1 to 5 and the retry rule dropped
+2026-12-08):
 1. `yanf compare setup …`; before the first dispatch, show the person the
    runs and `data.agent_runs`: the run and scoring dispatches planned and
    `max_with_retries`.
@@ -265,7 +267,8 @@ no other repeat dispatch, so `max_with_retries` is a ceiling.
 A workspace has its own `yanf.toml` and is not a linked worktree, so the
 hook's root is the project when the agent's working directory is the
 project root, and the workspace itself when the working directory is
-inside the workspace. The slice needs these three results in both cases,
+inside the workspace. The slice needs these three results in both cases (the six hook tests
+dropped 2026-12-08),
 for the `yanf-sdlc:senior-product-manager` agent:
 - `yanf gate approve … --root <workspace>` (or, from inside the workspace,
   without `--root`) is denied;
@@ -282,7 +285,7 @@ build. Not covered by a hook in either case: edits to the workspace's
 `yanf.toml` and code. R4's `violations` report those.
 
 **R10. Registration and documentation.** `compare` is added to
-`cli.COMMANDS` and `components.KNOWN_SCRIPTS`. `docs/cli.md` gains the
+`cli.COMMANDS` and `components.KNOWN_SCRIPTS` (dropped 2026-12-08). `docs/cli.md` gains the
 command rows and a "Comparing components" section (fixture format, files
 under `.yanf/comparisons/`, error codes). `docs/design.md` §10 and §11 say
 what was built and that fixture runs with a model stay a manual step;
@@ -306,6 +309,29 @@ proposed default of each open question. The requirements above already
 assume them.
 
 - **Q1: May one comparison spend two run dispatches plus one scoring dispatch per fixture, with one retry of each, up to 5 fixtures (15 agent runs planned; at most 20 run dispatches and 10 scoring dispatches, 30 in all)?** Decided: yes; `setup` returns the counts as `agent_runs`, the skill shows them before the first dispatch, and a person started it. Not taken: a lower fixture cap, no retries, or a confirmation prompt before dispatch; that changes R3's limit and `agent_runs`, and R8 step 1.
+- **Re-planned 2026-12-08** onto `claude plugin eval`. The owner, in chat: "re-plan",
+  after "I feel like we're writing a lot of our own unique code rather than re-using
+  maintained open source components". Met by `claude plugin eval`: R1 and R2 (each
+  fixture is an eval case under `plugins/yanf-sdlc/evals/define/<name>/`: `repo/`,
+  a scaffold script that builds the workspace with `yanf`, and a prompt holding the
+  intake request and answers; `make_fixture.sh` reads textkit from it); R4's intent
+  (`regex`/`tool_used` graders: PRD `in-review`, no open questions, acceptance
+  criteria present, no approval field, no `gate approve`, no edit to code or
+  `yanf.toml`); R5 and R6 (the rubric as nine `llm` graders voting PASS/FAIL, in
+  place of a scoring agent and a 1-to-5 scale); R3's isolated workspaces (one per
+  run, sandboxed). Met by YANF, small: a skill that checks out two git refs as
+  worktrees and runs the same suite on each, and a script in the skill's directory
+  that writes the two result files side by side with no recommendation (R7's
+  report, R8). Q1's dispatch ceiling becomes a `--max-cost-usd` the person passes,
+  shown with the run counts before the first model call. Dropped: every `yanf
+  compare` subcommand and its registration (R1's listing, R3, R4, R5, R7, R10's
+  registration); profiles as the sides (a side is a git ref, since eval runs load
+  plugin directories, not `yanf.toml`, so a `local:` skill can't be compared); R4's
+  fixture checks, diff sizes and hashes (a define run must not change code, and a
+  grader checks that); R8's retries (eval runs each case three times); R9's six hook
+  tests (the core plugin's hooks load in each run and the graders report any
+  approval attempt). M5's done-when, "Two PRD writers can be compared on fixtures",
+  is still met: `write-prd` on `main` against a branch that changes it.
 
 ## Acceptance Criteria
 

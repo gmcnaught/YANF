@@ -76,7 +76,7 @@ digest's host calls are ones a cloud session's GitHub proxy allows (R8).
 
 ## Requirements
 
-**R1. `[stage.watch]` configuration.** The stage is on only when `"watch"`
+**R1. `[stage.watch]` configuration.** (dropped 2026-12-08) The stage is on only when `"watch"`
 is in `[lifecycle].stages`. Keys, all optional:
 
 | Key | Type and limit | Default |
@@ -96,7 +96,7 @@ commented out, and `watch` is not in its default `stages`.
 `components.PLANNED_SCRIPTS` loses `watch`; `components.KNOWN_SCRIPTS` and
 `cli.COMMANDS` gain it.
 
-**R2. Task contract (`schemas.py`).**
+**R2. Task contract (`schemas.py`).** (dropped 2026-12-08)
 - New task status `in-watch`. Transitions: `in-pr` gains `in-watch`;
   `in-watch: ["done"]`. `in-pr → done` stays allowed, as today.
 - New optional fields: `merge_commit` (type `sha`) and `watch` (enum
@@ -105,7 +105,7 @@ commented out, and `watch` is not in its default `stages`.
   `TASK_CLOSED` is unchanged, so an epic is `done` only when its tasks have
   finished their watch.
 
-**R3. Lifecycle (`lifecycle.py`).**
+**R3. Lifecycle (`lifecycle.py`).** (dropped 2026-12-08)
 - `advance` to `in-watch` requires the stage to be on and `merge_commit`
   set; otherwise exit 1 `not-merged`, with a message naming
   `yanf forge restack <task>`. It sets `watch: pending`.
@@ -127,7 +127,7 @@ commented out, and `watch` is not in its default `stages`.
   on `github` the task's issue stays open until `done`.
 
 **R4. Driver calls (`forge/`).** All through `hostcli`, all reads.
-- `view_pr` also returns `merge_commit`: GitHub `mergeCommit.oid`. None when
+- (dropped 2026-12-08) `view_pr` also returns `merge_commit`: GitHub `mergeCommit.oid`. None when
   the host gives none.
 - `commit_ci(ref)` returns `{"sha", "ci", "checks", "truncated"}`. It makes
   two REST calls through `gh api` and nothing else:
@@ -143,7 +143,7 @@ commented out, and `watch` is not in its default `stages`.
 - GitLab: `merge_commit` is None and `commit_ci` raises `not-implemented`
   without a host call. The driver still has no merge and no push method.
 
-**R5. Entering the watch (`forge/restack.py`).**
+**R5. Entering the watch (`forge/restack.py`).** (dropped 2026-12-08)
 - When the stage is on, the forge is `github`, the pull request merged into
   the project's base branch and the host gave a merge commit, restack
   writes `merge_commit`, writes the watch record (R6) with the host's
@@ -160,7 +160,7 @@ commented out, and `watch` is not in its default `stages`.
   `yanf forge restack <task>` instead of `yanf advance <task> done` when
   the stage is on.
 
-**R6. `yanf watch [<task>]`.** A script: no model. With no argument it
+**R6. `yanf watch [<task>]`.** (dropped 2026-12-08) A script: no model. With no argument it
 handles every task in `in-watch`, oldest `merged_at` first, at most 50 per
 run (the rest are listed as `skipped`); with a task it handles that one,
 and also accepts a `done` task whose `watch` is `timeout` or `failed`
@@ -197,7 +197,7 @@ it exits 1 `not-watched`.
 - With the stage off: exit 0, `{"tasks": [], "source": "not-configured"}`,
   no host call. On GitLab: the same with `"source": "not-implemented"`.
 
-**R7. Inbox and acknowledgement.** `inbox.items` gains two kinds, read from
+**R7. Inbox and acknowledgement.** (dropped 2026-12-08) `inbox.items` gains two kinds, read from
 the task's `watch` field and record, for tasks in `in-watch` or `done`
 whose epic isn't archived:
 - `watch-failed`: while `watch` is `failed` and the record isn't
@@ -222,7 +222,7 @@ waiting on a person.
 **R8. `main_health` in `yanf report digest`.** With the stage on and the
 forge `github`, the digest calls `commit_ci(<base branch>)` and returns
 `{"source": "github", "branch", "sha", "ci", "checks", "truncated",
-"watching", "unacknowledged"}`: `ci` in R6's words (`passed`, `failed`,
+"watching", "unacknowledged"}` (`watching` and `unacknowledged` dropped 2026-12-08): `ci` in R6's words (`passed`, `failed`,
 `pending`, `none`; no grace period applies); `watching` is
 `[{"ref", "watch", "sha"}]` for tasks in `in-watch`; `unacknowledged` is
 the refs with a `watch-failed` or `watch-timeout` inbox item.
@@ -239,11 +239,11 @@ the refs with a `watch-failed` or `watch-timeout` inbox item.
   `{"source": "not-implemented"}`; neither makes a host call.
 - The text rendering gains a MAIN section. The `pm-pass` skill writes an AT
   RISK line from `main_health` when `ci` is `failed` or `unacknowledged`
-  isn't empty. `plugins/yanf/skills/run/SKILL.md`: after restack, run
+  isn't empty. (dropped 2026-12-08) `plugins/yanf/skills/run/SKILL.md`: after restack, run
   `yanf watch --json` once per run and report failed and timed-out tasks;
   never loop waiting on a `pending` watch; never run `yanf watch ack`.
 
-**R9. Files under the high-impact rule that this slice changes** (each
+**R9. Files under the high-impact rule that this slice changes** (dropped 2026-12-08: the slice no longer changes any) (each
 task touching one needs the owner's plan approval and the harness engineer
 in verify): `plugins/yanf/lib/yanf/schemas.py` (R2),
 `plugins/yanf/lib/yanf/lifecycle.py` (R3),
@@ -252,7 +252,7 @@ in verify): `plugins/yanf/lib/yanf/schemas.py` (R2),
 Not changed: `gates.py`, `risk.py`, `hooks/hooks.json`, any agent file,
 permission settings, `CLAUDE.md`.
 
-**R10. Turn it on for YANF, and document it.** The last task adds
+**R10. Turn it on for YANF, and document it.** (turning it on dropped 2026-12-08; the documentation is kept) The last task adds
 `"watch"` to this repository's `stages` and a `[stage.watch]` with
 `script = "yanf watch"` and no `environments`. It takes effect at the first
 release that contains the command. `docs/cli.md` documents `yanf watch`,
@@ -281,6 +281,37 @@ assume them.
   `branch_protection` does. Not taken: build the GitLab pipeline call
   now, tested only against a fake `glab`; adds about one task, taking the
   epic to nine, with no owner's check possible.
+- **Re-planned 2026-12-08.** The owner, in chat: "re-plan", agreeing to move
+  this epic onto maintained tools; earlier the same day: "I feel like we're
+  writing a lot of our own unique code rather than re-using maintained open
+  source components". The ruleset on `main` requires a pull request and the
+  checks `test (3.11)`, `test (3.13)` and `hygiene`, so a merge commit's
+  tests already ran on the pull request, and GitHub records CI for each
+  commit on `main` and notifies about failed runs. What is kept:
+  - **R4, `commit_ci`, by branch name only**: two `gh api` REST reads of the
+    tip of a branch, filtered with `gh api --jq`, through the existing
+    driver. The merge commit from `view_pr` is dropped.
+  - **R8, `main_health`**, read when `yanf report digest` is given `--main`
+    (without it the digest makes no host call, as today, and reports
+    `{"source": "not-requested"}`). Shape `{"source", "branch", "sha", "ci",
+    "checks", "truncated"}`, `ci` in the driver's words
+    (`success`, `failure`, `pending`, `none`, as `yanf forge status`), not
+    R6's. `watching` and `unacknowledged` are dropped. The `pm-pass` AT RISK
+    line about `main` is kept, written when `ci` is `failure`.
+  - **R10, the documentation**, saying the watch stage of design §9.2 is not
+    built and `main_health` stands in for it.
+  - **Dropped:** R1, R2, R3, R5, R6, R7 and R9 (no `in-watch` status, no
+    `yanf watch`, no watch record, no `ack`, no inbox kinds, no hook rule, no
+    high-impact file), the conductor skill's part of R8, and R10's change to
+    YANF's `yanf.toml`. `components.PLANNED_SCRIPTS` loses `watch`.
+  - **Effect on the goal.** `main`'s health is reported; a failure is not
+    tied to the task whose merge caused it, and a task still reads `done` on
+    merge. The digest line gives the sha, and GitHub's run page links the
+    pull request. The acceptance criteria for the dropped requirements are
+    dropped with them; the digest criteria read "with `--main`" where they
+    say "with the stage on", and the owner's check is
+    `yanf report digest --main --json` showing `source: github`,
+    `ci: success` and the sha at the tip of `main`.
 
 ## Acceptance Criteria
 

@@ -134,6 +134,7 @@ Product facts below are from Claude Code's documentation as read on
 **unverified** and an owner's check covers it.
 
 **R1. No redirect or pipe into the two public-write commands (I-039).**
+(dropped 2026-12-08)
 For every agent and the main conversation, `PreToolUse` denies a Bash
 command that invokes `yanf tracker comment` or `yanf report post` when the
 command also contains any of: a pipe, an input redirect (`<`), a
@@ -157,7 +158,9 @@ under the temp directory.
   guard; the pass writes proposal bodies as files under
   `/tmp/yanf-pm-pass/` (R2).
 
-**R2. The PM agent is held to an allowlist.** When a tool call's
+**R2. The PM agent is held to an allowlist.** (dropped 2026-12-08 as a
+hook rule; met by the scheduled workflow's `--allowedTools`, see Decisions)
+When a tool call's
 `agent_type` is `yanf-sdlc:pm-pass`, in any session, local or cloud:
 - **Bash** is allowed only when the whole command is one invocation of
   `yanf` (the word `yanf`, or the absolute path of `bin/yanf` in the plugin
@@ -194,7 +197,9 @@ under the temp directory.
   stay absent; the existing deny rules for approvals, merges, pushes and
   risk lowering still run first.
 
-**R3. A PM session limits its main thread too.** When the hook process's
+**R3. A PM session limits its main thread too.** (dropped 2026-12-08;
+the workflow's tool limits apply to the main thread and the agent alike)
+When the hook process's
 environment has `YANF_PM_SESSION=1`, a tool call with no `agent_type` (the
 main thread) is allowed only if it is Read, Grep or Glob; Skill naming
 `yanf-sdlc:pm-pass`; or Agent (or Task) whose `subagent_type` is
@@ -208,14 +213,16 @@ then stops at `yanf pm preflight` (exit 2, no project). The variable is
 read from the hook's own environment, which a Bash tool call cannot
 change.
 
-**R4. The hook sees the calls R2 and R3 judge.** `hooks.json` invokes
+**R4. The hook sees the calls R2 and R3 judge.** (dropped 2026-12-08)
+`hooks.json` invokes
 `yanf hook pre-tool-use` for every tool except Read, Grep and Glob (today:
 five tool names). For a call that is neither from the PM agent nor in a PM
 session, and whose tool is not one of today's five, the handler returns no
 decision before it looks for a project root or loads `Config` or `Repo`; a
 test asserts neither is constructed.
 
-**R5. The GitHub tracker uses REST.**
+**R5. The GitHub tracker uses REST.** (dropped 2026-12-08, except the
+account id and the fresh-clone pin below, which stay)
 - Every host call made by `yanf tracker preflight`, `tracker sync`,
   `tracker comment` and `report post` on `github` goes through
   `gh api repos/<owner>/<name>/…` (or `gh api user`), never a `gh`
@@ -260,7 +267,7 @@ window is one day. A start more than 14 days back is cut to 14 days and
 with the adapter's code and prints no digest. `--since` with a duration or
 timestamp is unchanged.
 
-**R7. `yanf pm preflight`.** Registered in `cli.COMMANDS` and
+**R7. `yanf pm preflight`.** (dropped 2026-12-08) Registered in `cli.COMMANDS` and
 `components.KNOWN_SCRIPTS`; `pm` leaves `PLANNED_SCRIPTS`. Returns
 `{remote, session_limit, tracker, python}`: `remote` is true when
 `CLAUDE_CODE_REMOTE` is `true`; `session_limit` is true when
@@ -347,7 +354,7 @@ is a separate PRD.
   the digest row's "Push notification" (none exists for a scheduled run;
   the stored copy is the delivery); §8 "Limits, not watching" and the
   fail-open sentence; §11.1's rule listing.
-- "Fails open" is stated in two more places, both updated to name the
+- (dropped 2026-12-08) "Fails open" is stated in two more places, both updated to name the
   three fail-closed checks (push, R1, the PM allowlist) and their scope:
   `CLAUDE.md` ("it fails open", under Rules) and the module docstring of
   `hooks.py`. `CLAUDE.md` is under the high-impact rule, so that edit
@@ -379,6 +386,28 @@ proposed default of each open question. The requirements above already
 assume them.
 
 - **Q1: May the pass run daily on your claude.ai account, posting to GitHub as you through the Claude GitHub connection, with no token in the session?** Decided: yes. One cloud scheduled task, weekdays, one run a day, drawing on your subscription usage (model and time are yours to pick when you create it); a research-preview feature; GitHub access is the connection's scope on the one repository, with no `GH_TOKEN` and no network secret in the environment. Not taken: a GitHub Actions cron job running `claude -p`. That needs an Anthropic API key or OAuth token and a personal access token stored as repository secrets (Actions' own token cannot read `/user`, which prd/pm-hardening requires), bills per token, and would replace R3, R7's remote check and R10's steps with a workflow file; R5's REST work would no longer be required.
+- **Re-planned 2026-12-08.** The owner, in chat: "re-plan", agreeing to move
+  this epic onto maintained tools, after "I feel like we're writing a lot of
+  our own unique code rather than re-using maintained open source
+  components"; and no new hook rules (the hook-rule tasks were discarded the
+  same day). This reverses Q1's choice of a cloud scheduled task. The pass
+  now runs in GitHub Actions with `anthropics/claude-code-action` on a
+  weekday schedule, with the YANF plugins loaded, the owner's subscription
+  token (`CLAUDE_CODE_OAUTH_TOKEN`, a repository secret) and the workflow's
+  own GitHub token (`contents: read`, `issues: write`). Met by tools: R2 and
+  R3 by the workflow's `--allowedTools` and `--disallowedTools`; the
+  schedule, the session and the run history by GitHub Actions. Kept as YANF
+  work: R5's `[tracker] account_id` (the workflow's token can't read
+  `/user`) and the fresh-clone pin, plus Anthropic's token format in the body
+  check (a credential is now in the run's environment); R6; R8; R9; R10
+  rewritten for the workflow. Dropped: R1 (I-039 stays open), R4, the rest
+  of R5 (`gh` works in Actions, GraphQL included), R7, and R10's `CLAUDE.md`
+  and hook-docstring edits. The goal, a daily digest with nobody at a
+  terminal, is still met. Two premises of this PRD no longer hold: the
+  session now holds a long-lived credential, and the posting account is
+  `github-actions[bot]`, not the owner. The acceptance criteria for the
+  dropped requirements no longer apply; the canary becomes a manual run of
+  the workflow (epic/pm-schedule).
 - **Q2: Should `plugins/yanf/lib/yanf/cli.py` join the high-impact rule along with `hostcli.py`?** Decided: both, as I-038 asks. Every task that registers a command then has an impact floor of `high`: tier `medium` at low likelihood (harness-engineer in verify), tier `high` otherwise (plan approval, one at a time). Not taken: add `hostcli.py` only. Changes to `_read_body` and the `Result` contract then stay at the engine's `medium` floor, and R9 and its criterion name one file.
 
 ## Acceptance Criteria
