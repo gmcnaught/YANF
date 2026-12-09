@@ -30,7 +30,16 @@ account wrote counts as earlier. The caller passes `body_md` through
 returns `{tracker, date, action}` with `action` `created` or `updated`, plus
 where it went (`issue` and `url`, or `path`) and, when there are any,
 `warnings`. `body_md` has passed `common.outgoing_body`, as for `comment`.
+
+`last_digest()` says when the newest digest `post_digest` stored was posted: an
+aware UTC datetime, or `None` when there is none. It writes nothing. The
+newest is the one for the newest date, so editing an older date's digest doesn't
+change the answer; on a tracker other people can write to, only a digest the
+posting account wrote counts. A tracker that can't be read raises, as in
+`post_digest`. Nothing but the time comes back: no text of any digest.
 """
+
+from datetime import datetime
 
 from typing import Protocol
 
@@ -51,6 +60,8 @@ class Tracker(Protocol):
     def comment(self, art, body_md: str, key: str | None = None) -> dict: ...
 
     def post_digest(self, date: str, body_md: str) -> dict: ...
+
+    def last_digest(self) -> datetime | None: ...
 
     def transition(self, art, status: str) -> None: ...
 

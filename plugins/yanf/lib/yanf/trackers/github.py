@@ -37,12 +37,17 @@ before it gets here; it travels as argv, which `hostcli.run` does not redact.
 open issue labelled `yanf-digest`, which it creates and pins when there is
 none. That issue is not a YANF artifact: it carries no `yanf-ref` label, so
 `sync` never reads or changes it.
+
+`last_digest` reads that issue with the same calls and writes nothing: the time
+the account's digest comment with the newest date in its marker was last
+updated.
 """
 
 import hmac
 import json
 import os
 import re
+from datetime import date as date_cls, datetime, timezone
 from typing import NamedTuple
 from urllib.parse import quote
 
@@ -85,6 +90,8 @@ _REMOTES = (
 )
 _ISSUE_URL = re.compile(r"/issues/(\d+)\s*$")
 _TASK_LINE = re.compile(r"^- \[[ xX]\] #(\d+)\b")
+# DIGEST_MARKER with its date captured; `[0-9]`, not `\d`, which takes any script's digits.
+_DIGEST_LINE = re.compile(re.escape(DIGEST_MARKER).replace(re.escape("{date}"), "([0-9]{4}-[0-9]{2}-[0-9]{2})"))
 
 
 class Remote(NamedTuple):
@@ -228,6 +235,33 @@ def posted_as_warnings(account_id, author):
             "and the token gh uses)"]
 
 
+def _marker_day(first_line):
+    """The day a digest marker names (`first_line` is a comment's first line, stripped), or
+    None when the line isn't a digest marker or its date isn't a real day."""
+    m = _DIGEST_LINE.fullmatch(first_line)
+    try:
+        return date_cls.fromisoformat(m.group(1)) if m else None
+    except ValueError:
+        return None
+
+
+def _utc_time(value):
+    """A listed comment's time (`updated_at`) as an aware UTC datetime (no zone means UTC),
+    or None when it is missing or not a time. The value is parsed here and never returned."""
+    if not isinstance(value, str):
+        return None
+    try:
+        t = datetime.fromisoformat(value.strip())
+    except ValueError:
+        return None
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    try:
+        return t.astimezone(timezone.utc)
+    except OverflowError:
+        return None
+
+
 def ignored_warnings(count):
     """The `warnings` lines for `count` marker comments written by other accounts: the count
     only, never their text or authors."""
@@ -255,9 +289,11 @@ class GitHubTracker:
 
         Only `_comments` and `_account_id` call this. What they read from stdout is compared,
         never shown: nothing from it goes into a result, an error, the log or stderr, except
-        a comment's id (an int), its URL (through `hostcli.redact`) and the account's id (an
-        int, in the error for an `account_id` that doesn't match it). Error text is built
-        with `_raw_reason`, from the redacted stderr.
+        a comment's id (an int), its URL (through `hostcli.redact`), the account's id (an
+        int, in the error for an `account_id` that doesn't match it) and, from `last_digest`,
+        one comment's `updated_at` as a datetime (parsed by `_utc_time`; the caller formats
+        it again, so no listed text is passed on). Error text is built with `_raw_reason`,
+        from the redacted stderr.
         """
         return hostcli.run_for_parse(["gh", *args], cwd=self.repo.root)
 
@@ -745,7 +781,8 @@ class GitHubTracker:
 
         Parsed from unredacted output (`_gh_raw`): the bodies are other people's text and may
         hold anything. They are for comparing a first line with a marker, and nothing else:
-        never put one in a result, an error, the log or stderr.
+        never put one in a result, an error, the log or stderr. `last_digest` also reads a
+        comment's `updated_at`, and passes on only the datetime parsed from it.
         """
         api, host = self._api(remote)
         out, total = [], 0
@@ -863,6 +900,42 @@ class GitHubTracker:
         warnings += ignored_warnings(ignored) + posted_as_warnings(account, author)
         return {"tracker": self.name, "date": date, "action": action, "issue": number, "url": url,
                 "issue_created": created, "warnings": warnings}
+
+    def last_digest(self):
+        """When the newest digest was posted: an aware UTC datetime, or None.
+
+        Read from the issue `post_digest` would use, the lowest-numbered open `yanf-digest`
+        issue, with the reads it makes (`_account_id` first, `_digest_issues`, `_comments`)
+        and no write: with no open digest issue the result is None and none is created. A
+        comment is a digest of ours by `_upsert_marked`'s test: its first line, stripped, is a
+        digest marker, here for any real date, and its author's `user.id` is the int
+        `_account_id` returned. Among those whose `updated_at` is a time, the one with the
+        newest date in its marker gives the result, its `updated_at` (the first listed, when
+        two name the same date: the one `post_digest` edits). The newest is chosen by the
+        marker's date, not by `updated_at`, so an edit to an older digest doesn't move it. A
+        comment whose `updated_at` is missing or not a time is skipped.
+
+        Any failure of a read raises, with the code it has in `post_digest`. The comments
+        come from unredacted output (`_comments`): only the datetime leaves this method.
+        """
+        remote = self.remote()
+        account = self._account_id(remote)  # before any other call, as in `post_digest`
+        numbers = self._digest_issues(remote)
+        if not numbers:
+            return None
+        newest_day, posted = None, None
+        for c in self._comments(remote, numbers[0]):
+            day = _marker_day(str(c.get("body") or "").split("\n", 1)[0].strip())
+            if day is None or (newest_day is not None and day <= newest_day):
+                continue
+            user = c.get("user")
+            author = user.get("id") if isinstance(user, dict) else None
+            if type(author) is not int or author != account:  # a bool is an int in Python
+                continue
+            at = _utc_time(c.get("updated_at"))
+            if at is not None:
+                newest_day, posted = day, at
+        return posted
 
     def _digest_issues(self, remote):
         """The numbers of the open issues labelled `yanf-digest`, lowest first."""

@@ -19,7 +19,7 @@ from yanf.config import Config
 
 NOW = "2026-03-10T12:00:00Z"
 SINCE = "2026-03-09T12:00:00Z"  # the default window, 1d before NOW
-KEYS = {"as_of", "since", "log_last_event_at", "needs_you", "moved", "moved_summary", "unblocked", "stale", "epics",
+KEYS = {"as_of", "since", "since_source", "log_last_event_at", "needs_you", "moved", "moved_summary", "unblocked", "stale", "epics",
         "intake_new", "main_health", "warnings"}
 SUMMARY_KEYS = {"ref", "title", "from", "to", "moves", "last_at"}
 HEADINGS = ["NEEDS YOU", "MOVED", "AT RISK (stale)", "NEW INTAKE", "EPICS"]
