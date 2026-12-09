@@ -24,9 +24,12 @@
   file's contents for secrets; `.claude/settings.json` denies the usual
   merge, force-push, push-to-`main` and `--no-verify` commands. Permission
   rules catch mistakes and aren't a security boundary.
-- **Owner's step after merge:** add the `test` and `hygiene` jobs to the
-  "Protect Main" ruleset's required status checks, and turn on GitHub's push
-  protection for secrets if it is off.
+- **Owner's step after merge:** add `hygiene` to the "Protect Main" ruleset's
+  required status checks. `test (3.11)` and `test (3.13)` are already
+  required, and GitHub's push protection for secrets is already on. Require a
+  check by the name shown on a pull request: a matrix job reports as
+  `test (3.11)`, never as `test`, and requiring a name that never reports
+  blocks every merge.
 
 ## 0.4.0 — 2026-12-08
 

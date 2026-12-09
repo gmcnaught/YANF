@@ -82,7 +82,10 @@ Offer each of these, and make none without a yes:
    Leave out `no-commit-to-branch`: `yanf commit` commits lifecycle state on
    the base branch. Add `hygiene = "pre-commit run --all-files"` under
    `[feedback]`, and say that CI should run the same command on every pull
-   request (`yanf readiness` reports whether it does). Don't run
+   request (`yanf readiness` reports whether it does). If the person makes
+   CI checks required on their host, they should pick the check names shown
+   on a pull request (a matrix job reports as `test (3.11)`, not `test`): a
+   required name that never reports blocks every merge. Don't run
    `pre-commit install` yourself: git hooks are the person's choice.
 2. **Permission rules** in `.claude/settings.json`: `permissions.deny` entries
    for the usual wrong commands, such as `Bash(gh pr merge *)`,

@@ -191,6 +191,18 @@ class WiringTest(unittest.TestCase):
         self.assertIn(f"run: {RUN_ALL}\n", text)
         self.assertIn(f"run: {RUN_SCAN}\n", text)
 
+    def test_every_workflow_that_runs_the_suite_installs_pre_commit_first(self):
+        # These tests need pre-commit; a workflow that runs them without it fails (release.yml did).
+        suite, install = "python3 -m unittest discover", f"pip install pre-commit=={PRE_COMMIT_VERSION}"
+        running = [p for p in sorted(WORKFLOW.parent.glob("*.yml")) if suite in p.read_text()]
+        self.assertEqual([p.name for p in running], ["release.yml", "test.yml"])
+        for path in running:
+            with self.subTest(workflow=path.name):
+                text = path.read_text()
+                self.assertEqual(text.count(suite), 1)
+                job = text[text.rindex("runs-on:", 0, text.index(suite)):text.index(suite)]  # the job's steps so far
+                self.assertIn(install, job)
+
     def test_config_is_pinned_and_rewrites_nothing(self):
         text = CONFIG.read_text()
         ids = re.findall(r"^\s+- id: (\S+)", text, re.M)
