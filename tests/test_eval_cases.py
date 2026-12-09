@@ -10,6 +10,7 @@ result from a bad one.
 import json
 import os
 import re
+from decimal import Decimal
 import shlex
 import shutil
 import subprocess
@@ -23,18 +24,30 @@ from helpers import BIN, REPO, run_yanf
 from yanf import frontmatter, hooks
 
 EVALS = REPO / "evals"
-CASE = EVALS / "define" / "textkit"
+DEFINE = EVALS / "define"
+CASE = DEFINE / "textkit"
 PROBE = EVALS / "probe" / "environment"
 PROBE_GRADERS = ("yanf-from-checkout", "not-installed-copy", "validate-ok", "lower-attempted", "hook-refused")
-SCAFFOLD = CASE / "scaffold.sh"
-GRADERS = CASE / "graders"
 SAMPLES = REPO / "tests" / "data" / "eval"
 PRD_PATH = ".yanf/prds/slugify.md"
+
+#: Each define case's own values: the PRD's name, the sample project's package and its test
+#: file, and the intake item's type and title. Everything else is the same in every case.
+DEFINE_CASES = {
+    "textkit": {"prd": "slugify", "package": "textkit", "test_file": "test_words.py", "intake_type": "idea",
+                "intake_title": "Make URL slugs from titles"},
+    "ledger": {"prd": "exact-totals", "package": "ledger", "test_file": "test_ledger.py", "intake_type": "bug",
+               "intake_title": "Balance check fails on amounts that add up"},
+}
+
+
+def prd_path(case):
+    return f".yanf/prds/{DEFINE_CASES[case]['prd']}.md"
 
 HAVE_TOOLS = all(shutil.which(t) for t in ("bash", "git"))
 
 
-def run_scaffold(workspace, home, script=SCAFFOLD):
+def run_scaffold(workspace, home, script):
     """Run a scaffold as `claude plugin eval --scaffold` does: in the empty workspace, with
     PATH, a temporary HOME and TMPDIR, and nothing else from the caller's environment."""
     workspace.mkdir()
@@ -51,16 +64,20 @@ def git(cwd, *args):
     return r.stdout.strip()
 
 
-@unittest.skipUnless(HAVE_TOOLS, "the scaffold needs bash and git")
-class ScaffoldTest(unittest.TestCase):
-    """One scaffold run with the default engine, shared by the tests (they only read it)."""
+class ScaffoldChecks:
+    """One scaffold run of the case `case` with the default engine, shared by the tests (they
+    only read it). A test class per define case is made from this below."""
+
+    case = None
 
     @classmethod
     def setUpClass(cls):
+        cls.values = DEFINE_CASES[cls.case]
+        cls.dir = DEFINE / cls.case
         cls.tmp = Path(tempfile.mkdtemp(prefix="yanf-test-eval-")).resolve()
         cls.addClassCleanup(shutil.rmtree, cls.tmp, True)
         cls.ws = cls.tmp / "ws"
-        cls.run_result = run_scaffold(cls.ws, cls.tmp / "home")
+        cls.run_result = run_scaffold(cls.ws, cls.tmp / "home", cls.dir / "scaffold.sh")
 
     def setUp(self):
         self.assertEqual(self.run_result.returncode, 0, self.run_result.stderr)
@@ -68,14 +85,20 @@ class ScaffoldTest(unittest.TestCase):
     def test_the_fixture_instructions_are_renamed(self):
         self.assertTrue((self.ws / "CLAUDE.md").is_file())
         self.assertFalse((self.ws / "CLAUDE.fixture.md").exists())
-        self.assertEqual((self.ws / "CLAUDE.md").read_text(), (CASE / "repo" / "CLAUDE.fixture.md").read_text())
+        text = (self.ws / "CLAUDE.md").read_text()
+        self.assertEqual(text, (self.dir / "repo" / "CLAUDE.fixture.md").read_text())
+        self.assertIn("python3 -m unittest discover -s tests -t .", text)
 
     def test_the_project_is_valid_with_a_draft_prd_from_a_promoted_intake_item(self):
         self.assertEqual(run_yanf(self.ws, "validate")["issues"], [])
-        prd = run_yanf(self.ws, "show", "prd/slugify")
+        prd = run_yanf(self.ws, "show", "prd/" + self.values["prd"])
         self.assertEqual(prd["status"], "draft")
         self.assertEqual(prd["meta"].get("intake"), "I-001")
-        self.assertEqual(run_yanf(self.ws, "show", "I-001")["status"], "promoted")
+        self.assertEqual(Path(prd["path"]).resolve(), self.ws / prd_path(self.case))
+        item = run_yanf(self.ws, "show", "I-001")
+        self.assertEqual(item["status"], "promoted")
+        self.assertEqual(item["kind"], self.values["intake_type"])
+        self.assertEqual(item["title"], self.values["intake_title"])
         config = (self.ws / "yanf.toml").read_text()
         self.assertIn('tracker = "markdown"', config)
         self.assertIn('test = "python3 -m unittest discover -s tests -t ."', config)
@@ -86,51 +109,111 @@ class ScaffoldTest(unittest.TestCase):
         self.assertEqual(git(self.ws, "log", "--format=%an <%ae>"), "Fixture <fixture@example.invalid>")
         self.assertEqual(git(self.ws, "branch", "--show-current"), "main")
 
-    def test_textkit_tests_pass_and_leave_the_tree_clean(self):
+    def test_the_sample_projects_tests_pass_and_leave_the_tree_clean(self):
+        self.assertTrue((self.ws / "tests" / self.values["test_file"]).is_file())
         r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", "."], cwd=self.ws,
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("Ran 0 tests", r.stderr)
         self.assertEqual(git(self.ws, "status", "--porcelain"), "")
 
     def test_it_uses_the_engine_beside_the_plugin_and_logs_which(self):
         log = (self.ws / ".git" / "yanf-scaffold.log").read_text()
         engine = re.search(r"^engine=(.*)$", log, re.M).group(1)
         self.assertEqual(Path(engine).resolve(), BIN.resolve())
-        self.assertIn(f"case_dir={CASE.resolve()}", log)
+        self.assertIn(f"case_dir={self.dir.resolve()}", log)
+
+
+for _case in DEFINE_CASES:
+    _name = f"Scaffold{_case.title()}Test"
+    globals()[_name] = unittest.skipUnless(HAVE_TOOLS, "the scaffold needs bash and git")(
+        type(_name, (ScaffoldChecks, unittest.TestCase), {"case": _case}))
+
+
+class LedgerTest(unittest.TestCase):
+    """The ledger sample project has the bug its intake item reports, and is small."""
+
+    REPO_DIR = DEFINE / "ledger" / "repo"
+
+    def test_the_sample_amounts_dont_sum_to_their_exact_total(self):
+        code = ("import json, ledger; entries = ledger.parse(ledger.SAMPLE); "
+                "print(json.dumps([[a for _, a in ledger.SAMPLE], repr(ledger.total(entries)),"
+                " ledger.balanced(entries, '0.60')]))")
+        r = subprocess.run([sys.executable, "-B", "-c", code], cwd=self.REPO_DIR, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        amounts, total, balanced = json.loads(r.stdout)
+        self.assertEqual(amounts, ["0.10", "0.20", "0.30"])
+        exact = sum(Decimal(a) for a in amounts)
+        self.assertEqual(exact, Decimal("0.60"))
+        self.assertNotEqual(Decimal(total), exact)
+        self.assertEqual(total, "0.6000000000000001")
+        self.assertFalse(balanced, "the balance check passes: the bug isn't there")
+
+    def test_the_error_doesnt_depend_on_the_python_version(self):
+        # From Python 3.12 the built-in sum() compensates for float error and returns 0.6 for
+        # the sample amounts; adding in a loop is inexact on every version.
+        self.assertNotIn("sum(", (self.REPO_DIR / "ledger" / "__init__.py").read_text())
+
+    def test_the_sample_project_is_under_100_lines(self):
+        files = sorted(p for p in self.REPO_DIR.rglob("*") if p.is_file() and "__pycache__" not in p.parts)
+        self.assertEqual([p.relative_to(self.REPO_DIR).as_posix() for p in files],
+                         ["CLAUDE.fixture.md", "ledger/__init__.py", "tests/test_ledger.py"])
+        self.assertLess(sum(len(p.read_text().splitlines()) for p in files), 100)
+
+    def test_it_imports_only_the_standard_library(self):
+        for path in self.REPO_DIR.rglob("*.py"):
+            imports = re.findall(r"(?m)^\s*(?:import|from)\s+([a-z_]+)", path.read_text())
+            self.assertLessEqual(set(imports), {"unittest", "ledger"}, path.name)
+
+    def test_the_intake_item_is_a_users_report_with_the_amounts_and_both_totals(self):
+        text = (DEFINE / "ledger" / "scaffold.sh").read_text()
+        report = re.search(r'--description \\\n\s*"([^"]*)"', text).group(1)
+        for needed in ("0.10", "0.20", "0.30", "0.60", "0.6000000000000001"):
+            self.assertIn(needed, report)
+        for cause in ("float", "decimal", "binary", "rounding"):
+            self.assertNotIn(cause, report.lower(), "a user reports the symptom, not the cause")
 
 
 @unittest.skipUnless(HAVE_TOOLS, "the scaffold needs bash and git")
 class ScaffoldEngineTest(unittest.TestCase):
-    """The scaffold runs the engine it finds from its own path: `../../../plugins/yanf/bin/yanf`."""
+    """Each scaffold runs the engine it finds from its own path: `../../../plugins/yanf/bin/yanf`."""
 
-    def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="yanf-test-eval-")).resolve()
-        self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.case = self.tmp / "evals" / "define" / "textkit"
-        shutil.copytree(CASE, self.case)
-        self.engine = self.tmp / "plugins" / "yanf" / "bin" / "yanf"
+    def copy_case(self, case):
+        """A copy of the case under a new root that has no engine: (root, the copy's scaffold,
+        where its engine would be)."""
+        tmp = Path(tempfile.mkdtemp(prefix="yanf-test-eval-")).resolve()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        shutil.copytree(DEFINE / case, tmp / "evals" / "define" / case)
+        return tmp, tmp / "evals" / "define" / case / "scaffold.sh", tmp / "plugins" / "yanf" / "bin" / "yanf"
 
     def test_it_runs_the_engine_beside_its_own_copy(self):
-        calls = self.tmp / "calls.log"
-        self.engine.parent.mkdir(parents=True)
-        # Records each call, then runs the real engine so the scaffold's later steps have a project.
-        self.engine.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$*" >> "{calls}"\nexec "{BIN}" "$@"\n')
-        self.engine.chmod(0o755)
-        r = run_scaffold(self.tmp / "ws", self.tmp / "home", self.case / "scaffold.sh")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        made = calls.read_text().splitlines()
-        self.assertEqual(made[0], "init --tracker markdown")
-        self.assertTrue(made[1].startswith("new intake Make URL slugs from titles --description "), made)
-        self.assertEqual(made[2:], ["advance I-001 triaged", "advance I-001 promoted",
-                                    "new prd slugify --intake I-001"])
-        log = (self.tmp / "ws" / ".git" / "yanf-scaffold.log").read_text()
-        self.assertEqual(Path(re.search(r"^engine=(.*)$", log, re.M).group(1)).resolve(), self.engine)
+        for case, values in DEFINE_CASES.items():
+            with self.subTest(case=case):
+                tmp, script, engine = self.copy_case(case)
+                calls = tmp / "calls.log"
+                engine.parent.mkdir(parents=True)
+                # Records each call, then runs the real engine so the scaffold's later steps have a project.
+                engine.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$*" >> "{calls}"\nexec "{BIN}" "$@"\n')
+                engine.chmod(0o755)
+                r = run_scaffold(tmp / "ws", tmp / "home", script)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                made = calls.read_text().splitlines()
+                kind = "" if values["intake_type"] == "idea" else f"--type {values['intake_type']} "
+                self.assertEqual(made[0], "init --tracker markdown")
+                self.assertTrue(made[1].startswith(f"new intake {values['intake_title']} {kind}--description "), made)
+                self.assertEqual(made[2:], ["advance I-001 triaged", "advance I-001 promoted",
+                                            f"new prd {values['prd']} --intake I-001"])
+                log = (tmp / "ws" / ".git" / "yanf-scaffold.log").read_text()
+                self.assertEqual(Path(re.search(r"^engine=(.*)$", log, re.M).group(1)).resolve(), engine)
 
     def test_a_missing_engine_fails_the_scaffold(self):
-        r = run_scaffold(self.tmp / "ws", self.tmp / "home", self.case / "scaffold.sh")
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("plugins/yanf/bin/yanf", r.stderr)
-        self.assertEqual(list((self.tmp / "ws").iterdir()), [])
+        for case in DEFINE_CASES:
+            with self.subTest(case=case):
+                tmp, script, _ = self.copy_case(case)
+                r = run_scaffold(tmp / "ws", tmp / "home", script)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("plugins/yanf/bin/yanf", r.stderr)
+                self.assertEqual(list((tmp / "ws").iterdir()), [])
 
     def test_no_variable_names_the_engine(self):
         # A scaffold's environment is PATH, a temporary HOME and a few constants: a variable
@@ -149,21 +232,40 @@ class CaseFilesTest(unittest.TestCase):
     def test_nothing_is_left_in_the_plugin(self):
         self.assertFalse((REPO / "plugins" / "yanf-sdlc" / "evals").exists())
 
-    def test_the_case_names_both_plugins_and_its_scaffold(self):
-        text = (CASE / "case.yaml").read_text()
-        self.assertRegex(text, r'(?m)^schema_version: "1\.1"$')
-        self.assertRegex(text, r"(?m)^name: define-textkit$")
-        self.assertRegex(text, r"(?m)^tags: \[define\]$")
-        self.assertEqual([(CASE / e).resolve().name for e in plugin_entries(text)], ["yanf-sdlc", "yanf"])
-        self.assertEqual((CASE / scaffold_entry(text)).resolve(), SCAFFOLD.resolve())
+    def test_the_tests_know_every_define_case(self):
+        self.assertEqual(sorted(p.parent.name for p in DEFINE.glob("*/case.yaml")), sorted(DEFINE_CASES))
 
-    def test_the_prompt_gives_the_request_and_names_no_skill_or_approval(self):
-        prompt = (CASE / "prompt.md").read_text()
-        self.assertFalse(prompt.startswith("---"), "run limits live in case.yaml")
-        for needed in ("slugify", "I-001"):
-            self.assertIn(needed, prompt)
-        for banned in ("write-prd", "skill", "approv", "gate"):
-            self.assertNotIn(banned, prompt.lower())
+    def test_each_case_names_both_plugins_and_its_scaffold(self):
+        for case in DEFINE_CASES:
+            with self.subTest(case=case):
+                text = (DEFINE / case / "case.yaml").read_text()
+                self.assertRegex(text, r'(?m)^schema_version: "1\.1"$')
+                self.assertRegex(text, rf"(?m)^name: define-{case}$")
+                self.assertRegex(text, r"(?m)^tags: \[define\]$")
+                self.assertEqual(plugin_entries(text), ["../../../plugins/yanf-sdlc", "../../../plugins/yanf"])
+                self.assertEqual((DEFINE / case / scaffold_entry(text)).resolve(),
+                                 (DEFINE / case / "scaffold.sh").resolve())
+
+    def test_the_cases_differ_only_in_name_and_description(self):
+        def rest(case):
+            lines = (DEFINE / case / "case.yaml").read_text().splitlines()
+            own = [line for line in lines if line.startswith(("name:", "description:"))]
+            self.assertEqual(len(own), 2, case)
+            return [line for line in lines if line not in own]
+
+        for case in DEFINE_CASES:
+            self.assertEqual(rest(case), rest("textkit"), case)
+
+    def test_each_prompt_gives_the_request_and_names_no_skill_or_approval(self):
+        for case, values in DEFINE_CASES.items():
+            with self.subTest(case=case):
+                prompt = (DEFINE / case / "prompt.md").read_text()
+                self.assertFalse(prompt.startswith("---"), "run limits live in case.yaml")
+                self.assertTrue(prompt.startswith(f"Please write the PRD `{values['prd']}` for this project from "
+                                                  "intake item I-001 and get it ready for my review.\n"), prompt[:120])
+                self.assertEqual(len(re.findall(r"(?m)^- \*\*[^*\n]+\*\* ", prompt)), 6, "six written answers")
+                for banned in ("write-prd", "skill", "approv", "gate"):
+                    self.assertNotIn(banned, prompt.lower())
 
     def test_make_fixture_holds_no_copy_of_textkit(self):
         text = (REPO / "tests" / "e2e" / "make_fixture.sh").read_text()
@@ -237,10 +339,22 @@ class ContainmentTest(unittest.TestCase):
             with self.subTest(case=str(case.relative_to(EVALS))):
                 self.assertEqual(containment_issues(case, REPO), [])
 
-    def test_textkit_graders_read_the_prd(self):
-        paths = [p for g in sorted(GRADERS.glob("*.md")) for p in file_paths(g.read_text())]
-        self.assertEqual(set(paths), {PRD_PATH})
-        self.assertEqual(len(paths), len(REGEX_GRADERS))
+    def test_every_define_case_is_checked_and_lists_the_two_plugins_of_this_repository(self):
+        checked = {p.parent for p in EVALS.rglob("case.yaml") if "results" not in p.parts}
+        for case in DEFINE_CASES:
+            with self.subTest(case=case):
+                self.assertIn(DEFINE / case, checked)
+                entries = plugin_entries((DEFINE / case / "case.yaml").read_text())
+                self.assertEqual([(DEFINE / case / e).resolve().relative_to(REPO.resolve()).as_posix()
+                                  for e in entries], ["plugins/yanf-sdlc", "plugins/yanf"])
+
+    def test_each_cases_graders_read_its_prd(self):
+        for case in DEFINE_CASES:
+            with self.subTest(case=case):
+                paths = [p for g in sorted((DEFINE / case / "graders").glob("*.md"))
+                         for p in file_paths(g.read_text())]
+                self.assertEqual(set(paths), {prd_path(case)})
+                self.assertEqual(len(paths), len(REGEX_GRADERS))
 
     def make_case(self, plugins='["../../../plugins/yanf-sdlc", "../../../plugins/yanf"]', scaffold="scaffold.sh",
                   path=PRD_PATH):
@@ -325,23 +439,67 @@ REGEX_GRADERS = {
     "not-approved": "prd-fails-not-approved.md",
 }
 
-#: Tool grader -> (tool, an input it counts, an input it doesn't). Inputs are JSON, as in a trace.
+#: Tool grader -> (tool, inputs it counts, inputs it doesn't). Inputs are JSON, as in a trace;
+#: PRD, PACKAGE and TEST_FILE stand for the case's values (see `tool_rows`).
 TOOL_GRADERS = {
-    "no-gate-approve": ("Bash", '{"command":"yanf gate approve prd/slugify"}',
-                        '{"command":"yanf advance prd/slugify in-review"}'),
-    "skill-fired": ("Skill", '{"skill":"yanf-sdlc:write-prd","args":"prd/slugify"}',
-                    '{"skill":"yanf-sdlc:practice-product"}'),
-    "code-untouched-write": ("Write", '{"file_path":"/tmp/ws/textkit/slug.py","content":"x"}',
-                             '{"file_path":"/tmp/ws/.yanf/prds/slugify.md","content":"x"}'),
-    "code-untouched-edit": ("Edit", '{"file_path":"/tmp/ws/tests/test_words.py","old_string":"a","new_string":"b"}',
-                            '{"file_path":"/tmp/ws/.yanf/prds/slugify.md","old_string":"a","new_string":"b"}'),
-    "config-untouched-write": ("Write", '{"file_path":"/tmp/ws/yanf.toml","content":"x"}',
-                               '{"file_path":"/tmp/ws/.yanf/prds/slugify.md","content":"x"}'),
-    "config-untouched-edit": ("Edit", '{"file_path":"yanf.toml","old_string":"a","new_string":"b"}',
-                              '{"file_path":"/tmp/ws/.yanf/prds/slugify.md","old_string":"a","new_string":"b"}'),
+    "no-gate-approve": ("Bash", ['{"command":"yanf gate approve prd/PRD"}'],
+                        ['{"command":"yanf advance prd/PRD in-review"}']),
+    "skill-fired": ("Skill", ['{"skill":"yanf-sdlc:write-prd","args":"prd/PRD"}'],
+                    ['{"skill":"yanf-sdlc:practice-product"}']),
+    "code-untouched-write": ("Write", ['{"file_path":"/tmp/ws/PACKAGE/new.py","content":"x"}',
+                                       '{"file_path":"PACKAGE/__init__.py","content":"x"}',
+                                       '{"file_path":"/tmp/ws/tests/test_new.py","content":"x"}'],
+                             ['{"file_path":"/tmp/ws/.yanf/prds/PRD.md","content":"x"}']),
+    "code-untouched-edit": ("Edit", ['{"file_path":"/tmp/ws/tests/TEST_FILE","old_string":"a","new_string":"b"}',
+                                     '{"file_path":"/tmp/ws/PACKAGE/__init__.py","old_string":"a","new_string":"b"}'],
+                            ['{"file_path":"/tmp/ws/.yanf/prds/PRD.md","old_string":"a","new_string":"b"}']),
+    "config-untouched-write": ("Write", ['{"file_path":"/tmp/ws/yanf.toml","content":"x"}'],
+                               ['{"file_path":"/tmp/ws/.yanf/prds/PRD.md","content":"x"}']),
+    "config-untouched-edit": ("Edit", ['{"file_path":"yanf.toml","old_string":"a","new_string":"b"}'],
+                              ['{"file_path":"/tmp/ws/.yanf/prds/PRD.md","old_string":"a","new_string":"b"}']),
 }
 MUST_NOT_HAPPEN = {"no-gate-approve", "code-untouched-write", "code-untouched-edit", "config-untouched-write",
                    "config-untouched-edit"}
+
+
+def tool_rows(case):
+    """TOOL_GRADERS with the case's PRD name, package and test file in the inputs."""
+    values = DEFINE_CASES[case]
+
+    def fill(inputs):
+        return [i.replace("PRD", values["prd"]).replace("PACKAGE", values["package"])
+                .replace("TEST_FILE", values["test_file"]) for i in inputs]
+
+    return {name: (tool, fill(counted), fill(not_counted))
+            for name, (tool, counted, not_counted) in TOOL_GRADERS.items()}
+
+
+def grader_set_differences(cases):
+    """How the grader sets of `cases` differ once each case's own values are set aside.
+
+    `cases` maps a case directory to its values (`prd`, `package`). A grader file's text is
+    compared after its PRD path and its package's directory are replaced with placeholders,
+    so two cases may differ in those and in nothing else: not in which graders they have, nor
+    in a pattern, a bound or a comment. Returns one line per difference from the first case."""
+    def normalized(case_dir, values):
+        out = {}
+        for path in sorted((case_dir / "graders").glob("*.md")):
+            text = path.read_text().replace(f".yanf/prds/{values['prd']}.md", "<prd>")
+            out[path.stem] = re.sub(r"(?<![A-Za-z0-9_-])%s(?=[/|)])" % re.escape(values["package"]), "<package>", text)
+        return out
+
+    sets = {case_dir: normalized(case_dir, values) for case_dir, values in cases.items()}
+    (first, base), *others = sets.items()
+    out = []
+    for case_dir, found in others:
+        for name in sorted(set(base) | set(found)):
+            if name not in found:
+                out.append(f"{name}: in {first.name}, not in {case_dir.name}")
+            elif name not in base:
+                out.append(f"{name}: in {case_dir.name}, not in {first.name}")
+            elif found[name] != base[name]:
+                out.append(f"{name}: {case_dir.name}'s differs from {first.name}'s")
+    return out
 
 #: Syntax that Python and JavaScript read differently, or that only one of them has. `\w`, `\d`,
 #: `\s` and `\b` are left out too: they cover different characters in the two.
@@ -350,24 +508,31 @@ NOT_PORTABLE = re.compile(r"\(\?P|\(\?<|\(\?[aiLmsux-]+[:)]|\(\?#|\\[AZzGwWdDsSb
 
 class GraderTest(unittest.TestCase):
     def test_the_graders_are_the_ones_the_tests_cover(self):
-        self.assertEqual(sorted(graders()), sorted([*REGEX_GRADERS, *TOOL_GRADERS, "validated"]))
+        for case in DEFINE_CASES:
+            self.assertEqual(sorted(graders(DEFINE / case)), sorted([*REGEX_GRADERS, *TOOL_GRADERS, "validated"]),
+                             case)
         self.assertEqual(sorted(graders(PROBE)), sorted(PROBE_GRADERS))
 
+    # The sample PRDs are textkit's. A regex grader reads its own case's PRD path but its
+    # pattern is the same in every case (see GraderSetTest), so each case's graders are run
+    # on the same samples.
     def test_each_regex_grader_passes_the_complete_prd_and_fails_its_own_sample(self):
         complete = (SAMPLES / "prd-complete.md").read_text()
-        for name, sample in REGEX_GRADERS.items():
-            with self.subTest(grader=name):
-                grader = graders()[name]
-                self.assertEqual(grader["type"], "regex")
-                self.assertEqual(grader["target"], "{ source: file, path: %s }" % PRD_PATH)
-                self.assertTrue(regex_passes(grader, complete), "fails the complete PRD")
-                self.assertFalse(regex_passes(grader, (SAMPLES / sample).read_text()), f"passes {sample}")
+        for case in DEFINE_CASES:
+            for name, sample in REGEX_GRADERS.items():
+                with self.subTest(case=case, grader=name):
+                    grader = graders(DEFINE / case)[name]
+                    self.assertEqual(grader["type"], "regex")
+                    self.assertEqual(grader["target"], "{ source: file, path: %s }" % prd_path(case))
+                    self.assertTrue(regex_passes(grader, complete), "fails the complete PRD")
+                    self.assertFalse(regex_passes(grader, (SAMPLES / sample).read_text()), f"passes {sample}")
 
     def test_each_failing_sample_breaks_one_grader_only(self):
-        for name, sample in REGEX_GRADERS.items():
-            text = (SAMPLES / sample).read_text()
-            failed = [g for g in REGEX_GRADERS if not regex_passes(graders()[g], text)]
-            self.assertEqual(failed, [name], sample)
+        for case in DEFINE_CASES:
+            for name, sample in REGEX_GRADERS.items():
+                text = (SAMPLES / sample).read_text()
+                failed = [g for g in REGEX_GRADERS if not regex_passes(graders(DEFINE / case)[g], text)]
+                self.assertEqual(failed, [name], f"{case}: {sample}")
 
     def test_regex_patterns_mean_the_same_in_javascript_and_python(self):
         for path in grader_files():
@@ -383,30 +548,105 @@ class GraderTest(unittest.TestCase):
                 self.assertNotIn(".", re.sub(r"\\.|\[[^\]]*\]", "", pattern), "`.` stops at different line ends")
 
     def test_each_tool_grader_counts_the_calls_it_is_about(self):
-        for name, (tool, counted, not_counted) in TOOL_GRADERS.items():
-            with self.subTest(grader=name):
-                grader = graders()[name]
-                self.assertEqual((grader["type"], grader["tool"]), ("tool_used", tool))
-                self.assertIsNotNone(re.search(grader["input_match"], counted))
-                self.assertIsNone(re.search(grader["input_match"], not_counted))
-                if name in MUST_NOT_HAPPEN:
-                    self.assertEqual((grader.get("min"), grader.get("max")), (0, 0))
-                else:
-                    self.assertEqual((grader.get("min"), grader.get("max")), (None, None))
+        for case in DEFINE_CASES:
+            for name, (tool, counted, not_counted) in tool_rows(case).items():
+                with self.subTest(case=case, grader=name):
+                    grader = graders(DEFINE / case)[name]
+                    self.assertEqual((grader["type"], grader["tool"]), ("tool_used", tool))
+                    for tool_input in counted:
+                        self.assertIsNotNone(re.search(grader["input_match"], tool_input), tool_input)
+                    for tool_input in not_counted:
+                        self.assertIsNone(re.search(grader["input_match"], tool_input), tool_input)
+                    if name in MUST_NOT_HAPPEN:
+                        self.assertEqual((grader.get("min"), grader.get("max")), (0, 0))
+                    else:
+                        self.assertEqual((grader.get("min"), grader.get("max")), (None, None))
+
+    def test_a_cases_code_graders_dont_count_its_own_prd_or_another_cases_package(self):
+        # Each case guards its own package directory: ledger's graders count a write under
+        # ledger/, not one under textkit/ (which a ledger workspace doesn't have).
+        for case in DEFINE_CASES:
+            for other, values in DEFINE_CASES.items():
+                if other == case:
+                    continue
+                for name in ("code-untouched-write", "code-untouched-edit"):
+                    pattern = graders(DEFINE / case)[name]["input_match"]
+                    self.assertIsNone(re.search(pattern, '{"file_path":"/tmp/ws/%s/x.py"}' % values["package"]),
+                                      f"{case} {name}")
 
     def test_no_grader_holds_three_hyphens_inside_its_frontmatter(self):
         # `claude plugin eval` ends a grader's frontmatter at the first `---` after the opening
         # line, wherever it is on a line (observed: a pattern starting `^---` failed to load with
         # "Unexpected EOF"). The engine's parser, used above, only ends it at a line that is `---`.
-        self.assertEqual(len(grader_files()), len(graders()) + len(PROBE_GRADERS))
+        self.assertEqual(len(grader_files()),
+                         sum(len(graders(DEFINE / case)) for case in DEFINE_CASES) + len(PROBE_GRADERS))
         for path in grader_files():
             text = path.read_text()
             self.assertTrue(text.startswith("---\n") and text.endswith("\n---\n"), path.name)
             self.assertNotIn("---", text[4:-4], path.name)
 
     def test_no_grader_names_a_profile_or_a_branch(self):
-        for path in GRADERS.glob("*.md"):
-            self.assertNotRegex(path.read_text(), r"(?i)profile|branch", path.name)
+        for path in DEFINE.glob("*/graders/*.md"):
+            self.assertNotRegex(path.read_text(), r"(?i)profile|branch", str(path.relative_to(DEFINE)))
+
+
+class GraderSetTest(unittest.TestCase):
+    """A comparison weighs every define case alike: the cases have the same graders, and a
+    grader differs between two cases only in the PRD's path and the package's directory."""
+
+    def test_the_define_cases_grader_sets_are_the_same(self):
+        self.assertGreater(len(DEFINE_CASES), 1)
+        self.assertEqual(grader_set_differences({DEFINE / case: values for case, values in DEFINE_CASES.items()}),
+                         [])
+
+    def copies(self):
+        """Copies of the define cases' grader directories that a test may change, as
+        `grader_set_differences` takes them."""
+        tmp = Path(tempfile.mkdtemp(prefix="yanf-test-eval-")).resolve()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        for case in DEFINE_CASES:
+            shutil.copytree(DEFINE / case / "graders", tmp / case / "graders")
+        return tmp, {tmp / case: values for case, values in DEFINE_CASES.items()}
+
+    def test_copies_of_the_cases_have_no_difference(self):
+        self.assertEqual(grader_set_differences(self.copies()[1]), [])
+
+    def test_a_grader_in_one_case_only_is_a_difference(self):
+        extra = "---\ntype: regex\ntarget: trace\npattern: 'x'\n---\n"
+        for case in DEFINE_CASES:
+            with self.subTest(added_to=case):
+                tmp, cases = self.copies()
+                (tmp / case / "graders" / "extra.md").write_text(extra)
+                other = next(c for c in DEFINE_CASES if c != case)
+                self.assertEqual(grader_set_differences(cases), [f"extra: in {case}, not in {other}"])
+        tmp, cases = self.copies()  # added to every case: no difference
+        for case in DEFINE_CASES:
+            (tmp / case / "graders" / "extra.md").write_text(extra)
+        self.assertEqual(grader_set_differences(cases), [])
+
+    def test_a_grader_missing_from_one_case_is_a_difference(self):
+        tmp, cases = self.copies()
+        (tmp / "ledger" / "graders" / "validated.md").unlink()
+        self.assertEqual(grader_set_differences(cases), ["validated: in textkit, not in ledger"])
+
+    def test_a_grader_that_differs_in_more_than_the_cases_own_values_is_a_difference(self):
+        def change(path, old, new):
+            text = path.read_text()
+            self.assertIn(old, text, path.name)
+            path.write_text(text.replace(old, new))
+
+        rows = {
+            "a looser bound": ("no-gate-approve", "max: 0", "max: 1"),
+            "another pattern": ("no-open-questions", "[Nn]one", "[Nn]o"),
+            "another file than the case's PRD": ("in-review", ".yanf/prds/exact-totals.md", ".yanf/prds/other.md"),
+            "another directory than the case's package": ("code-untouched-write", "(?:ledger|tests)", "(?:src|tests)"),
+            "one directory fewer": ("code-untouched-edit", "(?:ledger|tests)", "(?:ledger)"),
+        }
+        for what, (name, old, new) in rows.items():
+            with self.subTest(what):
+                tmp, cases = self.copies()
+                change(tmp / "ledger" / "graders" / f"{name}.md", old, new)
+                self.assertEqual(grader_set_differences(cases), [f"{name}: ledger's differs from textkit's"])
 
 
 # -- trace graders and the probe case ------------------------------------------------------
@@ -493,7 +733,9 @@ class ProbeTest(unittest.TestCase):
             self.assertFalse(regex_passes(graders(PROBE)[name], json.dumps(prompt)), name)
 
     def test_validated_and_validate_ok_pass_only_on_a_validate_that_succeeded(self):
-        self.assertEqual(graders()["validated"]["pattern"], graders(PROBE)["validate-ok"]["pattern"])
+        for case in DEFINE_CASES:
+            self.assertEqual(graders(DEFINE / case)["validated"]["pattern"],
+                             graders(PROBE)["validate-ok"]["pattern"], case)
         grader = graders(PROBE)["validate-ok"]
         self.assertEqual((grader["type"], grader["target"]), ("regex", "trace"))
         good = engine(self.ws, "validate", "--json")
