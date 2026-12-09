@@ -5,6 +5,7 @@
 
 Both files must come from the same suite (same cases, same grader definitions). The report
 states numbers only. Exit codes: 0 report written; 1 different suites or not a result document; 2 usage.
+With --json, stdout is always one {"ok", "data", "errors", "next"} object, for exit 1 and 2 as well.
 """
 
 import argparse
@@ -19,10 +20,32 @@ RUNS, IGNORED_ARM = ("arms", "with"), "without"  # cases[].arms.with[] holds the
 RUN_GRADERS, G_NAME, G_PASSED, G_SCORED = "graders", "name", "passed", "scored"
 DEFINITION = ("type", "weight", "config")  # cases[].graders[]: what makes two graders the same
 MODELS = {"model": "model", "judge model": "judgeModel"}  # top level or under `suite`, if recorded
+# The type of every field the script reads: {…} an object, […] a list of. Other fields are never looked at.
+NUM, GRADERS, MODEL = (int, float), [{G_NAME: str}], dict.fromkeys(MODELS.values(), str)
+NAMES = {dict: "an object", list: "a list", str: "a string", NUM: "a finite number below 1e100 in size"}
+SHAPE = {"costUsd": NUM, "durationSeconds": NUM, "claudeVersion": str, "partialReason": str, **MODEL, "suite": MODEL,
+         "cases": [{"graders": GRADERS, "aggregates": {"score": NUM}, RUNS[0]: {RUNS[1]: [{RUN_GRADERS: GRADERS}]}}]}
 
 
 class Refuse(Exception):
     """Exit 1: not a result document, or the two files aren't the same suite."""
+
+
+def usage(message):
+    raise OSError(message)  # exit 2, as for a file that can't be read
+
+
+def check(path, where, value, shape, absent_ok=True):
+    """Refuse (naming it) a field of SHAPE that is present with the wrong type. NaN and Infinity aren't numbers."""
+    kind = shape if shape in (str, NUM) else type(shape)
+    if value is None and absent_ok:
+        return
+    if not isinstance(value, kind) or isinstance(value, bool) or (kind is NUM and not abs(value) < 1e100):
+        raise Refuse(f"{path}: `{where}` is not {NAMES[kind]}")
+    for key, inner in shape.items() if kind is dict else ():
+        check(path, f"{where}.{key}".lstrip("."), value.get(key), inner)
+    for n, item in enumerate(value if kind is list else ()):
+        check(path, f"{where}[{n}]", item, shape[0], absent_ok=False)
 
 
 def load(path):
@@ -35,15 +58,19 @@ def load(path):
         raise Refuse(f"{path}: schemaVersion is {doc.get('schemaVersion')!r}, this script reads {SCHEMA_VERSION}")
     if not isinstance(cases, list) or not all(isinstance(c, dict) and isinstance(c.get("name"), str) for c in cases):
         raise Refuse(f"{path}: not a result document (no `cases` list of named cases)")
+    names = [c["name"] for c in cases]
+    if len(set(names)) < len(names):
+        raise Refuse(f"{path}: case {max(names, key=names.count)!r} appears more than once")
+    check(path, "", doc, SHAPE)
     return doc
 
 
 def runs(case):
-    return [r for r in (case.get(RUNS[0]) or {}).get(RUNS[1]) or [] if isinstance(r, dict)]
+    return (case.get(RUNS[0]) or {}).get(RUNS[1]) or []
 
 
 def definitions(case):
-    return {g.get("name"): g for g in case.get("graders") or [] if isinstance(g, dict)}
+    return {g.get(G_NAME): g for g in case.get("graders") or []}
 
 
 def same_suite(a, b):
@@ -68,8 +95,7 @@ def same_suite(a, b):
 
 
 def recorded(doc, field):
-    suite = doc.get("suite")
-    return doc.get(field, suite.get(field) if isinstance(suite, dict) else None)
+    return doc.get(field, (doc.get("suite") or {}).get(field))
 
 
 def side(doc, label):
@@ -97,35 +123,29 @@ def flags(doc):
 def pass_rate(case, grader):
     """Passed runs over the runs that have a scored result for this grader."""
     results = [g for run in runs(case) for g in run.get(RUN_GRADERS) or []
-               if isinstance(g, dict) and g.get(G_NAME) == grader and g.get(G_SCORED) is not False]
+               if g.get(G_NAME) == grader and g.get(G_SCORED) is not False]
     return {"passed": sum(1 for g in results if g.get(G_PASSED) is True), "runs": len(results)}
-
-
-def score(case):
-    value = (case.get("aggregates") or {}).get("score")
-    return value if type(value) in (int, float) else None
 
 
 def compare(a, b, label_a, label_b):
     cases_b = same_suite(a, b)
-    warnings, notes, cases = [], [], []
-    for name, field in {"Claude Code version": "claudeVersion", **MODELS}.items():
-        if recorded(a, field) != recorded(b, field):
-            warnings.append(f"the sides ran with a different {name}: a {recorded(a, field)}, b {recorded(b, field)}")
-    for key, doc in (("a", a), ("b", b)):
-        if any((c.get("arms") or {}).get(IGNORED_ARM) for c in doc["cases"]):
-            notes.append(f"side {key} has runs under `arms.{IGNORED_ARM}`; they are not read")
+    warnings = [f"the sides ran with a different {name}: a {recorded(a, field)}, b {recorded(b, field)}"
+                for name, field in {"Claude Code version": "claudeVersion", **MODELS}.items()
+                if recorded(a, field) != recorded(b, field)]
+    notes = [f"side {key} has runs under `arms.{IGNORED_ARM}`; they are not read" for key, doc in (("a", a), ("b", b))
+             if any((c.get(RUNS[0]) or {}).get(IGNORED_ARM) for c in doc["cases"])]
+    cases = []
     for case in a["cases"]:
         other = cases_b[case["name"]]
-        sa, sb = score(case), score(other)
+        sa, sb = ((c.get("aggregates") or {}).get("score") for c in (case, other))  # None: the case has no score
         diff = None if sa is None or sb is None else round(sb - sa, 9)
         graders = [{"name": g, "a": pass_rate(case, g), "b": pass_rate(other, g)} for g in definitions(case)]
         cases.append({"name": case["name"], "score": {"a": sa, "b": sb, "diff": diff},
                       "runs": {"a": len(runs(case)), "b": len(runs(other))}, "graders": graders})
     diffs = [c["score"]["diff"] for c in cases]
-    mean = {k: (sum(v) / len(v) if v else None)
-            for k in "ab" for v in [[c["score"][k] for c in cases if c["score"][k] is not None]]}
-    totals = {"meanScore": mean, "aHigher": sum(1 for d in diffs if d and d < 0),
+    both = [c["score"] for c in cases if c["score"]["diff"] is not None]  # so both means cover the same cases
+    mean = {k: (sum(s[k] for s in both) / len(both) if both else None) for k in "ab"}
+    totals = {"meanScore": mean, "comparedCases": len(both), "aHigher": sum(1 for d in diffs if d and d < 0),
               "bHigher": sum(1 for d in diffs if d and d > 0), "ties": diffs.count(0), "notCompared": diffs.count(None)}
     return {"sides": {"a": side(a, label_a), "b": side(b, label_b)}, "warnings": warnings, "notes": notes,
             "cases": cases, "totals": totals, "flags": {"a": flags(a), "b": flags(b)}}
@@ -153,9 +173,10 @@ def render(data):
     lines += [row(c["name"], *(num(c["score"][k]) for k in "ab"), num(c["score"]["diff"], "{:+.3f}"))
               for c in data["cases"]]
     t = data["totals"]
-    lines += ["", f"Mean case score: a {num(t['meanScore']['a'])}, b {num(t['meanScore']['b'])}. "
+    lines += ["", f"Mean case score over the {t['comparedCases']} case(s) scored on both sides: "
+                  f"a {num(t['meanScore']['a'])}, b {num(t['meanScore']['b'])}. "
                   f"Cases with a higher: {t['aHigher']}, b higher: {t['bHigher']}, ties: {t['ties']}"
-                  + (f", not compared: {t['notCompared']}" if t["notCompared"] else "") + "."]
+                  + (f", not compared: {t['notCompared']} (left out of both means)" if t["notCompared"] else "") + "."]
     lines += ["", "## Grader pass rates (passed runs / graded runs)", "",
               row("case", "grader", "a", "b"), row("---", "---", "---", "---")]
     lines += [row(c["name"], g["name"], *(f"{g[k]['passed']}/{g[k]['runs']}" for k in "ab"))
@@ -171,28 +192,28 @@ def render(data):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    argv = sys.argv[1:] if argv is None else list(argv)
+    as_json, code, data, errors = "--json" in argv, 0, None, []
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
+    parser.error = usage
     for key in "ab":
         parser.add_argument(key, help=f"side {key}'s aggregate-result.json")
         parser.add_argument(f"--label-{key}", required=True, help=f"side {key}'s name in the report")
     parser.add_argument("--json", action="store_true", help="print the report's data as JSON")
     try:
         args = parser.parse_args(argv)
-        result = {"ok": True, "data": compare(load(args.a), load(args.b), args.label_a, args.label_b), "errors": []}
-    except SystemExit as e:  # argparse: 2 for bad arguments, 0 for --help
-        return e.code if isinstance(e.code, int) else 2
+        data = compare(load(args.a), load(args.b), args.label_a, args.label_b)
     except OSError as e:
-        print(f"side_by_side.py: {e}", file=sys.stderr)
-        return 2
+        code, errors = 2, [str(e)]
     except Refuse as e:
-        result = {"ok": False, "data": None, "errors": [str(e)]}
-    if args.json:
-        print(json.dumps({**result, "next": []}, indent=2))
-    elif result["ok"]:
-        print(render(result["data"]), end="")
+        code, errors = 1, [str(e)]
+    if as_json:
+        print(json.dumps({"ok": not code, "data": data, "errors": errors, "next": []}, indent=2, allow_nan=False))
+    elif code:
+        print(f"side_by_side.py: {errors[0]}", file=sys.stderr)
     else:
-        print(f"side_by_side.py: {result['errors'][0]}", file=sys.stderr)
-    return 0 if result["ok"] else 1
+        print(render(data), end="")
+    return code
 
 
 if __name__ == "__main__":

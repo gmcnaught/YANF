@@ -33,6 +33,13 @@ def sample():
     return json.loads(SAMPLE.read_text())
 
 
+def strict_json(text):
+    """Parse as JSON proper: a NaN or Infinity token (which Python's json accepts) fails."""
+    def refuse(token):
+        raise AssertionError(f"not strict JSON: {token}")
+    return json.loads(text, parse_constant=refuse)
+
+
 def set_grader(doc, case, run, grader, passed, explanation=None):
     for g in doc["cases"][case]["arms"]["with"][run]["graders"]:
         if g["name"] == grader:
@@ -76,7 +83,7 @@ class SideBySideTest(unittest.TestCase):
     def data(self, a, b):
         code, out, err = self.run_script(a, b, "--json")
         self.assertEqual(code, 0, err)
-        doc = json.loads(out)
+        doc = strict_json(out)
         self.assertEqual(sorted(doc), ["data", "errors", "next", "ok"])
         self.assertTrue(doc["ok"])
         return doc["data"]
@@ -148,6 +155,29 @@ class SideBySideTest(unittest.TestCase):
         self.assertIn("b higher: 1", md)
         self.assertIn("ties: 1", md)
 
+    def test_means_cover_only_the_cases_both_sides_scored(self):
+        a, b = three_cases(sample()), three_cases(sample())
+        a["cases"][0]["aggregates"]["score"] = 0.5
+        a["cases"][1]["aggregates"]["score"] = 0.25
+        b["cases"][1]["aggregates"]["score"] = None  # b has no score for define-ledger
+        del b["cases"][2]["aggregates"]  # nor for define-third
+        a["cases"][2]["aggregates"]["score"] = 0.75
+        data = self.data(a, b)
+        totals = data["totals"]
+        # Only define-textkit is scored on both sides: a's 0.25 and 0.75 are in neither mean.
+        self.assertEqual(totals["meanScore"], {"a": 0.5, "b": 1})
+        self.assertEqual((totals["comparedCases"], totals["notCompared"]), (1, 2))
+        self.assertEqual((totals["aHigher"], totals["bHigher"], totals["ties"]), (0, 1, 0))
+        self.assertEqual(data["cases"][1]["score"], {"a": 0.25, "b": None, "diff": None})
+        _, md, _ = self.run_script(a, b)
+        self.assertIn("| define-ledger | 0.250 | n/a | n/a |", md)
+        self.assertIn("Mean case score over the 1 case(s) scored on both sides: a 0.500, b 1.000.", md)
+        self.assertIn("not compared: 2 (left out of both means)", md)
+        # With every case scored on both sides, nothing is said to be left out.
+        _, md, _ = self.run_script(three_cases(sample()), three_cases(sample()))
+        self.assertIn("Mean case score over the 3 case(s) scored on both sides: a 1.000, b 1.000.", md)
+        self.assertNotIn("left out", md)
+
     # -- same suite or refuse ------------------------------------------------------------------
 
     def test_a_different_suite_is_refused_naming_the_difference(self):
@@ -196,6 +226,138 @@ class SideBySideTest(unittest.TestCase):
                 code, out, err = self.run_script(sample(), text)
                 self.assertEqual((code, out), (1, ""))
                 self.assertIn("b.json", err)
+
+    def test_a_field_of_the_wrong_type_is_refused_naming_it(self):
+        def arms_list(b):
+            b["cases"][0]["arms"] = [1]
+
+        def runs_object(b):
+            b["cases"][0]["arms"]["with"] = {"0": {}}
+
+        def run_number(b):
+            b["cases"][0]["arms"]["with"] = [1]
+
+        def aggregates_list(b):
+            b["cases"][0]["aggregates"] = [1]
+
+        def score_string(b):
+            b["cases"][0]["aggregates"]["score"] = "0.5"
+
+        def score_true(b):
+            b["cases"][0]["aggregates"]["score"] = True
+
+        def case_graders_number(b):
+            b["cases"][0]["graders"] = 5
+
+        def run_graders_number(b):
+            b["cases"][0]["arms"]["with"][0]["graders"] = 5
+
+        def grader_name_list(b):
+            b["cases"][0]["graders"][0]["name"] = ["skill-fired"]
+
+        def run_grader_name_list(b):
+            b["cases"][0]["arms"]["with"][0]["graders"][0]["name"] = ["skill-fired"]
+
+        def cost_string(b):
+            b["costUsd"] = "abc"
+
+        def duration_string(b):
+            b["durationSeconds"] = "abc"
+
+        def version_number(b):
+            b["claudeVersion"] = 2.1
+
+        def reason_list(b):
+            b["partialReason"] = ["cost"]
+
+        rows = (
+            (arms_list, "arms"), (runs_object, "arms.with"), (run_number, "arms.with[0]"),
+            (aggregates_list, "aggregates"), (score_string, "aggregates.score"), (score_true, "aggregates.score"),
+            (case_graders_number, "graders"), (run_graders_number, "arms.with[0].graders"),
+            (grader_name_list, "graders[0].name"), (run_grader_name_list, "arms.with[0].graders[0].name"),
+            (cost_string, "costUsd"), (duration_string, "durationSeconds"), (version_number, "claudeVersion"),
+            (reason_list, "partialReason"),
+        )
+        for change, field in rows:
+            for flag in ((), ("--json",)):
+                for bad_side in "ab":
+                    with self.subTest(change=change.__name__, json=bool(flag), side=bad_side):
+                        bad = sample()
+                        change(bad)
+                        pair = (bad, sample()) if bad_side == "a" else (sample(), bad)
+                        code, out, err = self.run_script(*pair, *flag)
+                        self.assertEqual(code, 1)
+                        if flag:
+                            doc = json.loads(out)
+                            self.assertEqual((doc["ok"], doc["data"], doc["next"]), (False, None, []))
+                            message = doc["errors"][0]
+                        else:
+                            self.assertEqual(out, "")
+                            message = err
+                        self.assertIn(f"{bad_side}.json", message)
+                        self.assertIn(f"{field}`", message)
+                        self.assertNotIn("Traceback", err)
+
+    def test_a_non_finite_number_is_refused(self):
+        doc = sample()
+        doc["cases"][0]["aggregates"]["score"] = "@score@"
+        text = json.dumps(sample())
+        for token in ("NaN", "Infinity", "-Infinity", "1e999", "1e200", "1" + "0" * 400):
+            for flag in ((), ("--json",)):
+                with self.subTest(token=token, json=bool(flag)):
+                    bad = json.dumps(doc).replace('"@score@"', token)
+                    code, out, err = self.run_script(sample(), bad, *flag)
+                    self.assertEqual(code, 1)
+                    message = strict_json(out)["errors"][0] if flag else err
+                    self.assertIn("b.json", message)
+                    self.assertIn("aggregates.score`", message)
+        # In a field the script doesn't read, a non-finite number is ignored like any unknown field, and isn't printed.
+        unread = text.replace('"schemaVersion": 1', '"schemaVersion": 1, "futureField": NaN')
+        self.assertNotEqual(unread, text)
+        code, out, _ = self.run_script(sample(), unread, "--json")
+        self.assertEqual(code, 0)
+        self.assertTrue(strict_json(out)["ok"])
+
+    def test_a_duplicate_case_name_is_refused(self):
+        for flag in ((), ("--json",)):
+            with self.subTest(json=bool(flag)):
+                a, b = sample(), sample()
+                for doc in (a, b):
+                    doc["cases"].append(copy.deepcopy(doc["cases"][0]))
+                code, out, err = self.run_script(a, b, *flag)
+                self.assertEqual(code, 1)
+                message = json.loads(out)["errors"][0] if flag else err
+                self.assertIn("a.json", message)
+                self.assertIn("define-textkit", message)
+                self.assertIn("more than once", message)
+
+    def test_usage_errors_with_json_print_the_result_shape(self):
+        a = self.tmp / "a.json"
+        a.write_text(json.dumps(sample()))
+        rows = (
+            ([str(a), str(self.tmp / "missing.json"), "--label-a", "x", "--label-b", "y"], "missing.json"),
+            ([str(a), str(a), "--label-a", "x"], "--label-b"),
+            ([str(a)], "b"),
+            ([str(a), str(a), "--label-a", "x", "--label-b", "y", "--verbose"], "--verbose"),
+        )
+        for argv, word in rows:
+            for position in (0, len(argv)):
+                with self.subTest(argv=argv[1:], position=position):
+                    out, err = io.StringIO(), io.StringIO()
+                    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                        code = self.sbs.main([*argv[:position], "--json", *argv[position:]])
+                    self.assertEqual(code, 2)
+                    doc = strict_json(out.getvalue())
+                    self.assertEqual(sorted(doc), ["data", "errors", "next", "ok"])
+                    self.assertEqual((doc["ok"], doc["data"], doc["next"]), (False, None, []))
+                    self.assertIn(word, doc["errors"][0])
+
+    def test_help_exits_0(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as raised:
+            self.sbs.main(["--help"])
+        self.assertEqual(raised.exception.code, 0)
+        self.assertIn("--label-a", out.getvalue())
 
     def test_usage_errors_exit_2(self):
         a = self.tmp / "a.json"
