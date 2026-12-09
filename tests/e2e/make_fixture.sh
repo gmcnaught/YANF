@@ -7,7 +7,7 @@
 # check, a local bare repository (DIR.origin.git) as `origin`, a `gh` double on
 # bin/ that records every call in .gh-calls.log instead of calling GitHub, and
 # an intake idea. The package, its test check and the idea come from the
-# define-textkit eval case (plugins/yanf-sdlc/evals/define/textkit/).
+# define-textkit eval case (evals/define/textkit/).
 #
 # The default tracker is markdown, and origin is the bare repository's path.
 # With --tracker github, yanf.toml says tracker = "github", and origin is
@@ -38,7 +38,7 @@ mkdir -p "$dir" && cd "$dir"
 dir=$(pwd)
 # textkit's files, test check and intake text are the define-textkit eval case's (the one copy).
 # shellcheck source=/dev/null
-. "$here/../../plugins/yanf-sdlc/evals/define/textkit/scaffold.sh" --lib
+. "$here/../../evals/define/textkit/scaffold.sh" --lib
 engine=$yanf
 textkit_files
 mkdir -p bin

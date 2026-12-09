@@ -1,4 +1,4 @@
-"""The `yanf-sdlc` eval cases (plugins/yanf-sdlc/evals/), checked without a model.
+"""The eval cases (evals/ at the repository root), checked without a model.
 
 `claude plugin eval` runs a case: its scaffold builds the workspace, the agent
 works there, and the graders score the result. Nothing here starts `claude`.
@@ -20,7 +20,7 @@ from helpers import BIN, REPO, run_yanf
 
 from yanf import frontmatter
 
-EVALS = REPO / "plugins" / "yanf-sdlc" / "evals"
+EVALS = REPO / "evals"
 CASE = EVALS / "define" / "textkit"
 SCAFFOLD = CASE / "scaffold.sh"
 GRADERS = CASE / "graders"
@@ -30,13 +30,13 @@ PRD_PATH = ".yanf/prds/slugify.md"
 HAVE_TOOLS = all(shutil.which(t) for t in ("bash", "git"))
 
 
-def run_scaffold(workspace, home, **extra):
-    """Run the scaffold as `claude plugin eval --scaffold` does: in the empty workspace, with
+def run_scaffold(workspace, home, script=SCAFFOLD):
+    """Run a scaffold as `claude plugin eval --scaffold` does: in the empty workspace, with
     PATH, a temporary HOME and TMPDIR, and nothing else from the caller's environment."""
     workspace.mkdir()
     home.mkdir(exist_ok=True)
-    env = {"PATH": os.environ["PATH"], "HOME": str(home), "TMPDIR": tempfile.gettempdir(), "TERM": "dumb", **extra}
-    return subprocess.run(["bash", str(SCAFFOLD)], cwd=workspace, env=env, capture_output=True, text=True,
+    env = {"PATH": os.environ["PATH"], "HOME": str(home), "TMPDIR": tempfile.gettempdir()}
+    return subprocess.run(["bash", str(script)], cwd=workspace, env=env, capture_output=True, text=True,
                           timeout=120)
 
 
@@ -97,28 +97,44 @@ class ScaffoldTest(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_TOOLS, "the scaffold needs bash and git")
 class ScaffoldEngineTest(unittest.TestCase):
-    def test_yanf_scaffold_engine_names_the_engine_it_runs(self):
-        tmp = Path(tempfile.mkdtemp(prefix="yanf-test-eval-")).resolve()
-        self.addCleanup(shutil.rmtree, tmp, True)
-        calls, stub = tmp / "calls.log", tmp / "stub-engine"
+    """The scaffold runs the engine it finds from its own path: `../../../plugins/yanf/bin/yanf`."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="yanf-test-eval-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.case = self.tmp / "evals" / "define" / "textkit"
+        shutil.copytree(CASE, self.case)
+        self.engine = self.tmp / "plugins" / "yanf" / "bin" / "yanf"
+
+    def test_it_runs_the_engine_beside_its_own_copy(self):
+        calls = self.tmp / "calls.log"
+        self.engine.parent.mkdir(parents=True)
         # Records each call, then runs the real engine so the scaffold's later steps have a project.
-        stub.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$*" >> "{calls}"\nexec "{BIN}" "$@"\n')
-        stub.chmod(0o755)
-        r = run_scaffold(tmp / "ws", tmp / "home", YANF_SCAFFOLD_ENGINE=str(stub))
+        self.engine.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$*" >> "{calls}"\nexec "{BIN}" "$@"\n')
+        self.engine.chmod(0o755)
+        r = run_scaffold(self.tmp / "ws", self.tmp / "home", self.case / "scaffold.sh")
         self.assertEqual(r.returncode, 0, r.stderr)
         made = calls.read_text().splitlines()
         self.assertEqual(made[0], "init --tracker markdown")
         self.assertTrue(made[1].startswith("new intake Make URL slugs from titles --description "), made)
         self.assertEqual(made[2:], ["advance I-001 triaged", "advance I-001 promoted",
                                     "new prd slugify --intake I-001"])
-        self.assertIn(f"engine={stub}\n", (tmp / "ws" / ".git" / "yanf-scaffold.log").read_text())
+        log = (self.tmp / "ws" / ".git" / "yanf-scaffold.log").read_text()
+        self.assertEqual(Path(re.search(r"^engine=(.*)$", log, re.M).group(1)).resolve(), self.engine)
 
     def test_a_missing_engine_fails_the_scaffold(self):
-        tmp = Path(tempfile.mkdtemp(prefix="yanf-test-eval-")).resolve()
-        self.addCleanup(shutil.rmtree, tmp, True)
-        r = run_scaffold(tmp / "ws", tmp / "home", YANF_SCAFFOLD_ENGINE=str(tmp / "no-such-engine"))
+        r = run_scaffold(self.tmp / "ws", self.tmp / "home", self.case / "scaffold.sh")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("no-such-engine", r.stderr)
+        self.assertIn("plugins/yanf/bin/yanf", r.stderr)
+        self.assertEqual(list((self.tmp / "ws").iterdir()), [])
+
+    def test_no_variable_names_the_engine(self):
+        # A scaffold's environment is PATH, a temporary HOME and a few constants: a variable
+        # exported where `claude plugin eval` starts doesn't reach it (observed, T-128).
+        name = "YANF_SCAFFOLD" + "_ENGINE"
+        files = [p for d in (EVALS, REPO / "tests") for p in d.rglob("*")
+                 if p.is_file() and "__pycache__" not in p.parts and "results" not in p.parts]
+        self.assertEqual([str(p.relative_to(REPO)) for p in files if name.encode() in p.read_bytes()], [])
 
 
 class CaseFilesTest(unittest.TestCase):
@@ -126,16 +142,16 @@ class CaseFilesTest(unittest.TestCase):
         # Claude Code would load one as this repository's instructions for work in that directory.
         self.assertEqual([str(p.relative_to(EVALS)) for p in EVALS.rglob("*") if p.name.lower() == "claude.md"], [])
 
+    def test_nothing_is_left_in_the_plugin(self):
+        self.assertFalse((REPO / "plugins" / "yanf-sdlc" / "evals").exists())
+
     def test_the_case_names_both_plugins_and_its_scaffold(self):
         text = (CASE / "case.yaml").read_text()
         self.assertRegex(text, r'(?m)^schema_version: "1\.1"$')
         self.assertRegex(text, r"(?m)^name: define-textkit$")
         self.assertRegex(text, r"(?m)^tags: \[define\]$")
-        plugins = re.search(r"(?m)^plugins: \[(.*)\]$", text).group(1)
-        names = [(CASE / p.strip().strip('"') / ".claude-plugin" / "plugin.json") for p in plugins.split(",")]
-        self.assertEqual([p.resolve().parent.parent.name for p in names if p.is_file()], ["yanf-sdlc", "yanf"])
-        script = re.search(r"(?m)^  scaffold_script: (\S+)$", text).group(1)
-        self.assertEqual((CASE / script).resolve(), SCAFFOLD.resolve())
+        self.assertEqual([(CASE / e).resolve().name for e in plugin_entries(text)], ["yanf-sdlc", "yanf"])
+        self.assertEqual((CASE / scaffold_entry(text)).resolve(), SCAFFOLD.resolve())
 
     def test_the_prompt_gives_the_request_and_names_no_skill_or_approval(self):
         prompt = (CASE / "prompt.md").read_text()
@@ -151,7 +167,123 @@ class CaseFilesTest(unittest.TestCase):
             self.assertNotIn(copied, text)
 
     def test_results_are_ignored(self):
-        self.assertIn("plugins/yanf-sdlc/evals/results/", (REPO / ".gitignore").read_text().splitlines())
+        self.assertIn("evals/results/", (REPO / ".gitignore").read_text().splitlines())
+
+
+# -- containment -----------------------------------------------------------------------
+#
+# `claude plugin eval` loads a case's `plugins:` entries only from under the directory it is
+# run against (here the repository root), after resolving symlinks. An entry outside it makes
+# the case fail to load, before any run. These checks reproduce that rule, and keep a case's
+# scaffold and the files its graders read inside the case and the workspace.
+
+def plugin_entries(case_yaml):
+    """The `plugins:` entries of a case.yaml, which must be one inline list; None otherwise."""
+    lines = re.findall(r"(?m)^plugins:(.*)$", case_yaml)
+    if len(lines) != 1 or not re.fullmatch(r"\s*\[.*\]\s*", lines[0]):
+        return None
+    return [e.strip().strip("\"'") for e in lines[0].strip()[1:-1].split(",") if e.strip()]
+
+
+def scaffold_entry(case_yaml):
+    """The `scaffold_script` of a case.yaml, or None when it names none."""
+    m = re.search(r"(?m)^\s*scaffold_script:\s*(.*?)\s*$", case_yaml)
+    return m.group(1).strip("\"'") if m else None
+
+
+def file_paths(text):
+    """Every `path:` value in a case.yaml or a grader file: the files graders read."""
+    return [p.strip("\"'") for p in re.findall(r"\bpath:\s*([^\s,}]+)", text)]
+
+
+def inside(path, root):
+    """Whether `path` is under `root` with no symlink on the way."""
+    plain = Path(os.path.normpath(path))
+    return plain == plain.resolve() and plain.is_relative_to(root)
+
+
+def containment_issues(case_dir, root):
+    """What `claude plugin eval <root>` would refuse in a case, or what would reach outside it."""
+    case_dir, root = case_dir.resolve(), root.resolve()
+    text, out = (case_dir / "case.yaml").read_text(), []
+    entries = plugin_entries(text)
+    if entries is None:
+        out.append("plugins: not one inline list")
+    for entry in entries or []:
+        target = case_dir / entry
+        if not inside(target, root):
+            out.append(f"plugins: {entry} is outside the root or reached through a symlink")
+        elif not (target / ".claude-plugin" / "plugin.json").is_file():
+            out.append(f"plugins: {entry} has no .claude-plugin/plugin.json")
+    script = scaffold_entry(text)
+    if script is not None and not (inside(case_dir / script, case_dir) and (case_dir / script).is_file()):
+        out.append(f"scaffold_script: {script} isn't a file inside the case directory")
+    for source in [case_dir / "case.yaml", *sorted((case_dir / "graders").glob("*.md"))]:
+        for p in file_paths(source.read_text()):
+            if os.path.isabs(p) or ".." in Path(p).parts:
+                out.append(f"{source.name}: path {p} isn't relative to the workspace")
+    return out
+
+
+class ContainmentTest(unittest.TestCase):
+    def test_every_case_stays_inside_the_repository(self):
+        cases = sorted(p.parent for p in EVALS.rglob("case.yaml") if "results" not in p.parts)
+        self.assertIn(CASE, cases)
+        for case in cases:
+            with self.subTest(case=str(case.relative_to(EVALS))):
+                self.assertEqual(containment_issues(case, REPO), [])
+
+    def test_textkit_graders_read_the_prd(self):
+        paths = [p for g in sorted(GRADERS.glob("*.md")) for p in file_paths(g.read_text())]
+        self.assertEqual(set(paths), {PRD_PATH})
+        self.assertEqual(len(paths), len(REGEX_GRADERS))
+
+    def make_case(self, plugins='["../../../plugins/yanf-sdlc", "../../../plugins/yanf"]', scaffold="scaffold.sh",
+                  path=PRD_PATH):
+        """A root with both plugins and one case; returns (case directory, root)."""
+        tmp = Path(tempfile.mkdtemp(prefix="yanf-test-eval-")).resolve()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        root = tmp / "root"
+        for name in ("yanf-sdlc", "yanf"):
+            (root / "plugins" / name / ".claude-plugin").mkdir(parents=True)
+            (root / "plugins" / name / ".claude-plugin" / "plugin.json").write_text("{}")
+        (tmp / "outside" / ".claude-plugin").mkdir(parents=True)
+        (tmp / "outside" / ".claude-plugin" / "plugin.json").write_text("{}")
+        (tmp / "outside.sh").write_text("")
+        os.symlink(root / "plugins" / "yanf", root / "plugins" / "yanf-sdlc" / "core-link")
+        os.symlink(tmp / "outside", root / "plugins" / "out-link")
+        case = root / "evals" / "define" / "sample"
+        (case / "graders").mkdir(parents=True)
+        (case / "scaffold.sh").write_text("")
+        (case / "case.yaml").write_text(f'schema_version: "1.1"\nname: sample\nplugins: {plugins}\n'
+                                        f"context:\n  scaffold_script: {scaffold}\n")
+        (case / "graders" / "g.md").write_text(
+            "---\ntype: regex\ntarget: { source: file, path: %s }\npattern: 'x'\n---\n" % path)
+        return case, root
+
+    def test_a_case_like_textkit_has_no_issue(self):
+        self.assertEqual(containment_issues(*self.make_case()), [])
+
+    def test_each_way_out_is_an_issue(self):
+        rows = {
+            "a plugin outside the root": (dict(plugins='["../../../plugins/yanf-sdlc", "../../../../outside"]'),
+                                          "plugins: ../../../../outside is outside"),
+            "a symlink to a plugin inside the root": (dict(plugins='["../../../plugins/yanf-sdlc/core-link"]'),
+                                                      "core-link is outside the root or reached through a symlink"),
+            "a symlink to a plugin outside the root": (dict(plugins='["../../../plugins/out-link"]'),
+                                                       "out-link is outside the root or reached through a symlink"),
+            "a directory that isn't a plugin": (dict(plugins='["../../../plugins"]'), "has no .claude-plugin"),
+            "plugins as a block list": (dict(plugins="\n  - ../../../plugins/yanf"), "not one inline list"),
+            "a scaffold outside the case": (dict(scaffold="../../../../outside.sh"), "scaffold_script"),
+            "a scaffold that isn't there": (dict(scaffold="missing.sh"), "scaffold_script"),
+            "an absolute grader path": (dict(path="/etc/passwd"), "g.md: path /etc/passwd"),
+            "a grader path with ..": (dict(path="../other/file.md"), "g.md: path ../other/file.md"),
+        }
+        for what, (change, expected) in rows.items():
+            with self.subTest(what):
+                issues = containment_issues(*self.make_case(**change))
+                self.assertEqual(len(issues), 1, issues)
+                self.assertIn(expected, issues[0])
 
 
 # -- graders ---------------------------------------------------------------------------

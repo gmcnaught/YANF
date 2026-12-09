@@ -1,4 +1,4 @@
 __pycache__/
 *.pyc
 # written by each `claude plugin eval` run
-plugins/yanf-sdlc/evals/results/
+evals/results/

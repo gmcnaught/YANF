@@ -6,15 +6,16 @@
 # and no remote, yanf initialized with the markdown tracker and textkit's
 # test check, intake item I-001 promoted, and prd/slugify as a draft.
 #
-# The engine is $YANF_SCAFFOLD_ENGINE when set, else the core plugin's beside
-# this plugin. Which one ran is written to .git/yanf-scaffold.log.
+# The engine is this checkout's core plugin, found from this script's own path
+# (a scaffold gets PATH, a temporary HOME and little else, so no variable can
+# name it). Its path is written to .git/yanf-scaffold.log and to stderr.
 #
 # tests/e2e/make_fixture.sh sources this file with `--lib` to reuse textkit's
 # files, check and intake text without running the steps below.
 set -euo pipefail
 
 case_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-engine=${YANF_SCAFFOLD_ENGINE:-$case_dir/../../../../yanf/bin/yanf}
+engine=$case_dir/../../../plugins/yanf/bin/yanf
 
 # textkit's files, into the current directory.
 textkit_files() {
