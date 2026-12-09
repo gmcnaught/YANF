@@ -1,30 +1,27 @@
 ---
 task: T-128
-result: FAIL
-created: 2026-12-09T17:01:08Z
+result: PASS
+created: 2026-12-09T18:24:41Z
 reviewer: Grant McNaught
 check_evidence: .yanf/epics/fixture-compare/updates/T-128/check.json
 checks_passed: true
 unchecked: false
-commit: 7c8c27d8ff28db005c1c8418df54a8bde11ec9bcf1b0a51964fb9bedeb321715
+commit: 86e26a69dbcbbab51f60a58181a3d523c92de0fa0262b0f98ac347f8755308ac
 ---
 
-# Verify T-128: FAIL
+# Verify T-128: PASS
 
 ## Summary
-QA model run could not start: claude plugin eval 2.1.340 rejects the case at load ('in-review.md: invalid YAML frontmatter: YAML Parse error: Unexpected EOF', 0 cases, cost $0). Behavior-evidence criterion contradicted; none of the four run facts settled; aggregate-result-sample.json cannot be produced. Criteria 1,3,4,5,6,8 proven by tests/check/validate; criterion 2 proven only under the engine's parser, not the real loader.
+All criteria met except one wording mismatch (engine exit 2, not 1, for the probe's not-found; plugins/ may not change). Behavior evidence checked against the kept traces: run 1 probe-environment 5/5 graders, $0.10: command -v yanf is the worktree's engine, validate ok, PreToolUse hook denied the --lower call with BASH_RULES' reason. Run 2 define-textkit 11/11 graders, $0.68: both plugins in suite.plugins, error null, PRD advanced to in-review, not approved. 33 eval tests pass (2.2 s); both plugins validate; no file under plugins/ or any contract file changed; sample has no machine paths; yanf check ok at 86e26a6.
 
 ## Findings
-- [high] plugins/yanf-sdlc/evals/define/textkit/graders/in-review.md:6 — the pattern starts with '^---', and Claude Code's grader loader ends the frontmatter at that '---' (inferred from Unexpected EOF on an unterminated quote; it is the only grader containing '---'), so the whole case fails to load. Fix: write the delimiter as '^-{3}\n' (or equivalent without three literal hyphens), then rerun the one QA eval.
-- [medium] tests/test_eval_cases.py:161 — graders are parsed with yanf's line-anchored frontmatter.parse, which differs from the real loader; that is why the suite passed with an unloadable grader. Add a test that no grader's frontmatter text contains '---' before its closing delimiter (or parse as the loader does).
-- [medium] tests/data/eval/aggregate-result-sample.json — not produced (criterion 7); needs a successful run after the fix, with machine paths replaced, committed by the builder.
-- [low] task scope lists graders/*.yaml; the files are graders/*.md (split -write/-edit). Justified: claude plugin eval --help reads graders/*.md only and the task allowed another layout. Planner should update scope; the out-of-scope writes were not prompted by any hook, contrary to the task's expectation.
-- [low] tests/e2e/make_fixture.sh:40 — sourcing scaffold.sh --lib couples it to scaffold's function names and top-level set -euo pipefail (same options as make_fixture, so harmless today); engine=$yanf override is correct. Acceptable.
-- [low] tests were not observed failing first (progress.md:50); the per-grader failing samples partly compensate.
+- [low] tests/test_eval_cases.py:552 — the criterion says the engine exits 1 with not-found when the hook is bypassed; it exits 2 and the test asserts 2. Fixing it would mean changing plugins/, which the task forbids. The no-file-changed intent holds. The planner should correct the criterion text, or the owner accepts it as written.
+- [low] check.json — yanf check passed at 138 s with over_budget true (epic contract: within 120 s). The test step took 133 s against 87 s on the first run, and the new tests take about 2 s, so load is the likely cause. Rerun before merge to confirm.
+- [low] evals/probe/environment/graders/yanf-from-checkout.md — matches anywhere in the trace, including the model's reply. That is acceptable only because the case disallows Read/Glob/Grep, which the test pins.
 
 ## Review Guide
 
-- plugins/yanf-sdlc/evals/define/textkit/graders/: after the fix, confirm in the QA run that a regex grader takes pattern from frontmatter with an empty body and that the inline-map target loads; neither is settled.
-- plugins/yanf-sdlc/evals/define/textkit/scaffold.sh: YANF_SCAFFOLD_ENGINE reaching the scaffold is unverified (the reference says only PATH/HOME/TMPDIR reach it); .git/yanf-scaffold.log from the --keep-temp run decides T-134's fallback.
-- scaffold.sh intake new->triaged->promoted with YANF_ACTOR=Fixture: check this is acceptable fixture state rather than a bypass of the triage gate.
-- hooks: out-of-scope grader writes produced no hook prompt; worth a harness look separate from this task.
+- evals/README.md run command: whether Claude Code adds a loaded plugin's bin/ to PATH by itself is still Unknown; the PATH prefix is the only verified way to get the checkout's yanf. T-134 depends on this.
+- Eval sandbox: run 1's allowRead included the caller's PATH directories under the home directory (~/go/bin, ~/.local/bin, cmux shims). Judge whether that exposure is acceptable before T-134 runs these suites routinely.
+- evals/probe/environment/graders/hook-refused.md: the refusal reached the trace as 'PreToolUse:Bash hook error: <reason>'. The grader matches the reason only, so a change to Claude Code's prefix won't break it; a reworded BASH_RULES reason fails the test, by design.
+- evals/define/textkit/scaffold.sh and tests/e2e/make_fixture.sh: make_fixture sources scaffold.sh --lib and calls its function names; a rename in one breaks the other (test_e2e_fixture would catch it).

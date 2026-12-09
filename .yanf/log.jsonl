@@ -1387,3 +1387,10 @@
 {"ts": "2026-12-09T18:16:45Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-102", "frm": "in-pr", "to": "done", "why": null}
 {"ts": "2026-12-09T18:16:45Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/learnings-tune", "frm": "in-progress", "to": "done", "why": "rollup from T-102"}
 {"ts": "2026-12-09T18:16:45Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-056", "frm": "triaged", "to": "duplicate", "why": "Fixed by T-102's follow-up PR #189 (merged)"}
+{"ts": "2026-12-09T18:19:46Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-107", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-09T18:22:49Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-128", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-09T18:24:04Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-111", "frm": "in-progress", "to": "blocked", "why": "T-107 has not merged: two acceptance criteria compare the text with .github/workflows/pm-pass.yml on main, and T-107's branch changed during this build (9e1e0e5 to f3d7d2c). Built against f3d7d2c, checks pass on 4c95891. After T-107 merges: compare the passages listed in progress.md with the merged file, then check and in-verify"}
+{"ts": "2026-12-09T18:24:41Z", "actor": "Grant McNaught", "event": "review", "ref": "T-128", "result": "PASS"}
+{"ts": "2026-12-09T18:27:43Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-082", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-09T18:28:11Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-128", "pr": "https://github.com/gmcnaught/YANF/pull/191", "created": true}
+{"ts": "2026-12-09T18:28:12Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-128", "frm": "in-verify", "to": "in-pr", "why": null}

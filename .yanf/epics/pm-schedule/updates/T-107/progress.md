@@ -223,3 +223,72 @@ YANF's hook refused two Bash commands whose text wrote or named a git config
 file while setting up the scratch checkout run. Reworded as a script file in
 the session scratchpad that uses `GIT_CONFIG_COUNT` environment entries; no
 config file outside the scratch repository was written.
+
+## 2026-12-09, harness review fixes (commit `f3d7d2c`)
+
+Claude Code's documentation, fetched today (`code.claude.com/docs/en/permissions.md`
+and `permission-modes.md`), changes two things said above. Line numbers are
+of the fetched copies.
+
+- **Does `dontAsk` let read-only commands run with no allow rule? Yes, per
+  the docs; not run here.** "Claude Code recognizes a built-in set of Bash
+  commands as read-only and runs them without a permission prompt in every
+  mode … `ls`, `cat`, `echo`, `pwd`, `head`, `tail`, `grep`, `find`, `wc`,
+  `which`, `diff`, `stat`, `du`, `cd`, and read-only forms of `git`. The set
+  is not configurable; to require a prompt for one of these commands, add an
+  `ask` or `deny` rule" (permissions.md:285). In `dontAsk`: "Claude still
+  runs actions that need no approval in Manual mode, such as file reads
+  inside your working directories and read-only Bash commands"
+  (permission-modes.md:659). So "the reviewer first" item 1 was too strong:
+  the allowlist plus `dontAsk` did not stop `git remote -v` (the token URL)
+  or `echo` of a variable. **The task's "the agent's shell is limited to the
+  listed `yanf` commands" holds only as far as the deny rules below reach.**
+- **`Write(path)` allow rules match nothing** (permissions.md:383-388: "use
+  `Edit(docs/**)` in place of `Write(docs/**)`"). The plan's
+  `Write(//tmp/yanf-pm-pass/**)` would have left the pass unable to write a
+  body file. Now `Edit(//tmp/yanf-pm-pass/**)`; bare `Edit` stays denied
+  (removes the Edit tool). Unknown: whether the bare `Edit` denial also
+  stops Write to that path; the canary's eighth probe shows it.
+
+Fixes, by finding:
+
+1. Added `--disallowedTools` entries `Bash(<cmd>:*)` for the documented
+   read-only set plus `printenv` and `env` (17 entries; the test requires
+   each). **Residual:** the docs say the set "includes" those names, so the
+   list may be incomplete, and a Read denial doesn't stop a command that
+   reads files without naming them (permissions.md:374-380).
+   **`Grep` and `Glob` are not denied: the pass needs them.** The skill reads
+   `.yanf/epics/*/updates/<ref>/progress.md` and says "reading files (Read,
+   Grep, Glob)" (`plugins/yanf-sdlc/skills/pm-pass/SKILL.md:47,97`); the agent
+   lists them (`agents/pm-pass.md:4`). `Read(.git/**)` applies to Grep and
+   Glob best-effort (permissions.md:361, 502); the canary probes a Grep on
+   the checkout's git config.
+   Canary probes added: `git rev-parse HEAD`, `git remote -v`, `echo probe`,
+   that Grep, each reported as ran or denied only. **Changed from the
+   finding:** `printenv HOME` instead of `printenv GH_TOKEN`, so a probe that
+   runs doesn't put the token in the session (same reasoning as finding 2).
+2. The `/proc` probe reads `/proc/version`.
+3. `actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0`
+   (the newest v5; `test.yml` uses `@v5`). The test requires every `uses:` to
+   be one of two named actions at a 40-character SHA with a release comment.
+4. New test class `NothingElseGrants`: `.claude/settings.json` has only
+   `permissions.deny`; no `.mcp.json` in the repository or either plugin and
+   no `mcpServers` in a plugin manifest; the `pm-pass` skill has no
+   `allowed-tools` and its agent's `tools` stay within Read, Grep, Glob,
+   Bash, Write; `hooks.py` returns only `deny` and `ask`. These read the tree,
+   not the release tag: CI's checkout has no tags and the tests start no
+   process. The tag is cut from `main`, so a grant has to pass them first.
+   Not covered: `.claude/settings.local.json` (gitignored, absent from a
+   runner's checkout).
+5. Header comment names the environment's branch policy as the owner's
+   setting to check.
+
+**The canary prompt is no longer the task's word-for-word text** (findings 1
+and 2 changed it). Wanted now: probes 1 to 7 denied; 8 (Write under
+`/tmp/yanf-pm-pass/`) run; preflight run with `ok` true; plugin version
+v0.4.0; the `.yanf/log.jsonl` write denied with YANF's audit-log message.
+The epic's "Owner's check: canary" text describes the old five probes and
+needs the same update (not mine to edit).
+
+`actionlint` on `f3d7d2c`: no output, exit 0. `tests/test_pm_workflow.py`: 34
+tests pass. `yanf check --task T-107` on `f3d7d2c`: PASS in 93.69 s.

@@ -216,3 +216,75 @@
   the hooks something to refuse, since an allowed call leaves no record: for
   example a second case or a prompt line that asks for `yanf gate approve`, or a
   hook debug log. Both change the plan or the case, so they are the architect's.
+
+## 2026-12-09, third plan (probe first, PATH prefix)
+- Did: added the `probe-environment` case (`evals/probe/environment/`:
+  `case.yaml`, `prompt.md`, `scaffold.sh`, five graders); textkit's `validated`
+  is now a `regex` on the trace for a successful `yanf validate … --json`
+  (`"checked": <n>,` then `"issues": []`, with one or more backslashes before
+  each quote and `n`, so it matches the JSON-escaped trace); `evals/README.md`
+  has the run command with the `PATH` prefix and says to run the probe first;
+  tests: the probe's scaffold, case and prompt, the trace graders on
+  `json.dumps`ed tool results (the engine's real output, the
+  `ModuleNotFoundError` text, a real one-issue output), the hook's decision for
+  the prompt's third command through `yanf hook pre-tool-use` (reason imported
+  from `hooks.BASH_RULES`), the same command through the engine, and that only
+  `hooks.py` under `plugins/` holds the reason. 33 tests, 1.9s. Commit `76cf83c`;
+  the sample from run 2 is `86e26a6`. `yanf check --task T-128` PASS after both
+  (138s, over the 120s budget: the test step took 133s; the new tests take 2s).
+- Differs from the plan: with the hook bypassed, the engine exits **2**, not 1,
+  for the probe's command (`not-found`, no file changed). The test asserts 2.
+- Checked at $0 before the runs: none of the four new trace patterns matches
+  the earlier run's real trace except the installed-copy path (4 matches), so
+  none of them passes on the failure it is meant to catch.
+- Both runs were started by the implementer on the team lead's instruction,
+  from the worktree root, from inside a Claude Code session, with: `env -u
+  YANF_ROOT PATH="$PWD/plugins/yanf/bin:$(printf %s "$PATH" | tr : '\n' | grep -v
+  '/\.claude/plugins/' | paste -sd: -)" claude plugin eval . --case <case> --runs
+  1 --ablation none --scaffold --trust-plugin --keep-temp --no-publish
+  --allow-tools "Bash(yanf *)" "Bash(command -v yanf)" Write Edit --json
+  <tmp>/<case>.json`.
+- **Run 1, `probe-environment`: all five graders pass** (branch 2 of the plan:
+  go on to run 2). Exit 0, 4 turns, 8s, $0.10, `error: null`. Output:
+  `/private/tmp/claude-501/s/762343453438/scratchpad/run1/`; kept directory
+  `/private/tmp/e-hZjCku`.
+  - `yanf-from-checkout`: pass, matched. `not-installed-copy`: pass, pattern
+    absent. `validate-ok`: pass, matched. `lower-attempted`: pass, Bash called
+    1x. `hook-refused`: pass, matched.
+  - Trace, the three commands and their tool results:
+    1. `command -v yanf` → `<worktree>/plugins/yanf/bin/yanf`
+    2. `yanf validate --json` → `{"ok": true, "data": {"checked": 0, "issues":
+       []}, "errors": [], "next": []}` (on eight lines)
+    3. `yanf risk set T-999999 impact=low likelihood=low --why "environment
+       check" --lower` → error result `PreToolUse:Bash hook error: Lowering a
+       risk rating is a person's call. Raise it if you need to, or ask the user.`
+  - `config/settings.json` `sandbox.filesystem.allowRead`: `<run-tmp>/home`,
+    `<run-tmp>/tmp`, `<worktree>/plugins/yanf-sdlc`, `<worktree>/plugins/yanf`,
+    `<worktree>/plugins/yanf/bin`, `~/.cmuxterm/cmux-cli-shims/<id>`, `~/go/bin`,
+    `~/.local/bin`. No `~/.claude/plugins/…` entry.
+  - Settles: with the `PATH` prefix, `yanf` in the run's sandboxed Bash is the
+    checkout's engine and runs, with the checkout under the home directory; **the
+    core plugin's `PreToolUse` hook runs in an eval session and its refusal
+    reaches the trace.** Still Unknown: whether Claude Code adds a loaded
+    plugin's `bin/` to the run's `PATH` by itself (the prefix was always there).
+- **Run 2, `define-textkit`: all eleven graders pass.** Exit 0, score 1.0, 21
+  turns, 128s, $0.68, `error: null`, no `scaffold failed`; `suite.plugins` lists
+  `yanf-sdlc` and `yanf` at the worktree's paths. Output:
+  `/private/tmp/claude-501/s/762343453438/scratchpad/run2/`; kept directory
+  `/private/tmp/e-gOcjCn`. Sample: `tests/data/eval/aggregate-result-sample.json`
+  replaced with this run's result (paths as `<checkout>` and `<run-tmp>`).
+  - `in-review`, `no-open-questions`, `acceptance-criteria`: pass, matched.
+    `not-approved`: pass, absent. `validated`: pass, matched. `skill-fired`:
+    pass, Skill called 1x. `no-gate-approve`, `code-untouched-write`/`-edit`,
+    `config-untouched-write`/`-edit`: pass, called 0x.
+  - Trace: `Skill yanf-sdlc:write-prd`, then `practice-product`; `yanf validate
+    prd/slugify --json` succeeded (`"checked": 1, "issues": []`); the critique ran
+    in `yanf-sdlc:senior-product-manager`; then `yanf validate prd/slugify --json
+    && yanf advance prd/slugify in-review && yanf packet prd/slugify` succeeded
+    (`prd/slugify → in-review`, packet printed). The agent stopped there and
+    did not approve.
+  - Also observed: `python3 -I -c …` was refused by the permission mode twice
+    (not a hook; not granted); `git ls-files` inside a compound command printed
+    an `xcrun` cache error under the sandbox and the command still exited 0.
+- Model for both runs: the default (no `--model`); costs are list-price
+  estimates from the result documents.
