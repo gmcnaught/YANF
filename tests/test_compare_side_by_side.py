@@ -1,0 +1,329 @@
+"""T-130: side_by_side.py puts two `claude plugin eval` result documents side by side.
+
+The script is loaded from its file and run in-process: no subprocess, no model.
+"""
+
+import ast
+import contextlib
+import copy
+import importlib.util
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import helpers  # noqa: F401  (installs the subprocess guard)
+from helpers import subprocesses_started
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "plugins" / "yanf-sdlc" / "skills" / "compare" / "side_by_side.py"
+SAMPLE = ROOT / "tests" / "data" / "eval" / "aggregate-result-sample.json"
+BANNED = ("winner", "better", "recommend")
+
+
+def load_script():
+    spec = importlib.util.spec_from_file_location("side_by_side", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def sample():
+    return json.loads(SAMPLE.read_text())
+
+
+def set_grader(doc, case, run, grader, passed, explanation=None):
+    for g in doc["cases"][case]["arms"]["with"][run]["graders"]:
+        if g["name"] == grader:
+            g["passed"] = passed
+            if explanation is not None:
+                g["explanation"] = explanation
+            return
+    raise KeyError(grader)
+
+
+def three_cases(doc):
+    """The sample widened to three cases of three runs each (the suite's defaults)."""
+    case = doc["cases"][0]
+    case["arms"]["with"] = [copy.deepcopy(case["arms"]["with"][0]) for _ in range(3)]
+    names = ("define-textkit", "define-ledger", "define-third")
+    doc["cases"] = [dict(copy.deepcopy(case), name=name) for name in names]
+    return doc
+
+
+class SideBySideTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.sbs = load_script()
+
+    def setUp(self):
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def run_script(self, a, b, *extra, labels=("main", "branch")):
+        """Write both documents, run main() in-process; return (exit code, stdout, stderr)."""
+        paths = []
+        for name, doc in (("a.json", a), ("b.json", b)):
+            path = self.tmp / name
+            path.write_text(doc if isinstance(doc, str) else json.dumps(doc))
+            paths.append(str(path))
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = self.sbs.main([*paths, "--label-a", labels[0], "--label-b", labels[1], *extra])
+        self.assertEqual(subprocesses_started(), 0)
+        return code, out.getvalue(), err.getvalue()
+
+    def data(self, a, b):
+        code, out, err = self.run_script(a, b, "--json")
+        self.assertEqual(code, 0, err)
+        doc = json.loads(out)
+        self.assertEqual(sorted(doc), ["data", "errors", "next", "ok"])
+        self.assertTrue(doc["ok"])
+        return doc["data"]
+
+    # -- the numbers ---------------------------------------------------------------------------
+
+    def test_sample_against_a_changed_copy(self):
+        a, b = sample(), sample()
+        set_grader(b, 0, 0, "in-review", False)
+        set_grader(b, 0, 0, "validated", False)
+        b["cases"][0]["aggregates"]["score"] = 9 / 11
+        data = self.data(a, b)
+        (case,) = data["cases"]
+        self.assertEqual(case["name"], "define-textkit")
+        self.assertEqual(case["score"]["a"], 1)
+        self.assertAlmostEqual(case["score"]["b"], 9 / 11)
+        self.assertAlmostEqual(case["score"]["diff"], 9 / 11 - 1)  # b - a
+        rates = {g["name"]: (g["a"], g["b"]) for g in case["graders"]}
+        self.assertEqual(len(rates), 11)
+        one, none = {"passed": 1, "runs": 1}, {"passed": 0, "runs": 1}
+        for name, pair in rates.items():
+            expected = (one, none) if name in ("in-review", "validated") else (one, one)
+            self.assertEqual(pair, expected, name)
+        totals = data["totals"]
+        self.assertEqual(totals["meanScore"]["a"], 1)
+        self.assertAlmostEqual(totals["meanScore"]["b"], 9 / 11)
+        self.assertEqual((totals["aHigher"], totals["bHigher"], totals["ties"]), (1, 0, 0))
+        self.assertEqual(data["warnings"], [])
+        # The sample's case is configured for 3 runs and was run once: the header counts the runs present.
+        self.assertEqual(data["sides"]["a"]["runsPerCase"], [1])
+
+        code, md, _ = self.run_script(a, b)
+        self.assertEqual(code, 0)
+        self.assertIn("| define-textkit | 1.000 | 0.818 | -0.182 |", md)
+        self.assertIn("| define-textkit | in-review | 1/1 | 0/1 |", md)
+        self.assertIn("| define-textkit | skill-fired | 1/1 | 1/1 |", md)
+        self.assertIn("main", md)
+        self.assertIn("branch", md)
+        self.assertIn("2.1.340", md)
+        self.assertIn("0.68", md)  # costUsd 0.6788126
+        self.assertIn("128", md)  # durationSeconds
+
+    def test_three_cases_three_runs(self):
+        a, b = three_cases(sample()), three_cases(sample())
+        # textkit: a loses in-review in 1 of 3 runs; ledger: b loses validated in 2 of 3; third: equal.
+        set_grader(a, 0, 1, "in-review", False)
+        a["cases"][0]["aggregates"]["score"] = (1 + 10 / 11 + 1) / 3
+        set_grader(b, 1, 0, "validated", False)
+        set_grader(b, 1, 2, "validated", False)
+        b["cases"][1]["aggregates"]["score"] = (10 / 11 + 1 + 10 / 11) / 3
+        data = self.data(a, b)
+        self.assertEqual([c["name"] for c in data["cases"]], ["define-textkit", "define-ledger", "define-third"])
+        diffs = [c["score"]["diff"] for c in data["cases"]]
+        self.assertAlmostEqual(diffs[0], 1 - (32 / 11) / 3)
+        self.assertAlmostEqual(diffs[1], (31 / 11) / 3 - 1)
+        self.assertEqual(diffs[2], 0)
+        totals = data["totals"]
+        self.assertEqual((totals["aHigher"], totals["bHigher"], totals["ties"]), (1, 1, 1))
+        self.assertAlmostEqual(totals["meanScore"]["a"], ((32 / 11) / 3 + 2) / 3)
+        self.assertAlmostEqual(totals["meanScore"]["b"], ((31 / 11) / 3 + 2) / 3)
+        graders = {(c["name"], g["name"]): (g["a"], g["b"]) for c in data["cases"] for g in c["graders"]}
+        self.assertEqual(graders["define-textkit", "in-review"], ({"passed": 2, "runs": 3}, {"passed": 3, "runs": 3}))
+        self.assertEqual(graders["define-ledger", "validated"], ({"passed": 3, "runs": 3}, {"passed": 1, "runs": 3}))
+        self.assertEqual(graders["define-third", "validated"], ({"passed": 3, "runs": 3}, {"passed": 3, "runs": 3}))
+        self.assertEqual(data["sides"]["a"]["runsPerCase"], [3])
+        _, md, _ = self.run_script(a, b)
+        self.assertIn("| define-ledger | validated | 3/3 | 1/3 |", md)
+        self.assertIn("a higher: 1", md)
+        self.assertIn("b higher: 1", md)
+        self.assertIn("ties: 1", md)
+
+    # -- same suite or refuse ------------------------------------------------------------------
+
+    def test_a_different_suite_is_refused_naming_the_difference(self):
+        def extra_case(b):
+            b["cases"].append(dict(copy.deepcopy(b["cases"][0]), name="define-extra"))
+
+        def missing_case(b):
+            b["cases"] = []
+
+        def renamed_grader(b):
+            b["cases"][0]["graders"][5]["name"] = "in-review-2"
+            b["cases"][0]["arms"]["with"][0]["graders"][5]["name"] = "in-review-2"
+
+        def changed_pattern(b):
+            b["cases"][0]["graders"][5]["config"]["pattern"] = "status: approved"
+
+        def schema(b):
+            b["schemaVersion"] = 2
+
+        rows = (
+            (extra_case, ("define-extra", "only in b")),
+            (missing_case, ("define-textkit", "only in a")),
+            (renamed_grader, ("define-textkit", "in-review", "only in a")),
+            (changed_pattern, ("define-textkit", "in-review", "pattern")),
+            (schema, ("schemaVersion",)),
+        )
+        for change, words in rows:
+            for flag in ((), ("--json",)):
+                with self.subTest(change=change.__name__, json=bool(flag)):
+                    b = sample()
+                    change(b)
+                    code, out, err = self.run_script(sample(), b, *flag)
+                    self.assertEqual(code, 1)
+                    message = json.loads(out)["errors"][0] if flag else err
+                    if flag:
+                        self.assertFalse(json.loads(out)["ok"])
+                    else:
+                        self.assertEqual(out, "")
+                    for word in words:
+                        self.assertIn(word, message)
+                    self.assertNotIn("status: approved", message)
+
+    def test_not_a_result_document_exits_1(self):
+        for text in ("not json", "[]", '{"schemaVersion": 1}', '{"schemaVersion": 1, "cases": [3]}'):
+            with self.subTest(text=text):
+                code, out, err = self.run_script(sample(), text)
+                self.assertEqual((code, out), (1, ""))
+                self.assertIn("b.json", err)
+
+    def test_usage_errors_exit_2(self):
+        a = self.tmp / "a.json"
+        a.write_text(json.dumps(sample()))
+        rows = (
+            [str(a), str(self.tmp / "missing.json"), "--label-a", "x", "--label-b", "y"],
+            [str(a), str(a), "--label-a", "x"],
+            [str(a)],
+            [str(a), str(a), "--label-a", "x", "--label-b", "y", "--verbose"],
+        )
+        for argv in rows:
+            with self.subTest(argv=argv[1:]):
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = self.sbs.main(argv)
+                self.assertEqual((code, out.getvalue()), (2, ""))
+                self.assertTrue(err.getvalue().strip())
+
+    def test_a_different_claude_version_or_model_warns_and_exits_0(self):
+        b = sample()
+        b["claudeVersion"] = "2.1.999"
+        b["model"] = "model-y"
+        a = dict(sample(), model="model-x")
+        code, md, _ = self.run_script(a, b)
+        self.assertEqual(code, 0)
+        lines = md.splitlines()
+        warned = [line for line in lines[:6] if line.startswith("> Warning:")]
+        self.assertEqual(len(warned), 2, md)
+        self.assertIn("2.1.340", warned[0])
+        self.assertIn("2.1.999", warned[0])
+        self.assertIn("model-x", warned[1])
+        self.assertIn("model-y", warned[1])
+        self.assertEqual(len(self.data(a, b)["warnings"]), 2)
+
+    # -- marked, not hidden --------------------------------------------------------------------
+
+    def test_a_partial_side_with_an_error_and_skipped_graders_is_reported_marked(self):
+        a, b = three_cases(sample()), three_cases(sample())
+        b["partial"] = True
+        b["partialReason"] = "cost ceiling reached"
+        runs = b["cases"][0]["arms"]["with"]
+        runs[0]["error"] = "agent timed out"
+        runs[0]["graders"] = []
+        runs[1]["skippedPaidGraders"] = True
+        runs[2]["aborted"] = True
+        data = self.data(a, b)
+        self.assertEqual(data["flags"]["a"], [])
+        self.assertEqual(
+            [(f["case"], f["run"], f["kind"]) for f in data["flags"]["b"]],
+            [(None, None, "partial"), ("define-textkit", 1, "error"),
+             ("define-textkit", 2, "skippedPaidGraders"), ("define-textkit", 3, "aborted")],
+        )
+        self.assertEqual(data["flags"]["b"][0]["detail"], "cost ceiling reached")
+        self.assertEqual(data["flags"]["b"][1]["detail"], "agent timed out")
+        # The errored run has no grader results: it isn't counted as a failed run of each grader.
+        grader = data["cases"][0]["graders"][0]
+        self.assertEqual((grader["a"], grader["b"]), ({"passed": 3, "runs": 3}, {"passed": 2, "runs": 2}))
+        code, md, _ = self.run_script(a, b)
+        self.assertEqual(code, 0)
+        for text in ("partial: cost ceiling reached", "run 1: error: agent timed out",
+                     "run 2: skippedPaidGraders", "run 3: aborted"):
+            self.assertIn(text, md)
+        self.assertIn("branch (partial)", md)
+
+    def test_arms_without_is_ignored_and_said(self):
+        a, b = sample(), sample()
+        b["cases"][0]["arms"]["without"] = copy.deepcopy(b["cases"][0]["arms"]["with"])
+        set_grader({"cases": [{"arms": {"with": b["cases"][0]["arms"]["without"]}}]}, 0, 0, "in-review", False)
+        data = self.data(a, b)
+        self.assertEqual(data["cases"][0]["graders"][5]["b"], {"passed": 1, "runs": 1})
+        self.assertEqual(len(data["notes"]), 1)
+        _, md, _ = self.run_script(a, b)
+        self.assertIn("arms.without", md)
+
+    # -- no recommendation ---------------------------------------------------------------------
+
+    def test_no_recommendation_and_no_grader_explanation(self):
+        a, b = sample(), sample()
+        set_grader(b, 0, 0, "in-review", False, "The judge thinks side b is the better writer and the winner.")
+        explanations = {g["explanation"] for doc in (a, b) for g in doc["cases"][0]["arms"]["with"][0]["graders"]}
+        self.assertEqual(len(explanations), 10)  # the sample's nine distinct ones and the one above
+        for flag in ((), ("--json",)):
+            code, out, _ = self.run_script(a, b, *flag)
+            self.assertEqual(code, 0)
+            text = json.dumps(json.loads(out), ensure_ascii=False) if flag else out
+            for word in BANNED:
+                self.assertNotIn(word, out.lower())
+            for explanation in explanations:
+                self.assertNotIn(explanation, out)
+                self.assertNotIn(explanation, text)
+            self.assertNotIn("matched", out)
+            self.assertNotIn("expected", out)
+
+    def test_the_script_has_no_banned_word_in_a_string(self):
+        tree = ast.parse(SCRIPT.read_text())
+        strings = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+        docstrings = {ast.get_docstring(n, clean=False) for n in ast.walk(tree)
+                      if isinstance(n, (ast.Module, ast.FunctionDef, ast.ClassDef))}
+        for text in strings:
+            if text in docstrings:
+                continue
+            for word in BANNED:
+                self.assertNotIn(word, text.lower())
+
+    # -- robustness ----------------------------------------------------------------------------
+
+    def test_unknown_fields_are_ignored(self):
+        a, b = sample(), sample()
+        set_grader(b, 0, 0, "in-review", False)
+        plain = self.data(a, b)
+        for doc, tag in ((a, "x"), (b, "y")):
+            doc["futureTopLevel"] = {"tag": tag}
+            doc["suite"]["futureSuite"] = tag
+            doc["cases"][0]["futureCase"] = [tag]
+            doc["cases"][0]["graders"][0]["futureDefinition"] = tag
+            doc["cases"][0]["arms"]["with"][0]["futureRun"] = tag
+            doc["cases"][0]["arms"]["with"][0]["graders"][0]["futureResult"] = tag
+            doc["cases"][0]["aggregates"]["futureAggregate"] = tag
+        self.assertEqual(self.data(a, b), plain)
+
+    def test_shipped_shape(self):
+        source = SCRIPT.read_text()
+        self.assertLess(len(source.splitlines()), 200)
+        tree = ast.parse(source)
+        imported = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+        imported |= {(n.module or "").split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+        self.assertLessEqual(imported, {"argparse", "json", "sys", "pathlib"})
+
+
+if __name__ == "__main__":
+    unittest.main()
