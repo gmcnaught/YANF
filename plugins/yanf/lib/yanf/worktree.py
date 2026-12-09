@@ -144,7 +144,8 @@ def branch_files(config, task, base):
         raise
     if not valid_branch_name(base):
         raise YanfFail(f"{base!r} is not a valid base branch name", code="git")
-    spec = f"{base}...{sha}"
+    # The full ref, as create() checks it: a tag named like the base branch must not win.
+    spec = f"refs/heads/{base}...{sha}"
     try:
         # Bytes, not text: a file name need not be valid UTF-8.
         p = _git(config.root, "diff", "--name-only", "-z", "--no-renames", spec, "--", check=False, text=False)
