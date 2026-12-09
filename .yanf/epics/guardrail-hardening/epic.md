@@ -2,9 +2,9 @@
 name: guardrail-hardening
 title: "Guardrail hardening: forged approvals, hook bypasses, root resolution"
 prd: guardrail-hardening
-status: open
+status: in-progress
 created: 2026-12-08T22:57:18Z
-updated: 2026-12-08T22:57:18Z
+updated: 2026-12-08T23:47:37Z
 tracker_ref: "151"
 ---
 
