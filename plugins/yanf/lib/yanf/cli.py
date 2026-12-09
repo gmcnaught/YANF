@@ -33,9 +33,23 @@ from .validate import validate_artifact, validate_repo
 # helpers
 
 
-def _repo(args):
+def _config(args):
+    """The project's configuration, with the profile this command selects.
+
+    The one place the selection is read: `--profile`, else YANF_PROFILE; the flag wins, and
+    an empty value is the base composition. Config.load raises `unknown-profile` or
+    `bad-config` here, before any state is read or written. `yanf init` and `yanf hook`
+    don't come through here, so neither follows a selection.
+    """
     root = find_root(getattr(args, "root", None))
-    return Repo(Config.load(root))
+    profile = getattr(args, "profile", None)
+    if profile is None:
+        profile = os.environ.get("YANF_PROFILE")
+    return Config.load(root, profile=profile or None)
+
+
+def _repo(args):
+    return Repo(_config(args))
 
 
 def _rel(repo, p):
@@ -252,6 +266,8 @@ def cmd_status(args):
 def cmd_next(args):
     repo = _repo(args)
     acts = lifecycle.next_actions(repo)
+    if repo.config.profile:  # without a selection the key is absent and the output unchanged
+        acts = [{**a, "profile": repo.config.profile} for a in acts]
     if args.stage:
         acts = [a for a in acts if a["stage"] == args.stage]
     if args.limit:
@@ -354,7 +370,7 @@ def cmd_start(args):
 
 
 def cmd_components(args):
-    cfg = Config.load(find_root(getattr(args, "root", None)))
+    cfg = _config(args)
     rep = components_mod.report(cfg)
     errors = [i for i in rep["issues"] if i["severity"] == "error"]
 
@@ -550,7 +566,7 @@ def cmd_packet(args):
 
 
 def cmd_role(args):
-    cfg = Config.load(find_root(getattr(args, "root", None)))
+    cfg = _config(args)
     out = roles_mod.new(cfg, args.slot, args.description)
     return Result(
         data=out,
@@ -561,7 +577,7 @@ def cmd_role(args):
 
 
 def cmd_commit(args):
-    cfg = Config.load(find_root(getattr(args, "root", None)))
+    cfg = _config(args)
     res = statecommit.commit(cfg, if_auto=args.if_auto, dry_run=args.dry_run, trailers=args.trailer)
 
     def render(r):
@@ -868,6 +884,8 @@ def build_parser():
     common = Parser(add_help=False)
     common.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="print one JSON object")
     common.add_argument("--root", default=argparse.SUPPRESS, help="project directory (default: search upward)")
+    common.add_argument("--profile", default=argparse.SUPPRESS, metavar="NAME",
+                        help="run under [profile.NAME] from yanf.toml (default: YANF_PROFILE; empty: none)")
 
     p = Parser(prog="yanf", parents=[common], description="YANF engine")
     p.add_argument("--version", action="version", version=f"yanf {__version__}")

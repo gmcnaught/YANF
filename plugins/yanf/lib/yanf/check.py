@@ -11,6 +11,7 @@ short failure summaries an agent can act on.
 """
 
 import json
+import os
 import re
 import subprocess
 import time
@@ -71,8 +72,10 @@ def run(config, suite="default", only=None, cwd=None, timeout=None):
 
 def _run_one(name, cmd, cwd, limit):
     start = time.monotonic()
+    # A check never depends on the caller's profile: YANF_PROFILE is not passed on.
+    env = {k: v for k, v in os.environ.items() if k != "YANF_PROFILE"}
     try:
-        p = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True, timeout=limit)
+        p = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True, timeout=limit, env=env)
         rc, out, timed_out = p.returncode, (p.stdout or "") + (p.stderr or ""), False
     except subprocess.TimeoutExpired as e:
         rc, timed_out = None, True
