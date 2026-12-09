@@ -20,7 +20,7 @@ import os
 from . import log
 from . import risk as risk_mod
 from .errors import YanfFail
-from .util import actor, now_iso
+from .util import actor, as_list, now_iso
 from .validate import validate_artifact
 
 
@@ -89,6 +89,7 @@ def approve(repo, ref, as_=None, via="terminal", quote=None):
                            code="needs-quote", ref=art.ref)
     who = as_ or actor()
     when = now_iso()
+    covers = {}  # a task's plan approval fills it; a PRD's event stays as it was
     prefix = "plan_" if art.type == "task" else ""
     if art.type == "prd":
         if art.status != "in-review":
@@ -112,6 +113,12 @@ def approve(repo, ref, as_=None, via="terminal", quote=None):
                            f"{art.ref} is '{art.status}'", code="too-late", ref=art.ref)
         art.meta["plan_approved_by"] = who
         art.meta["plan_approved_at"] = when
+        # What this approval covers (prd/variants-contracts R7): the tier and the declared
+        # contract changes at this moment, replacing what an earlier approval recorded. The
+        # log event below carries the same two values. Nothing reads them yet.
+        covers = {"tier": tier, "contracts": list(as_list(art.meta.get("changes_contracts")))}
+        art.meta["plan_approved_tier"] = covers["tier"]
+        art.meta["plan_approved_contracts"] = list(covers["contracts"])
         art.meta["updated"] = when
     else:
         raise YanfFail(f"{art.type} artifacts have no gate", code="no-gate", ref=art.ref)
@@ -125,5 +132,5 @@ def approve(repo, ref, as_=None, via="terminal", quote=None):
     art.save()
     repo.invalidate()
     extra = {"via": "chat", "quote": quote.strip()} if via == "chat" else {}
-    log.record(repo.config, "gate-approve", ref=art.ref, by=who, **extra)
+    log.record(repo.config, "gate-approve", ref=art.ref, by=who, **extra, **covers)
     return check(repo, art.ref)
