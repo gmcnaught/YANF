@@ -2,9 +2,9 @@
 name: managed-guardrails
 title: "Guardrails on shared, managed tools"
 prd: guardrail-hardening
-status: open
+status: in-progress
 created: 2026-12-09T02:25:35Z
-updated: 2026-12-09T02:25:35Z
+updated: 2026-12-09T02:34:49Z
 tracker_ref: "165"
 ---
 
