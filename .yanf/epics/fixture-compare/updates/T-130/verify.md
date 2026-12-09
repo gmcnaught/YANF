@@ -1,29 +1,31 @@
 ---
 task: T-130
 result: FAIL
-created: 2026-12-09T19:31:51Z
+created: 2026-12-09T19:52:45Z
 reviewer: Grant McNaught
 check_evidence: .yanf/epics/fixture-compare/updates/T-130/check.json
 checks_passed: true
 unchecked: false
-commit: c46297ce4fc15f760a1e681ab4d4fd9d4e3602f188142f70783b9af1111d88aa
+commit: 6d282f548a4da05548b52a01dbba5dd1687a9ea15e694d4f9e4c055b6dbb6133
 ---
 
 # Verify T-130: FAIL
 
 ## Summary
-Acceptance criteria 1-7 are proven by the 12 in-process tests (rerun at c46297c: OK) and by check.json (PASS at c46297c, clean tree). Deltas are b - a, and a lower b counts as 'a higher' (probe: b 0.5 vs a 1 gives diff -0.5, aHigher 1). No subprocess, no model, no file writes. FAIL on one medium finding: a document that is valid JSON but has the wrong types gives an uncaught traceback, not a named exit-1 refusal, and with --json stdout is empty.
+Third verify at 6d282f5: check.json PASS (clean tree, 89s); 23 in-process tests pass; script 227 lines (limit 260); scope is the two files. All five second-verify findings fixed with a test each. 75 hostile-input probes, each with and without --json (wrong types at every level SHAPE covers, null vs missing at every level, NaN/Infinity/1e999/1e200, a 5000-digit int, 100k-deep and 990-deep nesting, non-object top level, bad UTF-8, BOM, missing file, --json=1). All exit 1 or 2 with a named reason and strict JSON, except one: a JSON string escape for a lone surrogate (\ud800) in a case name, run error or claudeVersion gives a UnicodeEncodeError traceback in Markdown mode. AC1-AC7 are proven by named tests (sample_against_a_changed_copy, different_suite_is_refused, partial_side...reported_marked, no_recommendation, unknown_fields_are_ignored, the subprocess assertion, check.json). No qa suite in [feedback].
 
 ## Findings
-- [medium] [correctness] plugins/yanf-sdlc/skills/compare/side_by_side.py:42,46,99,105,135,189 — valid JSON with wrong types gives an uncaught traceback instead of a named exit-1 refusal. Probes: arms=[1] or aggregates=[1] (AttributeError), graders=5 or a run's graders=5 (TypeError), a grader name that is a list (unhashable TypeError), costUsd='abc' (ValueError in render, Markdown only). With --json, stdout is empty, so the T-134 skill gets no {ok,errors}. Fix: run compare and render inside the try and turn TypeError/AttributeError/ValueError into a Refuse that names the file, or add type guards. Add one test row per shape.
-- [low] [correctness] side_by_side.py:106,121-129 — a NaN or Infinity score (Python's json accepts them) is counted in none of aHigher/bHigher/ties/notCompared, and --json prints a bare NaN token, which is invalid JSON. Fix: math.isfinite in score().
-- [low] [correctness] side_by_side.py:51,118 — duplicate case names are accepted. Each of a's duplicates is compared with b's last case of that name. Fix: refuse a duplicate in load().
-- [low] [contract] side_by_side.py:182-186 — with --json, exit 2 (missing file, bad arguments) prints text on stderr and nothing on stdout, while exit 1 prints {ok:false}. State this in the docstring or emit JSON for both.
-- [low] [correctness] side_by_side.py:126-127 — when one side's case score is missing, the two means are taken over different sets of cases. notCompared is printed, but the means aren't marked.
+- [medium] [correctness] plugins/yanf-sdlc/skills/compare/side_by_side.py:222 — a lone-surrogate escape (\ud800 or \udfff) in any printed string (case name, run error, claudeVersion, grader name) is valid JSON to json.loads, but print(render(data)) raises UnicodeEncodeError: a traceback, exit 1, no named reason. --json is unaffected (ensure_ascii). Plausible: Claude Code is JavaScript, and JSON.stringify writes a surrogate pair split by truncation as exactly these escapes. Fix: refuse such strings in load() naming the field (exit 1), or print with errors=backslashreplace; add a test row.
+- [low] [correctness] side_by_side.py:132 — duplicate grader names within one run's results are accepted; pass_rate counts the run as passed if any copy passed, so a contradicting pair reads 1/1. Unlikely now that duplicate names in a case are refused; refuse or count it as not passed.
+- [low] [correctness] side_by_side.py:79 — a case grader with no name is accepted; its row is named None (two unnamed graders are refused as duplicates). Require the name in check().
+- [low] [correctness] side_by_side.py:113,119 — partial is read by truthiness, so partial: "false" marks the side partial. Conservative; add partial to SHAPE as a bool.
+- [low] [contract] side_by_side.py:203 — --help --json prints argparse help text, not JSON (exit 0).
+- [low] [docs] progress.md open item — the identical-NaN-in-config case does not read as differs: json.loads returns one shared NaN object, so dict equality matches by identity (probe exit 0). The open item can be closed.
 
 ## Review Guide
 
-- side_by_side.py:20 DEFINITION and :21 MODELS: suite identity is type/weight/config per grader (all keys of the sample's definitions). Model and judge model are looked up as model/judgeModel and the T-128 sample records neither, so a model difference between the sides is not detected until a real file shows where eval records them (Unknown).
-- side_by_side.py:97-101 pass_rate: the denominator is runs with a scored result for that grader, so an errored run with no grader results drops out of the denominator and is listed under 'Incomplete or failed runs' rather than counted as a failure. Decide whether that is the reading you want.
-- side_by_side.py:76 runsPerCase counts the runs present in the file, not cases[].runsPerCase (the sample says 3 and holds 1).
-- Open from progress.md: a partial side that is missing a case is refused by the same-suite rule rather than reported as partial. The task doesn't say which rule wins; T-134's skill will hit this when a cost ceiling cuts a run.
+- side_by_side.py:201-223 main: where to reject or escape lone surrogates; choose between refusing at load (names the field) and backslashreplace on stdout (reports the text altered).
+- side_by_side.py:94-100 same_suite: null and missing are now different definitions (decided at the second verify); confirm that holds for files from different Claude Code versions.
+- side_by_side.py:130-134 pass_rate: the denominator is all runs; no result or scored: false counts as not passed. scored: false is still unobserved in any sample.
+- side_by_side.py:22 MODELS: model and judgeModel are looked up by guessed names; a model difference isn't detected until a real file shows the field.
+- side_by_side.py:86-87: a partial side missing a case is refused as a different suite, not reported as partial; T-134 will hit this when a cost ceiling cuts a run.

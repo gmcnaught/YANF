@@ -1480,3 +1480,11 @@
 {"ts": "2026-12-09T19:32:01Z", "actor": "Grant McNaught", "event": "review", "ref": "T-131", "result": "PASS"}
 {"ts": "2026-12-09T19:32:39Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-131", "pr": "https://github.com/gmcnaught/YANF/pull/204", "created": true}
 {"ts": "2026-12-09T19:32:40Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-131", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-09T19:38:36Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-130", "frm": "in-progress", "to": "blocked", "why": "All 5 verify findings are fixed and tested in d008163 (17 of 18 tests pass), but the script is now 220 lines and the task says under 200 (test_shipped_shape). Needs a decision: A raise the limit to about 230 in the task and test; B refuse wrong types naming only the file, not the field; C one blank line between functions. Details in progress.md."}
+{"ts": "2026-12-09T19:38:49Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-130", "frm": "blocked", "to": "in-progress", "why": "Limit raised to 260 lines by the conductor; finish the strict pass-rate fix and the test limit"}
+{"ts": "2026-12-09T19:40:58Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-130", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-09T19:44:29Z", "actor": "Grant McNaught", "event": "review", "ref": "T-130", "result": "FAIL"}
+{"ts": "2026-12-09T19:44:29Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-130", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
+{"ts": "2026-12-09T19:47:47Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-130", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-09T19:52:45Z", "actor": "Grant McNaught", "event": "review", "ref": "T-130", "result": "FAIL"}
+{"ts": "2026-12-09T19:52:45Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-130", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
