@@ -92,8 +92,8 @@ Transitions are checked against the contract:
 | `yanf forge status <task>` | The task's pull request: `state`, `review_decision`, `ci`, `base` |
 | `yanf forge open <task>` | Push a verified task's verified commit to its branch, open its pull request against its stack base with the `yanf packet` body (or record the one already open), save `pr`, move it to `in-pr`. With native stacking on GitHub it puts the branch into a `gh stack` and submits it |
 | `yanf forge restack <task>` | After the task's pull request merged: move it to `done`, merge the new base into each dependent's branch (never a rebase), push them, retarget their pull requests. On GitHub, a dependent's branch that GitHub already rewrote is first set to `origin/<branch>` (`synced`), and a dependent whose pull request merged too is moved to `done`. The same with native stacking on GitHub; with native stacking on GitLab, `needs-person` |
-| `yanf report digest [--since <when>]` | Project facts since a time, from the local files and the audit log: what needs a person, what moved, what is stale, new intake, epic progress. No network call, nothing written. See [The digest](#the-digest-yanf-report-digest) |
-| `yanf report post --body-file <path> [--date YYYY-MM-DD]` | Store a written digest, one per day: a comment on the pinned "YANF digest" issue (`github`) or `.yanf/reports/<date>.md` (`markdown`). The text is checked for size and credentials before anything is sent. See [Posting the digest](#posting-the-digest-yanf-report-post) |
+| `yanf report digest [--since <when>] [--main]` | Project facts since a time, from the local files and the audit log: what needs a person, what moved, what is stale, new intake, epic progress. Nothing written, and no network call unless `--main` is given: then it also reads CI at the tip of the base branch from the code host (`main_health`). See [The digest](#the-digest-yanf-report-digest) |
+| `yanf report post --body-file <path> [--date YYYY-MM-DD]` | Store a written digest, one per day: a comment on the pinned "YANF digest" issue (`github`) or `.yanf/reports/<date>.md` (`markdown`). The text is checked for size and credentials before anything is sent. Takes no `--since` or `--main`. See [Posting the digest](#posting-the-digest-yanf-report-post) |
 | `yanf log [--limit N]` | Recent audit log entries |
 
 ## A lifecycle by hand
@@ -209,11 +209,15 @@ The way back from `not-verified` is to verify the tip:
 
 ## The digest (`yanf report digest`)
 
-`yanf report digest [--since <when>] [--json]` computes the facts a daily
-digest is written from. It reads the `.yanf/` files and `.yanf/log.jsonl`
-only: no model, no network call, no file written. It covers the log as
-checked out, so events not yet committed are seen only in the checkout that
-made them.
+`yanf report digest [--since <when>] [--main] [--json]` computes the facts a
+daily digest is written from. No model, no file written. Without `--main` it
+reads the `.yanf/` files and `.yanf/log.jsonl` only and makes no network
+call. With `--main` it also reads CI at the tip of the base branch from the
+code host; see [The base branch's CI](#the-base-branchs-ci---main). It covers
+the log as checked out, so events not yet committed are seen only in the
+checkout that made them.
+
+`--body-file` or `--date` with `digest` exits 2 (`usage`).
 
 `--since <when>` is where the window starts: an ISO time
 (`2026-01-31T09:00:00Z`, `2026-01-31T11:00:00+02:00`; without a zone it is
@@ -234,12 +238,13 @@ Data keys:
 | `stale` | In-progress tasks not updated for `[pm] stale_days` days (default 3), as `{ref, title, age_days}` |
 | `epics` | Each epic that was not already `done` before the window: `ref`, `status`, `done`, `total`, `percent` (an integer) and `done_since` (its tasks that moved to `done` in the window and still are). `total` counts every task of the epic except `discarded` and `archived` ones |
 | `intake_new` | Intake items with status `new`, as `{ref, title, kind, age_days}` |
-| `main_health` | `{"source": "not-implemented"}` until the watch stage exists |
-| `warnings` | Empty, or the warning below |
+| `main_health` | CI at the tip of the base branch. `{"source": "not-requested"}` without `--main`; with it, see [The base branch's CI](#the-base-branchs-ci---main) |
+| `warnings` | Empty, or one or both of the warnings below |
 
 Without `--json` the same facts are printed under the headings `NEEDS YOU`,
 `MOVED` (`moved_summary`, then unblocked tasks), `AT RISK (stale)`,
-`NEW INTAKE` and `EPICS`. A section with nothing in it prints `none`.
+`NEW INTAKE` and `EPICS`. A section with nothing in it prints `none`. With
+`--main` a sixth heading, `MAIN`, follows `EPICS`.
 
 `MOVED` prints one line per artifact, from `moved_summary`, not one per
 move (`<count>` is `1 move` or `<n> moves`):
@@ -257,6 +262,52 @@ command still exits 0, and `warnings` holds
 `skipped N unreadable line(s) in .yanf/log.jsonl` (printed as a `!` line in
 the text output). With no log file, `moved`, `moved_summary` and `unblocked` are empty and
 `log_last_event_at` is `null`.
+
+### The base branch's CI (`--main`)
+
+`--main` fills `main_health` from the code host named by `forge`, for the
+base branch (`[git] base` in `yanf.toml`, else the detected one). It only
+reads, and nothing gates on the answer. Without `--main` no host call is
+made and `main_health` is `{"source": "not-requested"}`.
+
+| `source` | Other keys | When |
+|---|---|---|
+| `not-requested` | none | `--main` wasn't given |
+| `github` | `branch`, `sha`, `ci`, `checks`, `truncated` | `forge = "github"` and both reads worked |
+| `unavailable` | `error` | the read failed; `error` is the failure's code |
+| `not-implemented` | none | `forge = "gitlab"`; no host call is made |
+
+With `source: "github"`:
+
+| Key | Value |
+|---|---|
+| `branch` | the base branch that was read |
+| `sha` | the commit at its tip (the full hash) |
+| `ci` | `success`, `failure`, `pending` or `none` (no check run and no commit status), as `yanf forge status` reports CI. A cancelled check counts as failed; a skipped or neutral one as passed |
+| `checks` | the failing checks, at most 20, each `{"name", "url"}`. `name` is cut at 200 characters, with control characters replaced by spaces; `url` is `null` unless it is a plain `http` or `https` URL. Both are text from the host: anyone who can write to the repository names a check |
+| `truncated` | `true` when the host has more than 100 commit statuses or more than 100 check runs for the commit. `ci` is then `failure` if a failing one was among those read and `pending` otherwise, never `success` |
+
+On GitHub it is two REST reads through `gh api`, each with `--jq` so only
+the fields above leave `gh`: `repos/{owner}/{repo}/commits/<branch>/status`,
+which names the commit, then `repos/{owner}/{repo}/commits/<sha>/check-runs`.
+It never runs `gh auth status` and makes no GraphQL call.
+
+A read that fails never fails the digest: the command still exits 0 with
+`ok: true`, `main_health` is `{"source": "unavailable", "error": "<code>"}`,
+and `warnings` gains `main_health unavailable: <code>`. The host's own
+message isn't included. The codes: `host-error` (a call failed, or a reply
+wasn't what was asked for), `auth`, `unreachable`, `rate-limited` (after
+waiting 2, 4 and 8 seconds), `no-cli` (`gh` isn't installed), `bad-branch`
+(the base branch isn't a usable branch name; no host call is made) and
+`bad-config` (an unknown `forge`).
+
+In the text output the `MAIN` section holds one of:
+
+| `source` | Lines |
+|---|---|
+| `github` | `<branch> <ci> at <first 12 of sha>`, then one line per failing check: its name, and its URL when it has one |
+| `unavailable` | `unavailable (<code>)`; the warning is also printed as a `!` line |
+| `not-implemented` | `not implemented for GitLab` |
 
 ## Trackers
 
@@ -489,7 +540,8 @@ path isn't shown), `no-cli`, `not-implemented` (`tracker = "jira"`).
 
 `yanf report post --body-file <path> [--date YYYY-MM-DD]` stores a digest a
 person or agent wrote, one per day. Posting again for the same date replaces
-that day's digest.
+that day's digest. `--since` or `--main` with `post` exits 2 (`usage`):
+they belong to `yanf report digest`.
 
 - `--body-file <path>` is the text, as UTF-8; `--body-file -` reads standard
   input. The text is trimmed. An empty body exits 2 (`usage`).
