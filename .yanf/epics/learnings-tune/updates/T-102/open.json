@@ -1,7 +1,0 @@
-{
-  "code": "needs-person",
-  "message": "T-102's branch already has a merged pull request, https://github.com/gmcnaught/YANF/pull/180; YANF records only an open one. A person decides: reopen it, or record or open another",
-  "at": "2026-12-09T17:49:04Z",
-  "branch": "yanf/learnings-tune/T-102",
-  "commit": "b823dbaf6ceeb5434627be5a8a81200d6138a8949d106371d5c4a4976c1d037c"
-}
