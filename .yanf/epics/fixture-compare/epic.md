@@ -12,8 +12,10 @@ tracker_ref: "52"
 
 ## Overview
 Re-planned 2026-12-08 onto `claude plugin eval` (owner: "re-plan";
-code.claude.com/docs/en/plugin-evals.md). The fixtures become eval cases of the
-`yanf-sdlc` plugin, each with a scaffold script that builds the sample project; the
+code.claude.com/docs/en/plugin-evals.md). The fixtures become eval cases in a
+top-level `evals/` suite of this repository (not inside a plugin; re-planned
+2026-12-09, see the first ADR), each loading both plugins and each with a scaffold
+script that builds the sample project; the
 objective checks and the PRD rubric become the cases' graders. `claude plugin eval`
 runs a suite against one plugin version and doesn't compare two, so YANF adds only
 that: a skill that runs the same suite against two git refs and a short script that
@@ -59,6 +61,37 @@ files, so those entries only serialize more than needed. They aren't this epic's
 files to edit.
 
 ## Approach
+**ADR (2026-12-09): the suite lives at the repository root, not in a plugin.**
+*Context:* T-128's run was refused at load (Claude Code 2.1.340): a case may list
+plugins only from under its containment root, which is the enclosing plugin when the
+target is inside one, else the directory `claude plugin eval` is run against. With
+the suite in `plugins/yanf-sdlc/evals/`, `../../../../yanf` was outside it. The run
+needs both plugins: `yanf` on the run's PATH and the core hooks (see Reuse).
+*Observed* in load-only probes (copies of both plugins under a scratch directory, a
+scaffold that exits 1 before the agent starts, the API URL at a closed local port;
+$0 and 0 turns each): a case in a top-level `evals/` run against a non-plugin root
+(with a `marketplace.json` and a git repository there, target given as a path from
+another directory) loads both plugins (`suite.plugins` lists them); a symlink to
+`../yanf` inside `yanf-sdlc` is resolved and refused; an entry outside the target is
+refused. Commands and output: `updates/T-128/probes.md`. The copies were under
+`/private/tmp` (not the home directory) and had no `.claude/`, `CLAUDE.md`,
+`yanf.toml` or `.yanf/`, so they settle loading only, not what happens in a run.
+*Decision:* the suite is `evals/` at the repository root, run as
+`claude plugin eval <checkout root>`; each case lists
+`["../../../plugins/yanf-sdlc", "../../../plugins/yanf"]`. A test checks every
+entry resolves inside the root (T-128).
+*Alternatives considered:* (1) drop the core plugin from `plugins:` and copy the
+engine into the workspace: the core hooks don't load, and the skill's
+`Bash(yanf *)` and its `yanf …` commands no longer match; (2) a symlink: refused
+(observed); a vendored copy of `plugins/yanf` under `yanf-sdlc`: a second copy of
+the guardrail code to keep in step; (3) the suite in the core plugin listing
+`yanf-sdlc`: the same refusal, reversed (inferred from the rule); `--eval-dir`
+rejects `..` (docs).
+*Consequences:* `claude plugin eval plugins/yanf-sdlc` finds no cases; the suite
+isn't shipped with either plugin (it runs from a checkout, as before); results go to
+`evals/results/` (gitignored); no impact rule matches `evals/`, so task scopes there
+raise no floor.
+
 **ADR: build on `claude plugin eval`; YANF adds the second side.**
 *Context:* the earlier plan was a `yanf compare` command (setup, measure, score,
 report, clean) of about eight tasks, with its own workspaces, a hostile-input ADR
@@ -83,14 +116,18 @@ eval sandbox and YANF runs nothing an agent wrote.
 initialized project, a promoted intake item and a draft PRD. A side's own engine
 could build a different starting state, and the comparison would then measure the
 engine, not the skill.
-*Decision:* each case's `scaffold.sh` copies `repo/` and runs the engine named by
-`YANF_SCAFFOLD_ENGINE`, falling back to `../../../../yanf/bin/yanf` beside it. The
-compare skill sets the variable to the control checkout's engine for both sides
-and copies the control checkout's suite into both worktrees, so the cases and the
-starting state are identical; the sides differ only in `plugins/yanf-sdlc/`
-(T-134). If the variable doesn't reach the scaffold (T-128's run shows it), the
-skill copies the control checkout's `plugins/yanf/` into both worktrees instead.
-*Consequences:* engine changes on a side aren't compared, only skill changes.
+*Decision (revised 2026-12-09):* each case's `scaffold.sh` copies `repo/` and runs
+`../../../plugins/yanf/bin/yanf` relative to its own path, and nothing else. The
+`YANF_SCAFFOLD_ENGINE` variable is dropped: a scaffold runs with a minimal
+environment (`GIT_CONFIG_NOSYSTEM HOME NODE_ENV PATH PWD SHLVL TEMP TERM TMP TMPDIR
+USERPROFILE USER_TYPE _`), and the two variables tried, `YANF_SCAFFOLD_ENGINE` and
+`EVAL_SCAFFOLD_ENGINE`, exported where `claude plugin eval` started, didn't reach it
+(observed in the probes above). The compare skill restores `evals/` and
+`plugins/yanf/` in both worktrees from the control checkout's commit with git, so
+the cases, the engine that builds the starting
+state and the core hooks are identical; the sides differ only in
+`plugins/yanf-sdlc/` (T-134).
+*Consequences:* engine and hook changes on a side aren't compared, only skill changes.
 `make_fixture.sh` reads textkit from the case (one copy). Each fixture's
 `CLAUDE.md` is stored as `repo/CLAUDE.fixture.md` and renamed by the scaffold, so no
 session in this repository loads a fixture's instructions.
@@ -98,7 +135,10 @@ session in this repository loads a fixture's instructions.
 **Reuse.** `yanf advance … in-review` validates a PRD as it would be in review, so
 the `in-review` grader stands for R4's `review_ready` without new code. The core
 plugin's hooks load in the run (case `plugins:` lists both plugins), so the
-existing approval rules apply there as in a session (T-128 confirms).
+existing approval rules apply there as in a session (T-128 confirms). If T-128's
+run doesn't show the hooks running, T-128 blocks with that reason and this epic is
+re-planned before T-129 to T-134 build on it: without the hooks the graders would
+still detect an approval, but nothing in the run would prevent one.
 
 **Scripts never call a model.** `side_by_side.py` reads two files and writes one.
 The model runs are `claude plugin eval`'s, started by the skill in a session a
@@ -117,11 +157,15 @@ person started (`disable-model-invocation`).
 - *R8's retries* are dropped: `claude plugin eval` runs each case three times; a
   rerun is the person's call.
 
-**Unverified (T-128's one run settles them):** the scaffold's `$0` is the case
-directory; `yanf` runs inside the run's sandboxed Bash with the plugin under the
-home directory (fallback: the `$TMPDIR` worktrees T-134 uses anyway); the core
-plugin's hooks run in an eval session; the per-grader field names in
-`aggregate-result.json` (undocumented; T-130 reads them from T-128's sample).
+**Settled 2026-12-09 (probes, no model):** the scaffold's `$0` is its absolute path
+in the case directory; environment variables from the caller don't reach it; both
+plugins load from a root-level suite.
+**Unverified (T-128's one run settles them):** `yanf` is on the run's PATH and runs
+inside its sandboxed Bash with the plugin under the home directory (fallback: the
+`$TMPDIR` worktrees T-134 uses anyway); the core plugin's hooks run in an eval
+session (if not shown: T-128 blocks and the epic is re-planned, see Reuse); the graders' `target` and `pattern` options are accepted; the per-grader
+field names in `aggregate-result.json` (undocumented; T-130 reads them from T-128's
+sample).
 
 ## For the owner to decide
 **Decided 2026-12-08:** the owner, in chat: "I agree with the architect's recommendation".
@@ -153,6 +197,17 @@ runs; until then T-131 stays high and its plan needs approval.
    to medium impact, and `yanf risk set T-129 --lower` to low impact (tier low),
    each with the reason in its `risk_why`. Lowering is a person's call; until then
    the files keep high impact.
+   *Done since:* T-128 is medium × high (tier high), T-129 low × low.
+5. **Re-approval after the 2026-12-09 re-plan (containment root).** The plans of
+   T-128 and T-134, approved 2026-12-09 ("approve T-112,128,134"), changed: the
+   suite moves to a top-level `evals/`, the scaffold drops `YANF_SCAFFOLD_ENGINE`,
+   and the compare skill copies the control's `evals/` and `plugins/yanf/` into
+   both worktrees and runs each against the worktree root. Ratings are unchanged
+   (both high). *Needs:* the owner re-approves both plans. T-129 and T-131 changed
+   paths only (not approved before; T-129 is low and needs none).
+   *Rating you may lower:* T-131's scope (`evals/…/graders/**`) now matches no impact
+   rule, so nothing but the kept ID rating holds it at high impact; medium × medium
+   gives tier medium. Same recommendation as item 3.
 
 ## Contracts
 These must keep passing. An implementer may not edit them.
@@ -166,10 +221,14 @@ These must keep passing. An implementer may not edit them.
   `CLAUDE.md`, `.claude/settings*.json`.
 - No test starts `claude` or a model; `yanf check` within its 120-second budget.
 - `side_by_side.py` prints no recommendation and starts no subprocess.
+- From T-128 on: every `plugins` entry of every case under `evals/` resolves inside
+  the repository root (the containment test in `tests/test_eval_cases.py`).
 
 ## Owner's steps
 1. **Approve the high-risk plans:** T-128 (first use of `claude plugin eval`),
-   T-131 (rating kept; see above) and T-134 (spends usage, worktrees).
+   T-131 (rating kept; see above) and T-134 (spends usage, worktrees). T-128 and
+   T-134 were approved 2026-12-09 and need re-approval after that day's re-plan
+   (item 5 above).
 2. **T-128's QA step is one model run** (one case, one run, no judge graders yet).
 3. **Release once T-134 has merged**, then update the plugins and restart: the skill
    runs from the installed plugin, the suite from this checkout.

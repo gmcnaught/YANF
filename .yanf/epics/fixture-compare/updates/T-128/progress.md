@@ -72,3 +72,62 @@
      worktrees).
   Also unverified until that run: that a `regex` grader takes `pattern` from
   frontmatter with an empty body, and the inline-map form of `target`.
+
+## 2026-12-09, after verify FAIL
+- Did: fixed finding 1 (`in-review` pattern now starts `^-{3}\n`; the eval
+  loader ends a grader's frontmatter at the first `---`, even inside a quoted
+  value) and finding 2 (a test that no grader holds `---` between its opening
+  and closing lines; seen failing before the fix). Commit `8465140`. Scope now lists `graders/*.md` (team lead).
+- Did: ran the eval once, as the team lead instructed (the task's note says the
+  QA step runs it; QA's run and this one both stopped before any model call,
+  cost $0). Command, from the worktree:
+  `YANF_SCAFFOLD_ENGINE=<worktree>/plugins/yanf/bin/yanf claude plugin eval
+  plugins/yanf-sdlc --case define-textkit --runs 1 --ablation none --scaffold
+  --trust-plugin --keep-temp --no-publish --output-dir <tmp> --allow-tools
+  "Bash(yanf *)" Write Edit --json <tmp>/result.json`. Output:
+  `/private/tmp/claude-501/s/762343453438/scratchpad/eval1/`.
+- Observed: exit 1, `cases: []`, no scaffold, no model call:
+  `case "define-textkit": plugins entry "../../../../yanf" resolves to
+  …/plugins/yanf, outside the containment root …/plugins/yanf-sdlc (the
+  enclosing plugin for a target inside one you control, else the directory you
+  ran 'claude plugin eval' against). Only plugins under it can be loaded from
+  case.yaml.`
+- Observed: the frontmatter error is gone, so all eleven graders' frontmatter
+  parsed (the loader reported only the `plugins` entry). Whether `pattern` with
+  an empty body and the inline `target` map are accepted as grader options is
+  still Unknown: the case didn't load.
+- Blocked: Claude Code 2.1.340 refuses a case that lists a plugin outside the
+  plugin under test. The task and the epic both require
+  `plugins: ["../../..", "../../../../yanf"]` so that `yanf` is on the run's
+  PATH and the core hooks load. Not fixable inside the scope; it changes the
+  plan. Options seen (none tried; one eval run of the two allowed is left):
+  1. Drop the core plugin from `plugins:`; the scaffold copies the engine into
+     the workspace and the grant becomes a path form such as
+     `Bash(./.yanf-engine/bin/yanf *)`. Costs: the core hooks don't load in the
+     run (the epic's "Reuse" relies on them; `not-approved` and
+     `no-gate-approve` still detect an approval), the skill's
+     `allowed-tools: Bash(yanf *)` and its `yanf …` commands no longer match the
+     command name, and the engine copy must be kept out of the commit and of
+     `code-untouched`.
+  2. Make the core plugin reachable under `plugins/yanf-sdlc/` (a symlink or a
+     vendored copy). Untested whether the containment check follows symlinks;
+     adds a file outside the scope and a second path to the guardrail code.
+  3. Find a target whose containment root holds both plugins (the message says
+     the root is "the directory you ran `claude plugin eval` against" when the
+     target isn't inside a plugin). `plugins/` isn't a plugin and has no
+     `evals/`; this would move the suite out of `yanf-sdlc`, which changes
+     T-129, T-131 and T-134 too.
+  4. Move the suite to the core plugin and list `yanf-sdlc` from there: the same
+     refusal, reversed.
+- Open: `yanf advance T-128 blocked --why …` was refused: "impact is medium but
+  its scope sets a floor of high (changes what agents are allowed to do; engine
+  and agent instructions)". The scope's new glob
+  `plugins/yanf-sdlc/evals/define/textkit/graders/*.md` matches a high-impact
+  rule. The task stays `in-progress`; the same refusal will likely stop
+  `in-verify`. Fixing it means listing the eleven grader files in the scope
+  instead of the glob, or a person raising the impact; neither is the
+  implementer's to do.
+- The four facts (BASH_SOURCE, `yanf` in sandboxed Bash, hooks,
+  `YANF_SCAFFOLD_ENGINE`) are all still Unknown: no scaffold ran.
+  `aggregate-result-sample.json` isn't committed: the only result documents so
+  far have no cases.
