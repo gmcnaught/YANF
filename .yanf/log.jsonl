@@ -1334,3 +1334,6 @@
 {"ts": "2026-12-09T17:46:08Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-071", "pr": "https://github.com/gmcnaught/YANF/pull/181", "created": true}
 {"ts": "2026-12-09T17:46:09Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-071", "frm": "in-verify", "to": "in-pr", "why": null}
 {"ts": "2026-12-09T17:46:38Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-114", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-09T17:49:42Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-114", "frm": "in-verify", "to": "in-progress", "why": "Harness re-review: two low fixes so step l isn't skipped (isDraft check via --jq) and row g's unknowns are named"}
+{"ts": "2026-12-09T17:50:41Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-128", "frm": "blocked", "to": "open", "why": "Re-planned (probe-environment case, PATH, failure branches); back to open for the owner's re-approval"}
+{"ts": "2026-12-09T17:50:41Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/fixture-compare", "frm": "in-progress", "to": "open", "why": "rollup from T-128"}

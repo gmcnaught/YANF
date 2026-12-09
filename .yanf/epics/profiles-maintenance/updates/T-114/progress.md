@@ -99,6 +99,14 @@ write); not retried.
   same `test_hostcli` timing test, 2.19 s against 2 s), then PASS in 89 s
   with nothing changed.
 
+### Harness re-review, two low findings fixed (third commit)
+- 1: step k adds `gh pr view PR -R gmcnaught/YANF --json isDraft --jq
+  .isDraft`; step l runs only if it printed `true`. Checked read-only on
+  merged pull request 179: printed `false`.
+- 2: table row g names both causes of "not denied" (rules don't apply, or
+  aren't matched against the parts of an `&&` command), and a skipped step g
+  leaves item 4's deny rule unknown; the record template has `unknown` too.
+
 ### Open
 - `test_hostcli.NewFormatRedactionTest.
   test_long_adversarial_text_is_redacted_quickly` failed in 2 of 5 runs here

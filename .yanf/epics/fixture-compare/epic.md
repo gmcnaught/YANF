@@ -2,9 +2,9 @@
 name: fixture-compare
 title: "Fixture repos: run two bindings of a stage side by side and compare the outputs"
 prd: fixture-compare
-status: in-progress
+status: open
 created: 2026-12-08T21:00:15Z
-updated: 2026-12-09T17:27:48Z
+updated: 2026-12-09T17:50:41Z
 tracker_ref: "52"
 ---
 
@@ -173,7 +173,7 @@ Bash `PATH` is the caller's: inferred from the docs' allowlist and the run's
 sandbox `allowRead`; a case can't set `PATH`, a scaffold can't change the run's
 environment). A `probe-environment` case (T-128) makes one call that only the core
 hook refuses and grades the refusal, plus `command -v yanf` and a successful
-`yanf validate`. T-128 runs it first; T-134 runs it once before each comparison.
+`yanf validate`. T-128 runs it first; T-134 runs it on each side before that side's comparison run.
 `validated` now checks success in the trace.
 **Unverified (T-128's run 1 settles them):** `yanf` runs from the checkout with
 that `PATH`; the core hook refuses in an eval session (if not: T-128 blocks and the
@@ -223,8 +223,8 @@ runs; until then T-131 stays high and its plan needs approval.
 6. **Re-approval after the second 2026-12-09 re-plan (`PATH` and hook probe).**
    T-128 (approved 17:27 the same day) gains the `probe-environment` case, a
    changed `validated` grader, the `PATH` prefix and a two-run QA order. T-134
-   (approved 17:27) gains the `PATH` prefix per side and one `probe-environment`
-   run before each comparison (one more short agent run per comparison). Ratings
+   (approved 17:27) gains the `PATH` prefix per side and a `probe-environment`
+   run before each side's comparison run (two more short agent runs per comparison, paid from each side's half of the ceiling). Ratings
    unchanged (both high). *Needs:* the owner re-approves both plans. T-129 to T-131
    are unchanged.
 
@@ -255,7 +255,7 @@ These must keep passing. An implementer may not edit them.
       1. On a scratch branch that won't be merged, change one instruction in
          `plugins/yanf-sdlc/skills/write-prd/SKILL.md` and commit.
       2. Run `/yanf-sdlc:compare --b <scratch-branch> --max-cost-usd <usd>`; confirm
-         the plan (12 agent runs plus one short probe run, 324 judge calls at the defaults).
+         the plan (12 agent runs plus two short probe runs, 324 judge calls at the defaults).
       3. `report.md` shows both cases, each side's objective and rubric grader pass
          rates, no `not-approved` or `no-gate-approve` failure, and no interview
          question was asked of you.
