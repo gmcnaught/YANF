@@ -16,7 +16,7 @@ pull request against the task's stack base with the `yanf packet` body (or
 records the one already open for the branch), saves `pr` and moves the task
 to `in-pr`. With native stacking on GitHub it also puts the branch into a
 `gh stack` and runs `gh stack submit --auto --open` itself. You never push
-or call `gh` / `glab`, `gh stack` included. The hooks deny force pushes and
+or call `gh` / `glab`, `gh stack` included. The hooks deny
 merges, a merge through `gh api` or `glab api` (`pulls/<n>/merge`,
 `merge-async`, GraphQL `mergePullRequest` / `enqueuePullRequest`,
 `merge_requests/<n>/merge`) included.

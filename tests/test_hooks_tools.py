@@ -14,9 +14,10 @@ import subprocess
 import tempfile
 import tomllib
 import unittest
+import unittest.mock
 from pathlib import Path
 
-import helpers  # noqa: F401 - installs the subprocess guard
+import helpers
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / ".pre-commit-config.yaml"
@@ -117,6 +118,46 @@ class PreCommitTest(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("settings.py", out)
         self.assertIn("leaks found: 1", out)
+
+
+class GitHooksInstalledTest(helpers.ProjectTest):
+    """`yanf commit` in a project whose git hooks run this config (`pre-commit install`).
+    The install is into the test's temporary repository only."""
+
+    def setUp(self):
+        super().setUp()
+        self.g("init", "-q", "--object-format=sha256", "-b", "main")
+        config = CONFIG.read_text().replace("python3 plugins/yanf/bin/yanf", f"python3 {helpers.BIN}")
+        (self.tmp / CONFIG.name).write_text(config)
+        (self.tmp / "app.toml").write_text("a = 1\n")
+        self.g("add", "-A")
+        self.g("commit", "-q", "-m", "start")
+        top = Path(self.g("rev-parse", "--path-format=absolute", "--git-common-dir").strip())
+        self.assertEqual(top, (self.tmp / ".git").resolve())  # never this repository's shared hooks
+        subprocess.run(pre_commit_argv("pre-commit install"), cwd=self.tmp, check=True, capture_output=True)
+
+    def g(self, *args, check=True):
+        p = subprocess.run(["git", "-c", "user.name=T", "-c", "user.email=t@example.invalid", *args],
+                           cwd=self.tmp, check=check, capture_output=True, text=True)
+        return p.stdout if check else p
+
+    def test_yanf_commit_passes_the_installed_hook(self):
+        # The hook is live: a commit of a broken file is refused.
+        (self.tmp / "app.toml").write_text("a = = 1\n")
+        refused = self.g("commit", "-q", "-am", "broken", check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("check-toml", refused.stdout + refused.stderr)
+        self.g("checkout", "-q", "--", "app.toml")
+
+        self.ok("new", "intake", "An idea")
+        env = {"GIT_AUTHOR_NAME": "T", "GIT_COMMITTER_NAME": "T",
+               "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+        with unittest.mock.patch.dict(os.environ, env):
+            d = self.ok("commit")
+        self.assertTrue(d["committed"])
+        self.assertIn(".yanf/intake/I-001.md", d["files"])
+        self.assertIn("yanf: I-001 created", self.g("log", "-1", "--format=%s"))
+        self.assertEqual(self.g("status", "--porcelain"), "")
 
 
 class WiringTest(unittest.TestCase):

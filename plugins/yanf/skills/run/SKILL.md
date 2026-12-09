@@ -139,8 +139,11 @@ not look for a way around them:
 - `yanf gate approve …`
 - `--allow-unchecked`
 - merging a pull request
-- pushing to the base branch
 - editing `approved_by` or `status: approved`
+
+You never push to the base branch either. The hooks don't check pushes: the
+code host's branch protection refuses that one, and a project's permission
+rules may refuse it earlier.
 
 Merging includes the host's API: the hook denies any command whose text has
 `gh pr merge`, `gh stack merge` or `glab mr merge`, `gh api` with
