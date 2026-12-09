@@ -1,7 +1,0 @@
-{
-  "code": "needs-person",
-  "message": "`gh stack` recorded yanf/watch-stage/T-094 without an error, and `gh stack view --json` still says it is in no stack; `gh stack submit --auto --open` did not run. Rerunning `yanf forge open T-094` is safe: the verified commit is already on origin, nothing new is pushed, and the run starts again at the stack check",
-  "at": "2026-12-09T13:20:49Z",
-  "branch": "yanf/watch-stage/T-094",
-  "commit": "3ba4d443eef080473beb8f0a12f0e4d9a56fa9b1cb959a1bcf83e8d11c13ee96"
-}
