@@ -21,7 +21,8 @@ RUN_GRADERS, G_NAME, G_PASSED, G_SCORED = "graders", "name", "passed", "scored"
 DEFINITION = ("type", "weight", "config")  # cases[].graders[]: what makes two graders the same
 MODELS = {"model": "model", "judge model": "judgeModel"}  # top level or under `suite`, if recorded
 # The type of every field the script reads: {…} an object, […] a list of. Other fields are never looked at.
-NUM, GRADERS, MODEL = (int, float), [{G_NAME: str}], dict.fromkeys(MODELS.values(), str)
+NUM, MODEL, MISSING = (int, float), dict.fromkeys(MODELS.values(), str), object()
+GRADERS = [{G_NAME: str, "weight": NUM}]
 NAMES = {dict: "an object", list: "a list", str: "a string", NUM: "a finite number below 1e100 in size"}
 SHAPE = {"costUsd": NUM, "durationSeconds": NUM, "claudeVersion": str, "partialReason": str, **MODEL, "suite": MODEL,
          "cases": [{"graders": GRADERS, "aggregates": {"score": NUM}, RUNS[0]: {RUNS[1]: [{RUN_GRADERS: GRADERS}]}}]}
@@ -48,20 +49,25 @@ def check(path, where, value, shape, absent_ok=True):
         check(path, f"{where}[{n}]", item, shape[0], absent_ok=False)
 
 
+def unique(path, what, names):
+    if len(set(names)) < len(names):
+        raise Refuse(f"{path}: {what} {max(names, key=names.count)!r} appears more than once")
+
+
 def load(path):
     try:
         doc = json.loads(Path(path).read_text())
     except ValueError as e:
         raise Refuse(f"{path}: not JSON ({e})") from None
-    cases = doc.get("cases") if isinstance(doc, dict) else None
-    if isinstance(doc, dict) and doc.get("schemaVersion") != SCHEMA_VERSION:
-        raise Refuse(f"{path}: schemaVersion is {doc.get('schemaVersion')!r}, this script reads {SCHEMA_VERSION}")
+    cases, version = (doc.get("cases"), doc.get("schemaVersion")) if isinstance(doc, dict) else (None, None)
+    if isinstance(doc, dict) and (type(version) is not int or version != SCHEMA_VERSION):  # not True, not 1.0
+        raise Refuse(f"{path}: schemaVersion is {version!r}, this script reads {SCHEMA_VERSION}")
     if not isinstance(cases, list) or not all(isinstance(c, dict) and isinstance(c.get("name"), str) for c in cases):
         raise Refuse(f"{path}: not a result document (no `cases` list of named cases)")
-    names = [c["name"] for c in cases]
-    if len(set(names)) < len(names):
-        raise Refuse(f"{path}: case {max(names, key=names.count)!r} appears more than once")
+    unique(path, "case", [c["name"] for c in cases])
     check(path, "", doc, SHAPE)
+    for case in cases:
+        unique(path, f"case {case['name']!r}: grader", [g.get(G_NAME) for g in case.get("graders") or []])
     return doc
 
 
@@ -85,11 +91,12 @@ def same_suite(a, b):
             if grader not in defs_a or grader not in defs_b:
                 raise Refuse(f"different suites: case {name!r}: grader {grader!r} is only in "
                              + ("a" if grader in defs_a else "b"))
-            for field in DEFINITION:
-                va, vb = defs_a[grader].get(field), defs_b[grader].get(field)
+            for field in DEFINITION:  # a key that is null on one side and missing on the other is a difference
+                va, vb = defs_a[grader].get(field, MISSING), defs_b[grader].get(field, MISSING)
                 if va != vb:
                     if isinstance(va, dict) and isinstance(vb, dict):
-                        field += "." + next(k for k in sorted({*va, *vb}) if va.get(k) != vb.get(k))
+                        keys = sorted(k for k in {*va, *vb} if va.get(k, MISSING) != vb.get(k, MISSING))
+                        field += "." + keys[0] if keys else ""
                     raise Refuse(f"different suites: case {name!r}: grader {grader!r}: `{field}` differs")
     return cases_b
 
@@ -193,7 +200,7 @@ def render(data):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
-    as_json, code, data, errors = "--json" in argv, 0, None, []
+    as_json, code, data, errors = any(arg.split("=")[0] == "--json" for arg in argv), 0, None, []
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
     parser.error = usage
     for key in "ab":

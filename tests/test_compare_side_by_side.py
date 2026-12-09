@@ -197,12 +197,24 @@ class SideBySideTest(unittest.TestCase):
         def schema(b):
             b["schemaVersion"] = 2
 
+        def null_config_key(b):  # null in b, missing in a: a different definition
+            b["cases"][0]["graders"][5]["config"]["multiline"] = None
+
+        def schema_true(b):
+            b["schemaVersion"] = True
+
+        def schema_float(b):
+            b["schemaVersion"] = 1.0
+
         rows = (
             (extra_case, ("define-extra", "only in b")),
             (missing_case, ("define-textkit", "only in a")),
             (renamed_grader, ("define-textkit", "in-review", "only in a")),
             (changed_pattern, ("define-textkit", "in-review", "pattern")),
+            (null_config_key, ("define-textkit", "in-review", "`config.multiline` differs")),
             (schema, ("schemaVersion",)),
+            (schema_true, ("schemaVersion", "True")),
+            (schema_float, ("schemaVersion", "1.0")),
         )
         for change, words in rows:
             for flag in ((), ("--json",)):
@@ -219,6 +231,55 @@ class SideBySideTest(unittest.TestCase):
                     for word in words:
                         self.assertIn(word, message)
                     self.assertNotIn("status: approved", message)
+                    self.assertNotIn("Traceback", err)
+
+    def test_a_definition_field_null_on_one_side_and_missing_on_the_other_is_a_difference(self):
+        for field in ("weight", "config"):
+            with self.subTest(field=field):
+                a, b = sample(), sample()
+                del a["cases"][0]["graders"][5][field]
+                b["cases"][0]["graders"][5][field] = None
+                code, out, err = self.run_script(a, b)
+                self.assertEqual((code, out), (1, ""))
+                self.assertIn(f"grader 'in-review': `{field}` differs", err)
+
+    def test_a_duplicate_grader_name_in_a_case_is_refused(self):
+        for flag in ((), ("--json",)):
+            with self.subTest(json=bool(flag)):
+                a, b = sample(), sample()
+                for doc in (a, b):
+                    doc["cases"][0]["graders"].append(copy.deepcopy(doc["cases"][0]["graders"][5]))
+                code, out, err = self.run_script(a, b, *flag)
+                self.assertEqual(code, 1)
+                message = strict_json(out)["errors"][0] if flag else err
+                for word in ("a.json", "define-textkit", "'in-review'", "more than once"):
+                    self.assertIn(word, message)
+
+    def test_a_non_finite_weight_is_refused_as_invalid_not_as_a_difference(self):
+        doc = sample()
+        doc["cases"][0]["graders"][5]["weight"] = "@weight@"
+        for token in ("NaN", "Infinity", "1e999"):
+            for flag in ((), ("--json",)):
+                with self.subTest(token=token, json=bool(flag)):
+                    bad = json.dumps(doc).replace('"@weight@"', token)  # the same on both sides
+                    code, out, err = self.run_script(bad, bad, *flag)
+                    self.assertEqual(code, 1)
+                    message = strict_json(out)["errors"][0] if flag else err
+                    self.assertIn("a.json", message)
+                    self.assertIn("cases[0].graders[5].weight` is not a finite number", message)
+                    self.assertNotIn("differs", message)
+
+    def test_json_given_a_value_is_a_usage_error_in_the_result_shape(self):
+        a = self.tmp / "a.json"
+        a.write_text(json.dumps(sample()))
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = self.sbs.main([str(a), str(a), "--label-a", "x", "--label-b", "y", "--json=1"])
+        self.assertEqual(code, 2)
+        doc = strict_json(out.getvalue())
+        self.assertEqual(sorted(doc), ["data", "errors", "next", "ok"])
+        self.assertEqual((doc["ok"], doc["data"], doc["next"]), (False, None, []))
+        self.assertIn("--json", doc["errors"][0])
 
     def test_not_a_result_document_exits_1(self):
         for text in ("not json", "[]", '{"schemaVersion": 1}', '{"schemaVersion": 1, "cases": [3]}'):
