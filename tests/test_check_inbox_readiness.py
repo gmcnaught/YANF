@@ -97,13 +97,32 @@ class ReadinessTest(TemplateTest):
         (t / "tests").mkdir()
         (t / "tests" / "test_core.py").write_text("def test(): pass\n")
         (t / ".github" / "workflows").mkdir(parents=True)
-        (t / ".github" / "workflows" / "ci.yml").write_text("on: push\n")
+        (t / ".github" / "workflows" / "ci.yml").write_text("on: push\njobs: {hygiene: {steps: "
+                                                            "[{run: pre-commit run --all-files}]}}\n")
+        (t / ".pre-commit-config.yaml").write_text("repos: []\n")
         self.set_feedback('test = "true"')
         d = self.ok("readiness", "--run")
         self.assertEqual(d["score"], 100, [c for c in d["checks"] if c["status"] != "pass"])
         self.git("init", "-q")
         self.git("add", "-A")
         self.assertEqual(self.ok("readiness")["score"], 100)  # same answer via git ls-files
+
+    def test_reports_whether_ci_runs_a_pre_commit_config(self):
+        def hygiene():
+            return next(c for c in self.ok("readiness")["checks"] if c["id"] == "hygiene")
+
+        t = self.tmp
+        self.assertEqual((hygiene()["status"], hygiene()["detail"]), ("fail", "no .pre-commit-config.yaml"))
+        self.assertIn("pre-commit run --all-files", hygiene()["fix"])
+        (t / ".pre-commit-config.yaml").write_text("repos: []\n")
+        (t / ".github" / "workflows").mkdir(parents=True)
+        (t / ".github" / "workflows" / "ci.yml").write_text("on: push\n")
+        self.assertEqual((hygiene()["status"], hygiene()["detail"]),
+                         ("warn", "a pre-commit config that CI doesn't run"))
+        (t / ".github" / "workflows" / "ci.yml").write_text("on: push\njobs: {hygiene: {steps: "
+                                                            "[{run: pre-commit run --all-files}]}}\n")
+        self.assertEqual((hygiene()["status"], hygiene()["detail"], hygiene()["fix"]),
+                         ("pass", "run by .github/workflows/ci.yml", None))
 
 
 class ComponentsTest(TemplateTest):
