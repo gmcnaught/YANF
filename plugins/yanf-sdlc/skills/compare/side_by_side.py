@@ -121,10 +121,10 @@ def flags(doc):
 
 
 def pass_rate(case, grader):
-    """Passed runs over the runs that have a scored result for this grader."""
-    results = [g for run in runs(case) for g in run.get(RUN_GRADERS) or []
-               if g.get(G_NAME) == grader and g.get(G_SCORED) is not False]
-    return {"passed": sum(1 for g in results if g.get(G_PASSED) is True), "runs": len(results)}
+    """Runs this grader passed, over all the case's runs: a run with no scored result for it counts as not passed."""
+    passed = [any(g.get(G_NAME) == grader and g.get(G_PASSED) is True and g.get(G_SCORED) is not False
+                  for g in run.get(RUN_GRADERS) or []) for run in runs(case)]
+    return {"passed": sum(passed), "runs": len(passed)}
 
 
 def compare(a, b, label_a, label_b):
@@ -177,7 +177,7 @@ def render(data):
                   f"a {num(t['meanScore']['a'])}, b {num(t['meanScore']['b'])}. "
                   f"Cases with a higher: {t['aHigher']}, b higher: {t['bHigher']}, ties: {t['ties']}"
                   + (f", not compared: {t['notCompared']} (left out of both means)" if t["notCompared"] else "") + "."]
-    lines += ["", "## Grader pass rates (passed runs / graded runs)", "",
+    lines += ["", "## Grader pass rates (passed runs / runs)", "",
               row("case", "grader", "a", "b"), row("---", "---", "---", "---")]
     lines += [row(c["name"], g["name"], *(f"{g[k]['passed']}/{g[k]['runs']}" for k in "ab"))
               for c in data["cases"] for g in c["graders"]]

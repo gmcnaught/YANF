@@ -412,15 +412,34 @@ class SideBySideTest(unittest.TestCase):
         )
         self.assertEqual(data["flags"]["b"][0]["detail"], "cost ceiling reached")
         self.assertEqual(data["flags"]["b"][1]["detail"], "agent timed out")
-        # The errored run has no grader results: it isn't counted as a failed run of each grader.
-        grader = data["cases"][0]["graders"][0]
-        self.assertEqual((grader["a"], grader["b"]), ({"passed": 3, "runs": 3}, {"passed": 2, "runs": 2}))
+        # The errored run has no grader results: it counts as a run each grader did not pass, and is listed too.
+        for grader in data["cases"][0]["graders"]:
+            self.assertEqual((grader["a"], grader["b"]), ({"passed": 3, "runs": 3}, {"passed": 2, "runs": 3}))
         code, md, _ = self.run_script(a, b)
         self.assertEqual(code, 0)
         for text in ("partial: cost ceiling reached", "run 1: error: agent timed out",
                      "run 2: skippedPaidGraders", "run 3: aborted"):
             self.assertIn(text, md)
         self.assertIn("branch (partial)", md)
+
+    def test_a_run_with_no_result_for_a_grader_counts_as_not_passed(self):
+        a, b = three_cases(sample()), three_cases(sample())
+        runs = b["cases"][0]["arms"]["with"]
+        # Run 1: the judge erred, so `in-review` has no result. Run 2: no grader results at all. Run 3: unscored.
+        runs[0]["graders"] = [g for g in runs[0]["graders"] if g["name"] != "in-review"]
+        del runs[1]["graders"]
+        for g in runs[2]["graders"]:
+            if g["name"] == "in-review":
+                g["scored"] = False
+        data = self.data(a, b)
+        rates = {g["name"]: (g["a"], g["b"]) for g in data["cases"][0]["graders"]}
+        all_three = {"passed": 3, "runs": 3}
+        self.assertEqual(rates["in-review"], (all_three, {"passed": 0, "runs": 3}))
+        self.assertEqual(rates["validated"], (all_three, {"passed": 2, "runs": 3}))
+        _, md, _ = self.run_script(a, b)
+        self.assertIn("| define-textkit | in-review | 3/3 | 0/3 |", md)
+        self.assertIn("| define-textkit | validated | 3/3 | 2/3 |", md)
+        self.assertIn("## Grader pass rates (passed runs / runs)", md)
 
     def test_arms_without_is_ignored_and_said(self):
         a, b = sample(), sample()
