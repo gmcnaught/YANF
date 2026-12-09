@@ -387,7 +387,7 @@ class ParserTest(unittest.TestCase):
             for word in ("commit", "sha", "head", "rev", "tip"):
                 self.assertNotIn(word, opt.lower(), opt)
         dests = {a.dest for a in record._actions}
-        self.assertEqual(dests, {"help", "json", "root", "task", "verdict", "summary", "finding",
+        self.assertEqual(dests, {"help", "json", "root", "profile", "task", "verdict", "summary", "finding",
                                  "allow_unchecked", "guide"})
 
 

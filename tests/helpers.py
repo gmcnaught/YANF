@@ -55,11 +55,12 @@ class ProjectTest(unittest.TestCase):
         # Resolved, as git and the engine report paths: the temp dir may be reached through a
         # symlink (macOS's default TMPDIR is one). test_tmpdir_symlink fails without it.
         self.tmp = Path(tempfile.mkdtemp(prefix="yanf-test-")).resolve()
-        self._env = {k: os.environ.get(k) for k in ("YANF_ACTOR", "YANF_NOW", "YANF_ROOT", "YANF_UNATTENDED")}
+        self._env = {k: os.environ.get(k) for k in _ENV_KEYS}
         os.environ["YANF_ACTOR"] = "Test Person"
         os.environ.pop("YANF_NOW", None)
         os.environ.pop("YANF_ROOT", None)
         os.environ.pop("YANF_UNATTENDED", None)
+        os.environ.pop("YANF_PROFILE", None)
         if self.init:
             self.ok("init")
 
@@ -174,7 +175,7 @@ class ProjectTest(unittest.TestCase):
 TEMPLATE_PROJECT = "project"
 TEMPLATE_ORIGIN = "origin.git"
 GIT_IDENTITY = ("T", "t@example.com")
-_ENV_KEYS = ("YANF_ACTOR", "YANF_NOW", "YANF_ROOT", "YANF_UNATTENDED")
+_ENV_KEYS = ("YANF_ACTOR", "YANF_NOW", "YANF_ROOT", "YANF_UNATTENDED", "YANF_PROFILE")
 
 
 class TemplateBuildError(Exception):
@@ -189,6 +190,7 @@ def _project_env():
     os.environ.pop("YANF_NOW", None)
     os.environ.pop("YANF_ROOT", None)
     os.environ.pop("YANF_UNATTENDED", None)
+    os.environ.pop("YANF_PROFILE", None)
     try:
         yield
     finally:

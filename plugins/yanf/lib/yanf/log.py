@@ -8,6 +8,9 @@ from .util import actor, now_iso
 def record(config, event, **fields):
     config.state_dir.mkdir(parents=True, exist_ok=True)
     entry = {"ts": now_iso(), "actor": actor(), "event": event, **fields}
+    profile = getattr(config, "profile", None)
+    if profile:  # the profile selected for this command; no key without one
+        entry["profile"] = profile
     with open(config.state_dir / "log.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps(entry, sort_keys=False) + "\n")
     return entry

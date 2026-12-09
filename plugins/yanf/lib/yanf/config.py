@@ -1,5 +1,6 @@
 """Locate the project and load yanf.toml."""
 
+import copy
 import os
 import re
 import subprocess
@@ -22,6 +23,16 @@ DEFAULT_MATRIX = {
 EXTEND_KEYS = ("after", "role", "when")
 EXTEND_MAX = 20
 WHEN_PATHS = "paths:"
+
+# [profile.<name>] (prd/profiles R1, R2): the name, the keys a profile table may have, and
+# the stage keys the engine reads, by type. A slice that needs another profile key adds it
+# to PROFILE_KEYS, with tests.
+PROFILE_NAME = re.compile(r"[a-z][a-z0-9-]{0,31}")
+PROFILE_KEYS = ("description", "stages", "epics", "stage", "roles")
+STAGE_STRING_KEYS = ("skill", "script", "role", "gate", "per")
+STAGE_LIST_KEYS = ("roles", "consumes", "produces")
+# A profile may not set these on a stage that has a base [stage.<s>] table.
+STAGE_LOCKED_KEYS = ("gate", "consumes", "produces", "per")
 
 # Credentials never come from yanf.toml (gh/glab auth or the MCP connector hold
 # them). Keys named like one are dropped from the tracker settings unread.
@@ -93,10 +104,42 @@ def _drop_credentials(table, prefix):
     return clean, ignored
 
 
+def _table(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _strings(value):
+    """The strings in a list; [] for anything that isn't a list (a string is never split)."""
+    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
+
+
+def _is_strings(value):
+    return isinstance(value, list) and all(isinstance(v, str) for v in value)
+
+
+def _is_tables(value):
+    return isinstance(value, list) and all(isinstance(v, dict) for v in value)
+
+
+def _contains_in_order(steps, base):
+    """True when every step of `base` is in `steps`, as an equal table, in the same relative order."""
+    rest = iter(steps)
+    return all(any(step == b for step in rest) for b in base)
+
+
+def _builders(stage):
+    """The builder slots a `stage.build` table names, strings only, whatever the table holds."""
+    stage = _table(stage)
+    role = stage.get("role")
+    out = [role] if isinstance(role, str) and role else []
+    return out + [r for r in _strings(stage.get("roles")) if r and r not in out]
+
+
 class Config:
     def __init__(self, root, raw):
         self.root = Path(root)
         self.raw = raw
+        self.profile = None  # the selected [profile.<name>]; set only by with_profile
 
     @property
     def work_dir(self):
@@ -110,14 +153,211 @@ class Config:
         return cwd_top if cwd_top and main_worktree(cwd_top) == self.root else self.root
 
     @classmethod
-    def load(cls, root):
+    def load(cls, root, profile=None):
+        """Read yanf.toml. `profile` selects a [profile.<name>]; None or "" is the base composition.
+
+        The selection is an argument only: nothing here reads YANF_PROFILE, and with no
+        `profile` no profile table is checked, so a malformed one can't make this raise.
+        """
         path = Path(root) / CONFIG_NAME
         try:
             with open(path, "rb") as f:
                 raw = tomllib.load(f)
         except tomllib.TOMLDecodeError as e:
             raise YanfError(f"{CONFIG_NAME} is not valid TOML: {e}", code="bad-config") from e
-        return cls(root, raw)
+        cfg = cls(root, raw)
+        return cfg.with_profile(profile) if profile else cfg
+
+    # -- profiles (prd/profiles R1-R4) ---------------------------------------------------
+    #
+    # Everything about a [profile.<name>] table is here; other modules never read
+    # raw["profile"]. A profile is checked only when it is selected (with_profile) or when
+    # profile_problems is asked.
+
+    def with_profile(self, name):
+        """A copy with profile `name` selected. Raises `unknown-profile` or `bad-config`."""
+        names = self.profile_names
+        if not isinstance(name, str) or name not in names:
+            raise YanfError(
+                f"{CONFIG_NAME} defines no profile {name!r}; defined: {', '.join(names) or 'none'}",
+                code="unknown-profile",
+            )
+        problems = self.profile_problems(name)
+        if problems:
+            raise YanfError(
+                f"{CONFIG_NAME}: profile '{name}' is invalid: "
+                + "; ".join(f"{p['key']}: {p['message']}" for p in problems),
+                code="bad-config",
+            )
+        selected = copy.copy(self)
+        selected.profile = name
+        return selected
+
+    @property
+    def profile_names(self):
+        """Names defined under [profile] in file order, valid or not."""
+        return [k for k in _table(self.raw.get("profile")) if isinstance(k, str)]
+
+    def _selected(self):
+        """The selected profile's table; {} for the base composition. Checked by with_profile."""
+        if self.profile is None:
+            return {}
+        return _table(_table(self.raw.get("profile")).get(self.profile))
+
+    @property
+    def epics(self):
+        """The selected profile's `epics` list; None when there is none (no filter)."""
+        epics = self._selected().get("epics")
+        return list(epics) if isinstance(epics, list) else None
+
+    def _verifying_slots(self):
+        """Slots a profile may not rebind: a `role` step of any base stage, an impact rule's reviewer.
+
+        Read from the raw base tables: risk.impact_rules() drops incomplete rules, and a
+        reviewer named by one still counts here.
+        """
+        slots = set()
+        for stage in _table(self.raw.get("stage")).values():
+            steps = _table(stage).get("steps")
+            for step in steps if isinstance(steps, list) else []:
+                role = _table(step).get("role")
+                if isinstance(role, str):
+                    slots.add(role)
+        rules = _table(self.raw.get("risk")).get("impact_rule")
+        for rule in rules if isinstance(rules, list) else []:
+            reviewer = _table(rule).get("reviewer")
+            if isinstance(reviewer, str):
+                slots.add(reviewer)
+        return slots
+
+    def profile_problems(self, name):
+        """What makes profile `name` invalid (R1, R2): a list of {key, message}. Never raises.
+
+        `key` is the dotted name in yanf.toml: `profile.<name>` for the table itself, else
+        `profile.<name>.<key>`.
+        """
+        out = []
+
+        def bad(key, message):
+            out.append({"key": f"profile.{name}" + (f".{key}" if key else ""), "message": message})
+
+        profiles = _table(self.raw.get("profile"))
+        if not isinstance(name, str) or name not in profiles:
+            bad("", f"isn't defined in {CONFIG_NAME}")
+            return out
+        if not PROFILE_NAME.fullmatch(name):
+            bad("", "a profile's name is a lowercase letter, then up to 31 lowercase letters, digits or hyphens")
+        table = profiles[name]
+        if not isinstance(table, dict):
+            bad("", "a profile must be a table ([profile.<name>])")
+            return out
+
+        for key in table:
+            if key not in PROFILE_KEYS:
+                bad(key, f"unknown key; a profile has {', '.join(PROFILE_KEYS)}")
+        if "description" in table and not isinstance(table["description"], str):
+            bad("description", "must be a string")
+        if "stages" in table:
+            stages = table["stages"]
+            if not _is_strings(stages) or not stages or not all(stages):
+                bad("stages", "must be a non-empty list of stage names")
+            elif len(set(stages)) != len(stages):
+                bad("stages", "names a stage more than once")
+        if "epics" in table and not _is_strings(table["epics"]):
+            bad("epics", "must be a list of epic names")
+
+        if "stage" in table:
+            stages = table["stage"]
+            if not isinstance(stages, dict):
+                bad("stage", "must hold stage tables ([profile.<name>.stage.<stage>])")
+            else:
+                base = _table(self.raw.get("stage"))
+                for stage, override in stages.items():
+                    self._stage_problems(stage, override, base.get(stage), bad)
+
+        if "roles" in table:
+            roles = table["roles"]
+            if not isinstance(roles, dict):
+                bad("roles", "must be a table of slot = \"agent\"")
+            else:
+                verifying = self._verifying_slots()
+                for slot, agent in roles.items():
+                    if not isinstance(agent, str) or not agent:
+                        bad(f"roles.{slot}", "must be an agent's name")
+                    if slot in verifying:
+                        bad(f"roles.{slot}", "is a verifying slot (a role step of a base stage, or an impact "
+                                             "rule's reviewer); a profile can't rebind it. Add a step with a "
+                                             "new slot instead")
+        return out
+
+    @staticmethod
+    def _stage_problems(stage, override, base, bad):
+        """The problems of one [profile.<name>.stage.<stage>] table, given the base [stage.<stage>]."""
+        key = f"stage.{stage}"
+        if not isinstance(override, dict):
+            bad(key, "must be a table")
+            return
+        # The keys the engine reads; others are allowed, as in a base [stage.*] table.
+        for k in STAGE_STRING_KEYS:
+            if k in override and not isinstance(override[k], str):
+                bad(f"{key}.{k}", "must be a string")
+        for k in STAGE_LIST_KEYS:
+            if k in override and not _is_strings(override[k]):
+                bad(f"{key}.{k}", "must be a list of strings")
+        if "steps" in override and not _is_tables(override["steps"]):
+            bad(f"{key}.steps", "must be a list of tables")
+        if "fallback" in override and not isinstance(override["fallback"], dict):
+            bad(f"{key}.fallback", "must be a table")
+        if not isinstance(base, dict):
+            return  # a stage with no base table: this is its table, and it may set any key
+        for k in STAGE_LOCKED_KEYS:
+            if k in override:
+                bad(f"{key}.{k}", f"a profile can't set `{k}` on a stage that has a base [stage.{stage}] table")
+        base_steps = base.get("steps")
+        if base_steps:
+            for k in ("skill", "script", "role"):
+                if k in override:
+                    bad(f"{key}.{k}", f"[stage.{stage}] runs `steps`; a profile can't also bind `{k}` to it")
+            if _is_tables(override.get("steps")) and isinstance(base_steps, list) \
+                    and not _contains_in_order(override["steps"], base_steps):
+                bad(f"{key}.steps", f"must keep every step of [stage.{stage}], unchanged and in the same order; "
+                                    "a profile may insert steps, never remove or reorder them")
+        elif "steps" in override:
+            bad(f"{key}.steps", f"[stage.{stage}] has no `steps`; a profile can't add them to it")
+
+    @property
+    def stage_tables(self):
+        """Every stage table by name, effective: the base's, and the selected profile's own stages."""
+        names = list(_table(self.raw.get("stage")))
+        names += [s for s in _table(self._selected().get("stage")) if s not in names]
+        return {name: self.stage(name) for name in names}
+
+    @property
+    def any_roles(self):
+        """{slot: [agent, …]} over the base [roles] and every profile's `roles` (R4).
+
+        The same whichever profile is selected. Only strings are kept, and a malformed table
+        is read for what is well-formed: this never raises.
+        """
+        out = {}
+        tables = [self.raw.get("roles")]
+        tables += [_table(p).get("roles") for p in _table(self.raw.get("profile")).values()]
+        for roles in tables:
+            for slot, agent in _table(roles).items():
+                if isinstance(slot, str) and isinstance(agent, str) and agent not in out.setdefault(slot, []):
+                    out[slot].append(agent)
+        return out
+
+    @property
+    def any_builder_slots(self):
+        """Builder slots over the base [stage.build] and every profile's `stage.build` (R4).
+
+        The same whichever profile is selected; strings only; never raises.
+        """
+        out = _builders(_table(self.raw.get("stage")).get("build"))
+        for profile in _table(self.raw.get("profile")).values():
+            out += [s for s in _builders(_table(_table(profile).get("stage")).get("build")) if s not in out]
+        return out
 
     @property
     def state_dir(self):
@@ -156,14 +396,21 @@ class Config:
 
     @property
     def stages(self):
+        """The stage list: the selected profile's `stages` if it sets one, else [lifecycle].stages."""
+        stages = self._selected().get("stages")
+        if stages is not None:
+            return list(stages)
         return list(self.raw.get("lifecycle", {}).get("stages", []))
 
     def stage(self, name):
-        return dict(self.raw.get("stage", {}).get(name, {}))
+        """A stage's table: the base [stage.<name>], with the selected profile's keys replacing its own."""
+        override = _table(self._selected().get("stage")).get(name, {})
+        return {**self.raw.get("stage", {}).get(name, {}), **override}
 
     @property
     def roles(self):
-        return dict(self.raw.get("roles", {}))
+        """slot -> agent: the base [roles], with the selected profile's `roles` over it."""
+        return {**self.raw.get("roles", {}), **_table(self._selected().get("roles"))}
 
     def resolve_role(self, slot):
         """Map a role slot to the agent bound to it (None if unbound)."""

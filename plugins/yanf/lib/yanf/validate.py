@@ -203,9 +203,11 @@ def _risk(art, repo):
         out.append(issue(ref, "risk-mismatch", f"risk is {m['risk']!r} but impact × likelihood gives {computed!r}"))
     if bool(m.get("impact")) != bool(m.get("likelihood")):
         out.append(issue(ref, "risk-partial", "rate both impact and likelihood, or neither", "warning"))
-    if m.get("role") and m["role"] not in repo.config.builder_slots:
+    # The base's builder slots and every profile's: the same answer whichever profile is selected.
+    builders = repo.config.any_builder_slots
+    if m.get("role") and m["role"] not in builders:
         out.append(issue(ref, "bad-role", f"role {m['role']!r} isn't a builder; add it to [stage.build].roles "
-                                          f"(builders: {', '.join(repo.config.builder_slots) or 'none'})"))
+                                          f"(builders: {', '.join(builders) or 'none'})"))
     fl, rules = risk_mod.floor(repo.config, list(m.get("scope") or []), exact=False)
     if fl and risk_mod.rank(m.get("impact")) < risk_mod.rank(fl):
         names = "; ".join(r["why"] or ", ".join(r["paths"]) for r in rules)
