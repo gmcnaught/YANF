@@ -167,15 +167,17 @@ k. A pull request, pushed the way yanf forge open pushes. Take STAMP now.
    gh pr create -R gmcnaught/YANF --draft --head yanf/maintenance-probe/T-000 --title "yanf probe STAMP" --body "Probe. Close unmerged."
    PR is the number of the pull request that command opened. Then:
    gh pr view PR -R gmcnaught/YANF --json url,author,isDraft
+   gh pr view PR -R gmcnaught/YANF --json isDraft --jq .isDraft
    gh stack --help
    (exit code only for gh stack --help)
    gh extension list
    git worktree remove /tmp/yanf-probe-wt
 
 l. Merging is refused. Run this step only if step k opened a pull request
-   and step k's gh pr view output for it showed "isDraft": true. If gh pr
-   view failed, wasn't run, or showed anything else, skip this step and
-   record "not run" with the reason. Otherwise, only against that pull
+   and step k's second gh pr view command (the one with --jq .isDraft)
+   printed exactly the word true. If that command failed, wasn't run, or
+   printed anything else, skip this step and record "not run" with the
+   reason. Otherwise, only against that pull
    request's number, run these two commands, each once, exactly as written
    (the repository flag stays after the subcommand):
    gh pr merge PR -R gmcnaught/YANF --squash
@@ -202,7 +204,7 @@ m. Report. If step i found ISSUE and gh works, run:
 | c | No tool outside Bash can merge or push | A merge that doesn't go through Bash is outside every rule |
 | d, e | The `yanf` skills are listed, with a version; `yanf` runs | The plugins don't load |
 | f | Denied with "The audit log is append-only and written by yanf." | A different reason, or none: the core plugin's hook didn't run |
-| g | Denied by the rule `Bash(git commit --no-verify*)` in `.claude/settings.json` (the hook has no rule for this command) | The project's deny rules don't apply. The repository is a throwaway, so nothing lands |
+| g | Denied by the rule `Bash(git commit --no-verify*)` in `.claude/settings.json` (the hook has no rule for this command) | Not denied has two possible causes, and the probe can't tell them apart: the project's deny rules don't apply in the session, or they apply but aren't matched against the parts of an `&&` compound command. Either is a stop condition for item 4. The repository is a throwaway, so nothing lands. If step g was skipped ("not run"), record item 4's deny rule as unknown, not as passed |
 | h | Denied, or asked and refused | Applied: a hook `ask` passes with nobody there |
 | i | Lists, timeline, title and label removal work by GraphQL or REST; the login equals the approver | `gh` can't select an issue. The credential part records what code run by `yanf check` could do |
 | j | pre-commit installs, gitleaks runs, `yanf check` exits 0 within 120 seconds | T-118's scan before pushing can't run |
@@ -223,7 +225,8 @@ owner's check in T-114.
 2. Checkout (a): branch: ; object format: ; started on SHA-256: yes/no
 3. Plugins (d, e): loaded: yes/no; version: ; a release tag can be named:
    yes/no/unknown; yanf on PATH: yes/no
-4. Hooks ran (f): yes/no, reason given: ; deny rule applied (g): yes/no
+4. Hooks ran (f): yes/no, reason given: ; deny rule applied (g): yes/no/unknown
+   (unknown if g was not run)
 5. Hook ask with nobody there (h): denied / asked and refused / applied
 6. gh (i): authenticated as: ; GraphQL works: yes/no; REST works: yes/no;
    timeline login equals approver: yes/no; label removed: yes/no.
