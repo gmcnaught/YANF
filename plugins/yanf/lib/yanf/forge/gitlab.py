@@ -89,6 +89,10 @@ class GitLabDriver(BaseDriver):
         """Not implemented for GitLab: the flags are unknown and no host call is made."""
         return protection(branch, "not-implemented")
 
+    def commit_ci(self, branch):
+        """Not implemented for GitLab: no host call is made."""
+        raise YanfFail("reading a branch's CI isn't implemented for GitLab", code="not-implemented")
+
     def create_pr(self, base, head, title, body):
         size = len(body.encode("utf-8"))
         if size > MAX_DESCRIPTION_BYTES:
