@@ -51,7 +51,7 @@ report the command and its error.
    (`.yanf/epics/*/updates/T-*/verify.md` and `verify-<n>.md`) whose
    frontmatter `created` is on or after `--since` (default: 30 days before
    today). A finding line starts `- ` under the report's `## Findings`
-   heading and reads `- [severity] path:line — what is wrong`. Use Grep for
+   heading and reads `- [severity] [category] path:line — what is wrong`. Use Grep for
    `^created:` to pick the reports and for `^- \[` to read their findings;
    don't read whole reports. Summaries, review guides and progress logs are
    not material.
