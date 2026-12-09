@@ -1,0 +1,35 @@
+{
+  "suite": "default",
+  "ran_at": "2026-12-09T03:23:07Z",
+  "ok": true,
+  "total_seconds": 81.31,
+  "budget_seconds": 120,
+  "over_budget": false,
+  "checks": [
+    {
+      "name": "validate",
+      "command": "python3 plugins/yanf/bin/yanf validate",
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 0.35
+    },
+    {
+      "name": "components",
+      "command": "python3 plugins/yanf/bin/yanf components",
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 0.08
+    },
+    {
+      "name": "test",
+      "command": "python3 tests/parallel.py",
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 80.88
+    }
+  ],
+  "cwd": "/Users/gmcnaught/projects/YANF/.yanf/worktrees/T-175",
+  "head": "d2fb1de9078a239c9d6e13288e18100ab0bc6c1b9e56431076690118baecacf1",
+  "branch": "yanf/managed-guardrails/T-175",
+  "clean": true
+}

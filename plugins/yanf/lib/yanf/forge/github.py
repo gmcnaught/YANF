@@ -45,6 +45,7 @@ of refusing; it still never runs `gh stack sync`.
 import os
 import re
 import tempfile
+from urllib.parse import quote, urlsplit
 
 from .base import BaseDriver, NativeCommand, check_branch, combine_ci, host_error, protection, stacking_result
 from ..errors import YanfFail
@@ -66,6 +67,15 @@ RULES_PATH = "repos/{owner}/{repo}/rules/branches/"
 _RULE_FLAGS = {"pull_request": "pull_request_required", "non_fast_forward": "force_push_blocked",
                "deletion": "deletion_blocked"}
 _PR_URL = re.compile(r"^https?://[^\s/]+/[^\s/]+/[^\s/]+/pull/\d+(?:[/?#]\S*)?$|^\d+$")
+# CI at a commit (`commit_ci`): the combined status of a ref, then the check runs of its commit.
+# `--jq` keeps only the fields read, so a check run's `output` (log text) never leaves gh.
+COMMITS_PATH = "repos/{owner}/{repo}/commits/"
+PAGE = 100  # the most either call returns; more than that is reported as `truncated`
+STATUS_JQ = "{sha, total_count, statuses: [.statuses[] | {context, state, target_url}]}"
+RUNS_JQ = "{total_count, check_runs: [.check_runs[] | {name, status, conclusion, html_url}]}"
+MAX_CHECKS = 20  # failing checks `commit_ci` returns
+MAX_CHECK_NAME = 200
+_SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 
 
 def _check_ci(item):
@@ -74,6 +84,36 @@ def _check_ci(item):
     if str(item.get("status") or "").upper() != "COMPLETED":
         return "pending"
     return "success" if str(item.get("conclusion") or "").upper() in _PASSING else "failure"
+
+
+def _entries(reply, key, text, optional):
+    """The list under `key` in a `commit_ci` reply, and whether the host has more than it returned.
+
+    `host-error` unless the reply is an object with an integer `total_count` and a list of objects
+    whose `text` fields are strings and whose `optional` fields are strings or null."""
+    items = reply.get(key) if isinstance(reply, dict) else None
+    total = reply.get("total_count") if isinstance(reply, dict) else None
+    if (not isinstance(items, list) or type(total) is not int or not all(
+            isinstance(i, dict) and all(isinstance(i.get(f), str) for f in text)
+            and all(isinstance(i.get(f), (str, type(None))) for f in optional) for i in items)):
+        raise host_error(f"`gh api` returned no list of {key.replace('_', ' ')} for the commit")
+    return items, total > len(items)
+
+
+def _shown(name):
+    """A check's name for a person to read: one line, no control or format characters, cut short."""
+    return "".join(c if c.isprintable() else " " for c in name)[:MAX_CHECK_NAME]
+
+
+def _http_url(url):
+    """`url` if it is a plain http(s) URL with a host, else None."""
+    if not isinstance(url, str) or not url.isprintable() or " " in url:
+        return None
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    return url if parts.scheme in ("http", "https") and parts.netloc else None
 
 
 def _head(pr):
@@ -236,6 +276,32 @@ class GitHubDriver(BaseDriver):
             raise host_error("`gh api` returned no list of rules for the branch")
         types = [r.get("type") for r in rules if isinstance(r, dict)]
         return protection(branch, "rulesets", {flag: kind in types for kind, flag in _RULE_FLAGS.items()})
+
+    def commit_ci(self, branch):
+        """CI at the tip of `branch`: `{"sha", "ci", "checks", "truncated"}`. Two reads (`gh api`
+        with `--jq`, no method or field flag): the combined status, which names the commit, then
+        that commit's check runs, so a branch that moves between the calls doesn't mix two commits.
+
+        `ci` is one of `base.CI_STATES`; `checks` is the failing ones, at most MAX_CHECKS, each
+        `{"name", "url"}`. `truncated`: the host has more statuses or runs than one page returned;
+        `ci` is then `failure` if one was seen and `pending` otherwise, never `success`.
+        Raises `host-error` when a call fails or a reply isn't the object asked for."""
+        path = COMMITS_PATH + quote(check_branch(branch), safe="/")
+        reply = self._json("api", f"{path}/status?per_page={PAGE}", "--jq", STATUS_JQ)
+        statuses, more_statuses = _entries(reply, "statuses", ("context", "state"), ())
+        sha = reply.get("sha")
+        if not isinstance(sha, str) or not _SHA.fullmatch(sha):
+            raise host_error("`gh api` returned no commit sha for the branch")
+        reply = self._json("api", f"{COMMITS_PATH}{sha}/check-runs?per_page={PAGE}", "--jq", RUNS_JQ)
+        runs, more_runs = _entries(reply, "check_runs", ("name", "status"), ("conclusion",))
+        found = [(_check_ci(s), s["context"], s.get("target_url")) for s in statuses]
+        found += [(_check_ci(r), r["name"], r.get("html_url")) for r in runs]
+        truncated = more_statuses or more_runs
+        ci = combine_ci(state for state, _, _ in found)
+        if truncated and ci != "failure":
+            ci = "pending"
+        checks = [{"name": _shown(name), "url": _http_url(url)} for state, name, url in found if state == "failure"]
+        return {"sha": sha, "ci": ci, "checks": checks[:MAX_CHECKS], "truncated": truncated}
 
     def edit_pr(self, pr, title, body):
         """Set a pull request's title and body. The body goes through a file, as in `create_pr`."""

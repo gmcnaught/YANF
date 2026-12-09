@@ -2,9 +2,9 @@
 name: profiles
 title: "Profiles: named overrides of stages and bindings in yanf.toml, selected per run"
 prd: profiles
-status: in-progress
+status: open
 created: 2026-12-08T19:53:10Z
-updated: 2026-12-08T23:41:03Z
+updated: 2026-12-09T03:37:01Z
 tracker_ref: "88"
 ---
 

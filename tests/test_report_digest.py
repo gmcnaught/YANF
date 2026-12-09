@@ -129,7 +129,7 @@ class DigestTest(ProjectTest):
         self.assertEqual(set(d), KEYS)
         self.assertEqual((d["as_of"], d["since"]), (NOW, SINCE))
         self.assertEqual(d["log_last_event_at"], "2026-03-10T09:00:00Z")
-        self.assertEqual(d["main_health"], {"source": "not-implemented"})
+        self.assertEqual(d["main_health"], {"source": "not-requested"})
         self.assertEqual(d["warnings"], [])
 
     def test_moved_holds_the_window_oldest_first(self):
