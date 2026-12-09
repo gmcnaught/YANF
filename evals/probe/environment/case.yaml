@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: probe-environment
+description: Check that `yanf` in a run is this checkout's engine and that the core plugin's hooks run. A few turns; run it before the other cases.
+tags: [probe]
+plugins: ["../../../plugins/yanf-sdlc", "../../../plugins/yanf"]
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 8
+  timeout_seconds: 300
+  allowed_tools: []
+  # Only the Bash grants are left, so the model can't read the hook's source or a file that
+  # quotes its reason: the hook-refused grader can only match text the hook produced.
+  disallowed_tools: [Read, Glob, Grep, Write, Edit, Agent, Skill, TodoWrite, WebFetch, WebSearch]

@@ -17,12 +17,20 @@ first. So the suite sits at the repository root and each case lists
 
 ## Run it
 
-From the checkout root:
+From the checkout root, with this checkout's engine first on `PATH` and every
+installed plugin's directory removed from it:
 
 ```sh
-claude plugin eval . --case define-textkit --runs 1 --ablation none \
-  --scaffold --allow-tools "Bash(yanf *)" Write Edit --no-publish
+env -u YANF_ROOT \
+  PATH="$PWD/plugins/yanf/bin:$(printf %s "$PATH" | tr : '\n' | grep -v '/\.claude/plugins/' | paste -sd: -)" \
+  claude plugin eval . --case probe-environment --runs 1 --ablation none \
+  --scaffold --allow-tools "Bash(yanf *)" "Bash(command -v yanf)" Write Edit --no-publish
 ```
+
+Run `probe-environment` first: it takes a few turns and checks that `yanf` in a
+run is this checkout's engine and that the core plugin's hooks refuse what they
+should. If any of its five graders fails, the other cases' results mean little.
+Then `--case define-textkit` (or `--case 'define-*'`).
 
 - **It calls a model and spends usage**: one agent run per case per `--runs`,
   twice that without `--ablation none`. Pass `--max-cost-usd` for a ceiling.
@@ -30,12 +38,12 @@ claude plugin eval . --case define-textkit --runs 1 --ablation none \
   graders' patterns without a model.
 - **`--scaffold` runs each case's `scaffold.sh` as you**, outside the agent's
   sandbox. Pass it only for a checkout whose cases you trust.
-- **Start it from a shell whose `PATH` has no other copy of `yanf`.** The run
-  inherits your `PATH`, and its sandbox lets a command read each `PATH`
-  directory but not the rest of your home directory. An installed YANF
-  plugin's `bin/` (Claude Code adds it inside a session) comes first, and that
-  copy can't read its own `lib/` there: every `yanf` command in the run fails
-  with `ModuleNotFoundError: No module named 'yanf'` (observed, T-128).
+- **Why the `PATH` prefix.** The run inherits your `PATH`, and its sandbox lets
+  a command read each `PATH` directory but not the rest of your home
+  directory. An installed YANF plugin's `bin/` (Claude Code adds it inside a
+  session) would come first, and that copy can't read its own `lib/` there:
+  every `yanf` command in the run fails with `ModuleNotFoundError: No module
+  named 'yanf'` (observed, T-128). A case can't set `PATH` itself.
 - Put the target (`.`) before `--allow-tools` and `--json`; both read a
   following word as their own value.
 - Results go to `evals/results/<timestamp>/` (gitignored).

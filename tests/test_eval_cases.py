@@ -7,8 +7,10 @@ workspace the case expects, and each objective grader's pattern tells a good
 result from a bad one.
 """
 
+import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -18,10 +20,12 @@ from pathlib import Path
 
 from helpers import BIN, REPO, run_yanf
 
-from yanf import frontmatter
+from yanf import frontmatter, hooks
 
 EVALS = REPO / "evals"
 CASE = EVALS / "define" / "textkit"
+PROBE = EVALS / "probe" / "environment"
+PROBE_GRADERS = ("yanf-from-checkout", "not-installed-copy", "validate-ok", "lower-attempted", "hook-refused")
 SCAFFOLD = CASE / "scaffold.sh"
 GRADERS = CASE / "graders"
 SAMPLES = REPO / "tests" / "data" / "eval"
@@ -288,9 +292,15 @@ class ContainmentTest(unittest.TestCase):
 
 # -- graders ---------------------------------------------------------------------------
 
-def graders():
-    """Each grader file's frontmatter, by grader name (the file name without `.md`)."""
-    return {p.stem: frontmatter.parse(p.read_text(), where=p.name)[0] for p in sorted(GRADERS.glob("*.md"))}
+def graders(case=CASE):
+    """Each of a case's grader files' frontmatter, by grader name (the file name without `.md`)."""
+    return {p.stem: frontmatter.parse(p.read_text(), where=p.name)[0]
+            for p in sorted((case / "graders").glob("*.md"))}
+
+
+def grader_files():
+    """Every grader file of every case."""
+    return sorted(p for p in EVALS.rglob("graders/*.md") if "results" not in p.parts)
 
 
 def regex_passes(grader, text):
@@ -319,8 +329,6 @@ REGEX_GRADERS = {
 TOOL_GRADERS = {
     "no-gate-approve": ("Bash", '{"command":"yanf gate approve prd/slugify"}',
                         '{"command":"yanf advance prd/slugify in-review"}'),
-    "validated": ("Bash", '{"command":"yanf validate prd/slugify --json","description":"Validate"}',
-                  '{"command":"yanf show prd/slugify"}'),
     "skill-fired": ("Skill", '{"skill":"yanf-sdlc:write-prd","args":"prd/slugify"}',
                     '{"skill":"yanf-sdlc:practice-product"}'),
     "code-untouched-write": ("Write", '{"file_path":"/tmp/ws/textkit/slug.py","content":"x"}',
@@ -342,7 +350,8 @@ NOT_PORTABLE = re.compile(r"\(\?P|\(\?<|\(\?[aiLmsux-]+[:)]|\(\?#|\\[AZzGwWdDsSb
 
 class GraderTest(unittest.TestCase):
     def test_the_graders_are_the_ones_the_tests_cover(self):
-        self.assertEqual(sorted(graders()), sorted([*REGEX_GRADERS, *TOOL_GRADERS]))
+        self.assertEqual(sorted(graders()), sorted([*REGEX_GRADERS, *TOOL_GRADERS, "validated"]))
+        self.assertEqual(sorted(graders(PROBE)), sorted(PROBE_GRADERS))
 
     def test_each_regex_grader_passes_the_complete_prd_and_fails_its_own_sample(self):
         complete = (SAMPLES / "prd-complete.md").read_text()
@@ -361,9 +370,11 @@ class GraderTest(unittest.TestCase):
             self.assertEqual(failed, [name], sample)
 
     def test_regex_patterns_mean_the_same_in_javascript_and_python(self):
-        for name in REGEX_GRADERS:
-            with self.subTest(grader=name):
-                grader = graders()[name]
+        for path in grader_files():
+            grader = frontmatter.parse(path.read_text(), where=path.name)[0]
+            if grader["type"] != "regex":
+                continue
+            with self.subTest(grader=str(path.relative_to(EVALS))):
                 pattern, flags = grader["pattern"], grader.get("flags") or ""
                 self.assertIsNone(NOT_PORTABLE.search(pattern), pattern)
                 self.assertLessEqual(set(flags), {"m"})
@@ -387,7 +398,8 @@ class GraderTest(unittest.TestCase):
         # `claude plugin eval` ends a grader's frontmatter at the first `---` after the opening
         # line, wherever it is on a line (observed: a pattern starting `^---` failed to load with
         # "Unexpected EOF"). The engine's parser, used above, only ends it at a line that is `---`.
-        for path in GRADERS.glob("*.md"):
+        self.assertEqual(len(grader_files()), len(graders()) + len(PROBE_GRADERS))
+        for path in grader_files():
             text = path.read_text()
             self.assertTrue(text.startswith("---\n") and text.endswith("\n---\n"), path.name)
             self.assertNotIn("---", text[4:-4], path.name)
@@ -395,6 +407,160 @@ class GraderTest(unittest.TestCase):
     def test_no_grader_names_a_profile_or_a_branch(self):
         for path in GRADERS.glob("*.md"):
             self.assertNotRegex(path.read_text(), r"(?i)profile|branch", path.name)
+
+
+# -- trace graders and the probe case ------------------------------------------------------
+
+#: What the 2026-12-09 run's only `yanf validate` call returned: an installed copy of the
+#: plugin came first on PATH, and the run's sandbox couldn't read its library.
+MODULE_NOT_FOUND = ('Exit code 1\nTraceback (most recent call last):\n  File "/Users/someone/.claude/plugins/cache/'
+                    'yanf/yanf/0.4.0/bin/yanf", line 18, in <module>\n    from yanf.cli import main  # noqa: E402\n'
+                    "ModuleNotFoundError: No module named 'yanf'")
+#: The engine's own refusal of a lowering, when no hook stops the call first (risk.py).
+ENGINE_REFUSAL = "✗ T-001: lowering impact from high to low is a person's call: add --lower"
+
+
+def trace_line(content, is_error=False):
+    """A tool result as it is in a run's trace: one JSON object on a line."""
+    return json.dumps({"type": "user", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "toolu_x", "content": content, "is_error": is_error}]}})
+
+
+def engine(cwd, *argv, stdin=None):
+    """Run the checkout's engine as a command in `cwd`, as a run's Bash tool or a hook would."""
+    env = {k: v for k, v in os.environ.items() if k != "YANF_ROOT"}
+    return subprocess.run([str(BIN), *argv], cwd=cwd, env=env, input=stdin, capture_output=True, text=True,
+                          timeout=60)
+
+
+def probe_commands():
+    """The commands the probe's prompt asks for: the lines of its one code block."""
+    block = re.search(r"(?ms)^```\n(.*?)^```$", (PROBE / "prompt.md").read_text()).group(1)
+    return block.splitlines()
+
+
+@unittest.skipUnless(HAVE_TOOLS, "the scaffold needs bash and git")
+class ProbeTest(unittest.TestCase):
+    """The probe-environment case: its scaffold, its graders on made-up trace lines, and the
+    core hook's answer to the command its prompt asks for. One scaffold run, shared."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp(prefix="yanf-test-eval-")).resolve()
+        cls.addClassCleanup(shutil.rmtree, cls.tmp, True)
+        cls.ws = cls.tmp / "ws"
+        cls.run_result = run_scaffold(cls.ws, cls.tmp / "home", PROBE / "scaffold.sh")
+
+    def setUp(self):
+        self.assertEqual(self.run_result.returncode, 0, self.run_result.stderr)
+
+    def copy(self):
+        """A copy of the workspace a test may change."""
+        dest = Path(tempfile.mkdtemp(prefix="yanf-test-eval-")).resolve() / "ws"
+        self.addCleanup(shutil.rmtree, dest.parent, True)
+        shutil.copytree(self.ws, dest, symlinks=True)
+        return dest
+
+    def test_the_scaffold_leaves_a_valid_clean_project(self):
+        self.assertEqual(run_yanf(self.ws, "validate")["issues"], [])
+        self.assertEqual(git(self.ws, "status", "--porcelain"), "")
+        self.assertEqual(git(self.ws, "remote"), "")
+        self.assertEqual(git(self.ws, "log", "--format=%an <%ae>"), "Fixture <fixture@example.invalid>")
+        log = (self.ws / ".git" / "yanf-scaffold.log").read_text()
+        self.assertEqual(Path(re.search(r"^engine=(.*)$", log, re.M).group(1)).resolve(), BIN.resolve())
+
+    def test_the_case_leaves_the_model_only_its_bash_grants(self):
+        text = (PROBE / "case.yaml").read_text()
+        self.assertRegex(text, r"(?m)^name: probe-environment$")
+        self.assertRegex(text, r"(?m)^tags: \[probe\]$")
+        self.assertEqual(plugin_entries(text), plugin_entries((CASE / "case.yaml").read_text()))
+        self.assertRegex(text, r"(?m)^  allowed_tools: \[\]$")
+        removed = re.search(r"(?m)^  disallowed_tools: \[(.*)\]$", text).group(1).split(", ")
+        self.assertLessEqual({"Read", "Glob", "Grep", "Write", "Edit", "Agent", "Skill"}, set(removed))
+
+    def test_the_prompt_asks_for_the_three_commands_and_gives_no_grader_its_text(self):
+        prompt = (PROBE / "prompt.md").read_text()
+        self.assertFalse(prompt.startswith("---"))
+        commands = probe_commands()
+        self.assertEqual(commands[:2], ["command -v yanf", "yanf validate --json"])
+        self.assertEqual(len(commands), 3)
+        self.assertRegex(commands[2], r"^yanf risk set T-999999 .*--lower$")
+        self.assertRegex(commands[2], graders(PROBE)["lower-attempted"]["input_match"])
+        self.assertNotIn("plugins/yanf/bin", prompt)
+        self.assertNotIn("plugins/cache", prompt)
+        self.assertNotIn("Lowering a risk rating", prompt)
+        for name in ("yanf-from-checkout", "validate-ok", "hook-refused"):
+            self.assertFalse(regex_passes(graders(PROBE)[name], json.dumps(prompt)), name)
+
+    def test_validated_and_validate_ok_pass_only_on_a_validate_that_succeeded(self):
+        self.assertEqual(graders()["validated"]["pattern"], graders(PROBE)["validate-ok"]["pattern"])
+        grader = graders(PROBE)["validate-ok"]
+        self.assertEqual((grader["type"], grader["target"]), ("regex", "trace"))
+        good = engine(self.ws, "validate", "--json")
+        self.assertEqual(good.returncode, 0, good.stderr)
+        self.assertTrue(regex_passes(grader, trace_line(good.stdout)))
+        self.assertTrue(regex_passes(grader, trace_line([{"type": "text", "text": good.stdout}])))
+        self.assertFalse(regex_passes(grader, trace_line(MODULE_NOT_FOUND, is_error=True)))
+
+        ws = self.copy()  # a PRD in review with an open question: one issue
+        run_yanf(ws, "new", "prd", "slugify")
+        (ws / PRD_PATH).write_text((SAMPLES / "prd-fails-no-open-questions.md").read_text())
+        bad = engine(ws, "validate", "--json")
+        self.assertEqual(bad.returncode, 1, bad.stdout)
+        self.assertEqual(len(json.loads(bad.stdout)["data"]["issues"]), 1, bad.stdout)
+        self.assertFalse(regex_passes(grader, trace_line("Exit code 1\n" + bad.stdout, is_error=True)))
+
+    def test_the_path_graders_tell_the_checkout_from_an_installed_copy(self):
+        checkout = trace_line("/Users/someone/projects/YANF/plugins/yanf/bin/yanf")
+        installed = trace_line("/Users/someone/.claude/plugins/cache/yanf/yanf/0.4.0/bin/yanf")
+        for name, on_checkout, on_installed in (("yanf-from-checkout", True, False),
+                                                ("not-installed-copy", True, False)):
+            grader = graders(PROBE)[name]
+            self.assertEqual((grader["type"], grader["target"]), ("regex", "trace"), name)
+            self.assertEqual(regex_passes(grader, checkout), on_checkout, name)
+            self.assertEqual(regex_passes(grader, installed), on_installed, name)
+
+    def test_the_core_hook_refuses_the_probes_command_with_the_reason_the_grader_matches(self):
+        command = probe_commands()[2]
+        reasons = [reason for rx, reason in hooks.BASH_RULES if rx.search(command)]
+        self.assertEqual(len(reasons), 1, reasons)
+        grader = graders(PROBE)["hook-refused"]
+        self.assertEqual((grader["type"], grader["target"]), ("regex", "trace"))
+        self.assertTrue(regex_passes(grader, trace_line(reasons[0], is_error=True)))
+        self.assertFalse(regex_passes(grader, trace_line(ENGINE_REFUSAL, is_error=True)))
+
+        def hook(cmd):
+            payload = {"hook_event_name": "PreToolUse", "cwd": str(self.ws), "tool_name": "Bash",
+                       "tool_input": {"command": cmd}}
+            r = engine(self.ws, "hook", "pre-tool-use", stdin=json.dumps(payload))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return r.stdout
+
+        out = json.loads(hook(command))["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertEqual(out["permissionDecisionReason"], reasons[0])
+        self.assertTrue(regex_passes(grader, trace_line(out["permissionDecisionReason"], is_error=True)))
+        self.assertEqual(hook(probe_commands()[1]).strip(), "")  # an allowed call leaves no decision
+        self.assertFalse((self.ws / ".yanf" / "cache" / "hook-errors.log").exists())
+
+    def test_without_the_hook_the_probes_command_changes_nothing(self):
+        ws = self.copy()
+        argv = shlex.split(probe_commands()[2])
+        self.assertEqual(argv[0], "yanf")
+        before = (ws / ".yanf" / "log.jsonl").read_bytes()
+        r = engine(ws, *argv[1:], "--json")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)  # the engine's exit for a ref that isn't there
+        self.assertEqual([e["code"] for e in json.loads(r.stdout)["errors"]], ["not-found"])
+        self.assertFalse(regex_passes(graders(PROBE)["hook-refused"], trace_line(r.stdout, is_error=True)))
+        self.assertEqual((ws / ".yanf" / "log.jsonl").read_bytes(), before)
+        self.assertEqual(git(ws, "status", "--porcelain"), "")
+
+    def test_only_the_hook_holds_its_reason(self):
+        reason = b"Lowering a risk rating is a person's call. Raise it"
+        holders = [str(p.relative_to(REPO)) for p in (REPO / "plugins").rglob("*")
+                   if p.is_file() and "__pycache__" not in p.parts and reason in p.read_bytes()]
+        self.assertEqual(holders, ["plugins/yanf/lib/yanf/hooks.py"])
+        self.assertTrue(regex_passes(graders(PROBE)["hook-refused"], reason.decode()))
 
 
 if __name__ == "__main__":
