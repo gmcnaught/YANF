@@ -4,7 +4,7 @@ title: "Add verify steps with [[extend]], checked by the engine"
 prd: extend-role-overlays
 status: in-progress
 created: 2026-12-08T20:00:32Z
-updated: 2026-12-08T23:41:03Z
+updated: 2026-12-09T03:37:13Z
 tracker_ref: "45"
 ---
 
