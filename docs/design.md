@@ -268,8 +268,10 @@ from cron, CI or a terminal.
 
 **Conventions every command follows**
 
-- Python ≥ 3.11, **standard library only** (`tomllib`, `json`, `subprocess`,
-  `urllib`), so nothing needs installing.
+- Python ≥ 3.11. The engine imports only the standard library today
+  (`tomllib`, `json`, `subprocess`, `urllib`), so nothing needs installing.
+  That is not a rule: prefer a maintained library, a Claude Code feature or a
+  code-host feature over hand-written parsers and enforcement (§8).
 - `--json` prints one object for agents to read:
   `{"ok": bool, "data": …, "errors": [...], "next": [...]}`. Without
   `--json`, it prints short readable markdown.
@@ -539,8 +541,8 @@ preview and GitLab's `glab stack` is experimental. So:
   stacked on it, and writes the `restack.json` note (§5), which `yanf inbox`
   shows until a person resolves the merge and reruns restack.
 - **YANF's own pushes are never forced** (decided for M3; wording corrected
-  by prd/forge-open-fixes). Restack merges rather than rebases, so the
-  hook's force-push denial needs no exception. One command YANF runs does
+  by prd/forge-open-fixes). Restack merges rather than rebases, so it
+  never needs a forced push. One command YANF runs does
   push with `--force-with-lease`: `gh stack submit` (see "The one push YANF
   doesn't make itself"). Native commands that rewrite branches are never
   run: everything native on GitLab (`glab stack sync` force-pushes; with
@@ -627,8 +629,9 @@ preview and GitLab's `glab stack` is experimental. So:
   `restack`, never
   forced, never to `main`, `master` or the base branch, with no tags,
   submodules or push options, and only when `origin` has exactly one fetch
-  URL and one push URL, the same one. These pushes run inside `yanf`, so Claude Code's hooks
-  don't see them; the guard enforces the same limits the hooks do.
+  URL and one push URL, the same one. These pushes run inside `yanf`, where
+  neither Claude Code's hooks nor its permission rules see them; the guard is
+  their limit.
 - **The one push YANF doesn't make itself.** With native stacking on GitHub,
   `yanf forge open` sends the verified commit of the task and of each
   ancestor through the guard first and then runs
@@ -662,7 +665,7 @@ preview and GitLab's `glab stack` is experimental. So:
 | Gate | Check | Enforcement |
 |---|---|---|
 | **PRD approval** | `yanf gate check prd/<name>`: approval recorded with a person's identity (tracker label or transition by a non-bot user; for markdown, `yanf gate approve` run by a person) | A `PreToolUse` hook denies agents `yanf gate approve *` and any edit that sets `approved_by`. Stages that consume `prd:approved` refuse to start otherwise. |
-| **Merge** | Pull request approved by a person, on the commit that was verified | Branch protection on `main` is the control: for YANF's own repository, the "Protect Main" ruleset requires a pull request, dismisses stale reviews when new commits are pushed, and blocks force-pushes and deletion. Defense in depth: permission deny rules plus a hook for `gh pr merge`, `gh stack merge`, `glab mr merge` and the same merge through the host's API (`gh api` with `pulls/<n>/merge` or `merge-async`, `gh api graphql` with `mergePullRequest` or `enqueuePullRequest`, `glab api` with `merge_requests/<n>/merge`), and a push allowlist (one explicit form, `git [-C <path>]… push [opts] <remote> <src>:<dst>…`, never to `main`, `master`, the base branch or `HEAD`; config that could redirect a push is denied). `in-pr` and `yanf forge open` need the verify report's `commit` at the branch's tip, and `open` pushes that commit. The merge hook rule reads the command text, so it also denies a command that only mentions a merge command or endpoint (in a commit message, say) and a `gh api` GET of `pulls/<n>/merge`; that false denial is accepted. It doesn't cover `curl`, a script file or the web session: the ruleset is the control. |
+| **Merge** | Pull request approved by a person, on the commit that was verified | Branch protection on `main` is the control: for YANF's own repository, the "Protect Main" ruleset requires a pull request, dismisses stale reviews when new commits are pushed, and blocks force-pushes and deletion. In front of it, to catch mistakes early: a hook for `gh pr merge`, `gh stack merge`, `glab mr merge` and the same merge through the host's API (`gh api` with `pulls/<n>/merge` or `merge-async`, `gh api graphql` with `mergePullRequest` or `enqueuePullRequest`, `glab api` with `merge_requests/<n>/merge`), and Claude Code permission deny rules for the usual merge, force-push and push-to-base commands. The hook has no push rule. `in-pr` and `yanf forge open` need the verify report's `commit` at the branch's tip, and `open` pushes that commit. The merge hook rule reads the command text, so it also denies a command that only mentions a merge command or endpoint (in a commit message, say) and a `gh api` GET of `pulls/<n>/merge`; that false denial is accepted. It doesn't cover `curl`, a script file or the web session: the ruleset is the control. |
 | **Proposals** | Changes to plan, priority or scope are applied only after a person accepts them | A `PreToolUse` hook denies agents `yanf proposal accept *` and `yanf proposal reject *`; the PM loop's allowlist omits them as well |
 | **Risk-based extras** | Extra gates and requirements by risk tier (§8.1) | Same mechanism as PRD approval. Agents and scripts can only raise risk; only a person can lower it |
 | **Task scope** | Edits stay inside the task's `scope` globs | A `PreToolUse` hook on Edit/Write returns `ask` for paths outside scope, so an agent can't wander across the codebase unnoticed |
@@ -673,29 +676,39 @@ what to look at) and lands in `yanf inbox`. As agents get faster, approvals
 become the bottleneck, so making them quick to decide matters as much as
 making them safe.
 
-**Push guardrails are defense in depth (owner's decision, 2026-12-03).** The
-control that keeps unreviewed commits off `main` is server-side: branch
-protection that refuses direct pushes, and reviews dismissed when a pull
-request gets new commits. On YANF's own repository that is the "Protect Main"
-ruleset (pull request required, stale reviews dismissed on push, no force
-pushes, no deletion). `yanf forge preflight` reports whether the base branch
-has that control (`base_protection`, read from GitHub's rulesets; classic
-branch protection isn't read, so a repository protected only that way gets a
-false warning). It is a report: nothing gates on it and YANF changes no host
-setting. The `PreToolUse` push rule sits in front of the ruleset. It reads
-the command text only, runs no git, and allows one explicit push form with
-both ends named. It finds `git` anywhere in a command (behind wrappers, in
-subshells and substitutions) and allows only git's builtin commands. It
-limits what git's output may be piped or substituted into, and denies any
-other `push` word after `git`. It also denies config that could turn a
-command into a push or change one (`-c`, `--config-env`, `GIT_CONFIG*`,
-`git config` writes, git's config files). The push checks fail closed: an
-internal error denies the git command. Every other hook rule fails open. The
-routes the hook can't see are accepted residuals, tracked in I-016 (config a
-crafted repository or `git clone -c` attaches to an allowed push, pushes from
-script files and interpreters, ext transports, a few false denies). No more
-per-push hardening is planned; branch protection covers them. docs/cli.md has
-the full rule.
+**Shared, managed tools hold what they can (owner's decision, 2026-12-08).**
+A person reviews every pull request to `main`, the risk to cover is agent
+error rather than a deliberate bypass, and maintained components are preferred
+to hand-written ones. So each concern sits with the tool built for it:
+
+| Concern | Held by |
+|---|---|
+| The base branch: pull request required, no force push, no deletion | the code host's ruleset |
+| Tests and file hygiene on every pull request | CI, as required status checks |
+| Secrets and broken files at commit time | pre-commit, pre-commit-hooks, gitleaks |
+| Early refusal of the usual wrong commands | Claude Code permission rules |
+| YANF's own rules (approvals, roles, task scope) | a small hook |
+
+On YANF's own repository the ruleset is "Protect Main" (pull request required,
+stale reviews dismissed on push, no force pushes, no deletion, nobody exempt).
+`yanf forge preflight` reports whether the base branch has that control
+(`base_protection`, read from GitHub's rulesets; classic branch protection
+isn't read, so a repository protected only that way gets a false warning). It
+is a report: nothing gates on it and YANF changes no host setting.
+
+The hook used to read every git command: a shell tokenizer, a git command
+parser, one allowed push form, and rules about git settings and check
+evidence. That was removed (T-175). It denied harmless commands (a search for
+the words `git push`, git output piped to `python3`), and everything it
+guarded is held above. **What got looser:** a project whose host doesn't
+protect its base branch has no check on pushes to it; `/yanf:init` tells the
+person to protect it, and `yanf readiness` reports whether CI runs a
+pre-commit config. Permission rules match command text and aren't a security
+boundary; they catch mistakes. Every hook rule fails open. Looked at and not
+used: cc-safety-net, longline, hook-rs, claude-code-guardian,
+destructive_command_guard and claude-safety-guard (fit, maintenance or
+license); bashlex and tree-sitter-bash (no shell parser is needed once the
+rules above hold). docs/cli.md lists what the hook still denies.
 
 **Verify is bound to a commit.** `yanf check --task` records the `head`,
 `branch` and `clean` state it checked. A PASS from `yanf review record` needs
@@ -705,8 +718,9 @@ or through `yanf forge open`) requires that commit at the branch's local tip.
 Origin's branch must be absent, at that commit, or at an ancestor of it.
 `forge open` pushes that sha, not the branch, so commits made after verify
 never ship as verified. In a native stack, each ancestor must be at its
-verified commit or already on origin. The hook denies hand edits to
-`check.json` and to a report's `commit:`.
+verified commit or already on origin. No hook guards `check.json` or a
+report's `commit:` against a hand edit: CI runs the whole suite on each pull
+request, so evidence written by hand can't merge a failing change.
 
 **Limits, not watching.** Each role's agent file declares only the tools it
 needs, scheduled sessions run on allowlists, and credentials are scoped per
@@ -1134,8 +1148,9 @@ request.
    (Atlassian MCP connector) and reuses its conventions: config fields, ADF
    bodies, transition lookup, bug linking. `jira-rest` is only for runs with
    no agent.
-4. ~~Python version~~ **Decided:** Python 3.11 or later, standard library
-   only.
+4. ~~Python version~~ **Decided:** Python 3.11 or later. The
+   standard-library-only rule was dropped (owner, 2026-12-08): reuse maintained
+   components.
 5. **Profiles:** are per-change profiles (`quick`, `full`) useful from day
    one, or later?
 6. ~~Where `yanf inbox` lives~~ **Decided:** command line only for now. A

@@ -171,8 +171,9 @@ and report the command and its error.
    ```
    One digest per date: posting again replaces that day's.
 
-If a hook denies a here-document (it does when the text looks like a push or
-merge command), write the body with Write to a new file under
+If a hook denies a here-document (it does when the text has a merge command
+or endpoint, such as `gh pr merge`, or the words of a people-only `yanf`
+command), write the body with Write to a new file under
 `/tmp/yanf-pm-pass/` (in the temp directory, outside the project, as the
 engine requires) and pass that path to `--body-file`. Write is for those
 files only.

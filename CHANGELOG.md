@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased
+
+### Guardrails on shared, managed tools
+- **The hook holds only YANF's own rules** (`hooks.py`: 1,674 lines to 332):
+  the merge commands, the approval command, approval fields, lowered ratings,
+  the audit log, `yanf.toml`, planning roles, task scope, skipped checks and
+  `subagent-stop`. These decide as before.
+- **Removed from the hook:** the shell reader with its one allowed push form,
+  the git settings rules, and the check-evidence rules (`check.json`, a verify
+  report's `commit:`). Commands they denied by mistake now run: a search for
+  the words `git push`, a here-document that mentions git settings, git
+  output piped to `python3`. Every hook rule now fails open.
+- **What got looser: a project whose code host doesn't protect its base
+  branch has no check on pushes to it.** Protect the base branch on the host
+  (pull request required, no force push, no deletion). `/yanf:init` says so
+  and offers a pre-commit config and permission rules; `yanf readiness` has a
+  new `hygiene` check that reports whether CI runs a pre-commit config. The
+  hook takes effect when this release is installed.
+- **In this repository:** `.pre-commit-config.yaml` (pre-commit-hooks and
+  gitleaks, pinned, checks only, plus `yanf validate`), run by a `hygiene`
+  entry under `[feedback]` and by a `hygiene` CI job that also scans every
+  file's contents for secrets; `.claude/settings.json` denies the usual
+  merge, force-push, push-to-`main` and `--no-verify` commands. Permission
+  rules catch mistakes and aren't a security boundary.
+- **Owner's step after merge:** add `hygiene` to the "Protect Main" ruleset's
+  required status checks. `test (3.11)` and `test (3.13)` are already
+  required, and GitHub's push protection for secrets is already on. Require a
+  check by the name shown on a pull request: a matrix job reports as
+  `test (3.11)`, never as `test`, and requiring a name that never reports
+  blocks every merge.
+
 ## 0.4.0 — 2026-12-08
 
 ### PM loop on GitHub Issues, by hand (M4, first slices)

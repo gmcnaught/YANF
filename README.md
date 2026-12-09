@@ -63,8 +63,9 @@ your own terminal, and merge the pull requests.
 | Path | What |
 |---|---|
 | `plugins/yanf/bin/yanf` | Entry point |
-| `plugins/yanf/lib/yanf/` | The engine (standard library only) |
-| `plugins/yanf/hooks/hooks.json` | Guardrail hooks (`yanf hook …`) |
+| `plugins/yanf/lib/yanf/` | The engine |
+| `plugins/yanf/hooks/hooks.json` | Guardrail hooks (`yanf hook …`): YANF's own rules (approvals, merges, roles, task scope) |
+| `.pre-commit-config.yaml`, `.claude/settings.json` | File hygiene and secret scanning (pre-commit, gitleaks), and permission rules for the usual wrong commands |
 | `plugins/yanf/skills/` | `/yanf:run` (conductor) and `/yanf:init` |
 | `plugins/yanf/templates/yanf.toml` | Default lifecycle composition |
 | `plugins/yanf-sdlc/` | Default roles (`agents/`), stage and practice skills (`skills/`) |
