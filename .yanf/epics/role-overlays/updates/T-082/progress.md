@@ -66,3 +66,23 @@ Open:
   parser follows the task's rule (commas outside parentheses) and refuses the unclear forms.
   The PRD's last criterion (the scratch-project run) is the check against Claude Code itself.
 - The technical notes ask for `harness-engineer` as a verify step; no impact rule adds it.
+
+## 2026-12-09, after the harness review
+- Did: `parse` now also reads `disallowedTools` (`AgentFile.disallowed_tools`, `[]` without
+  the key; an unclear value is `bad-base`). `generate` raises `ValueError` for an overlay
+  tool the base disallows, and checks the same on the text it reads back.
+- Decided: a disallowed entry with a pattern (`Bash(rm *)`) refuses the tool's name (`Bash`)
+  too. Why: if `tools` wins over `disallowedTools` in Claude Code (unknown), writing
+  `tools: Bash` would drop the pattern's limit.
+- Decided: without an overlay `tools`, a base that lists a tool in both `tools` and
+  `disallowedTools` is copied as it is: the generated agent then says what the base says.
+- Did: `overlay_sha256` is a required keyword argument of `generate`. This closes the first
+  Open item above; the hash of zero bytes is no longer written.
+- Did: the `AgentFile` docstring says an empty `tools:` line reads as `[]` here although YAML
+  reads null and Claude Code may give every tool, so T-083 and T-085 must not report such a
+  base as having no tools. The subset check against `[]` stays, with a test.
+- Open, for the owner at T-083's plan approval (the epic's second decision): `generate`
+  still copies a base's `permissionMode`, `hooks` and `mcpServers` lines byte for byte, as R7
+  says. Claude Code ignores those keys in a plugin's agent and honors them in a project's,
+  so a generated agent could get permissions its base never had in effect. The harness
+  review rated this high; it is left unchanged here by the team lead's instruction.
