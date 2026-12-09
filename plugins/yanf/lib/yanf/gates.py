@@ -105,8 +105,8 @@ def approve(repo, ref, as_=None, via="terminal", quote=None):
         art.meta["approved_at"] = when
         art.meta["updated"] = when
     elif art.type == "task":
+        tier = risk_mod.task_tier(repo.config, art)
         if risk_mod.plan_approval(repo.config, art) is None:
-            tier = risk_mod.task_tier(repo.config, art)
             only = "high-risk tasks"
             if repo.config.maintenance is not None:
                 only += " and maintenance tasks above the tier maintenance takes without asking"

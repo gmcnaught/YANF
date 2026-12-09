@@ -704,7 +704,12 @@ guarded is held above. **What got looser:** a project whose host doesn't
 protect its base branch has no check on pushes to it; `/yanf:init` tells the
 person to protect it, and `yanf readiness` reports whether CI runs a
 pre-commit config. Permission rules match command text and aren't a security
-boundary; they catch mistakes. Every hook rule fails open. Looked at and not
+boundary; they catch mistakes. Every hook rule fails open on an internal
+error, with one exception: a `yanf.toml` that exists but doesn't load
+(`bad-config`) fails closed, because an invalid `yanf.toml` would otherwise
+turn every rule off. PreToolUse then denies every Bash and edit call, except
+an Edit, Write or MultiEdit of the control checkout's `yanf.toml`, which asks
+the person. Looked at and not
 used: cc-safety-net, longline, hook-rs, claude-code-guardian,
 destructive_command_guard and claude-safety-guard (fit, maintenance or
 license); bashlex and tree-sitter-bash (no shell parser is needed once the

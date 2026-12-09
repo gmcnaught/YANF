@@ -32,7 +32,11 @@ reference.
   (`YanfFail`), 2 usage or environment error (`YanfError`). Don't print from
   command code; return data and a `render` function. The one exception is
   `yanf hook`, which speaks Claude Code's hook protocol: hook JSON on stdout,
-  exit 0, and it fails open (errors go to `.yanf/cache/hook-errors.log`).
+  exit 0, and it fails open on an internal error (errors go to
+  `.yanf/cache/hook-errors.log`). A `yanf.toml` that exists but doesn't load
+  (`bad-config`) fails closed: PreToolUse denies every Bash and edit call,
+  except an Edit, Write or MultiEdit of the control checkout's `yanf.toml`,
+  which asks.
 - **Scripts never call a model.** If something needs judgment, report the
   facts and let an agent decide.
 - **State comes from files.** Don't add caches that can drift; computed data
