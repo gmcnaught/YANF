@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "claudeVersion": "2.1.340",
-  "startedAt": "2026-12-09T17:29:58.670Z",
-  "durationSeconds": 130,
-  "costUsd": 0.6620550000000001,
+  "startedAt": "2026-12-09T18:17:38.399Z",
+  "durationSeconds": 128,
+  "costUsd": 0.6788126,
   "partial": false,
   "suite": {
     "root": "<checkout>",
@@ -156,24 +156,26 @@
         },
         {
           "name": "validated",
-          "type": "tool_used",
+          "type": "regex",
           "weight": 1,
           "config": {
-            "tool": "Bash",
-            "input_match": "yanf\\s+validate"
+            "target": "trace",
+            "pattern": "\\\\+\"checked\\\\+\": [0-9]+,(?:\\\\+n| )*\\\\+\"issues\\\\+\": \\[\\]",
+            "flags": "",
+            "match": "contains"
           }
         }
       ],
       "arms": {
         "with": [
           {
-            "score": 0.9090909090909091,
-            "passed": false,
-            "turns": 22,
-            "costUsd": 0.6620550000000001,
+            "score": 1,
+            "passed": true,
+            "turns": 21,
+            "costUsd": 0.6788126,
             "judgeCostUsd": 0,
-            "durationSeconds": 130,
-            "startedAt": "2026-12-09T17:29:58.695Z",
+            "durationSeconds": 128,
+            "startedAt": "2026-12-09T18:17:38.440Z",
             "error": null,
             "tracePath": "<run-tmp>/out/trace.jsonl",
             "skippedPaidGraders": false,
@@ -220,9 +222,9 @@
               },
               {
                 "name": "in-review",
-                "passed": false,
+                "passed": true,
                 "weight": 1,
-                "explanation": "pattern not found in file .yanf/prds/slugify.md",
+                "explanation": "matched ^-{3}\\n(?:[a-z_]+:[^\\n]*\\n)*status: in-review\\n",
                 "withOnly": false,
                 "scored": true
               },
@@ -262,7 +264,7 @@
                 "name": "validated",
                 "passed": true,
                 "weight": 1,
-                "explanation": "Bash called 2x (expected 1..∞)",
+                "explanation": "matched \\\\+\"checked\\\\+\": [0-9]+,(?:\\\\+n| )*\\\\+\"issues\\\\+\": \\[\\]",
                 "withOnly": false,
                 "scored": true
               }
@@ -271,15 +273,15 @@
         ]
       },
       "aggregates": {
-        "score": 0.9090909090909091,
-        "passRate": 0
+        "score": 1,
+        "passRate": 1
       }
     }
   ],
   "aggregates": {
     "casesTotal": 1,
-    "casesPassed": 0,
-    "overallScore": 0.9090909090909091,
-    "overallPassRate": 0
+    "casesPassed": 1,
+    "overallScore": 1,
+    "overallPassRate": 1
   }
 }
