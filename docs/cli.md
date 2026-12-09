@@ -94,6 +94,7 @@ Transitions are checked against the contract:
 | `yanf forge restack <task>` | After the task's pull request merged: move it to `done`, merge the new base into each dependent's branch (never a rebase), push them, retarget their pull requests. On GitHub, a dependent's branch that GitHub already rewrote is first set to `origin/<branch>` (`synced`), and a dependent whose pull request merged too is moved to `done`. The same with native stacking on GitHub; with native stacking on GitLab, `needs-person` |
 | `yanf report digest [--since <when>] [--main]` | Project facts since a time, from the local files and the audit log: what needs a person, what moved, what is stale, new intake, epic progress. Nothing written, and no network call unless `--main` is given: then it also reads CI at the tip of the base branch from the code host (`main_health`). See [The digest](#the-digest-yanf-report-digest) |
 | `yanf report post --body-file <path> [--date YYYY-MM-DD]` | Store a written digest, one per day: a comment on the pinned "YANF digest" issue (`github`) or `.yanf/reports/<date>.md` (`markdown`). The text is checked for size and credentials before anything is sent. Takes no `--since` or `--main`. See [Posting the digest](#posting-the-digest-yanf-report-post) |
+| `yanf tune [--days N] [--min-reports N] [--candidates]` | List the project's Claude Code rules (`.claude/rules/**/*.md`) and flag stale ones (`paths-gone`, `quiet`). No network call, nothing written; exit 0 with or without flagged rows. See [Stale rules](#stale-rules-yanf-tune) |
 | `yanf log [--limit N]` | Recent audit log entries |
 
 ## A lifecycle by hand
@@ -308,6 +309,123 @@ In the text output the `MAIN` section holds one of:
 | `github` | `<branch> <ci> at <first 12 of sha>`, then one line per failing check: its name, and its URL when it has one |
 | `unavailable` | `unavailable (<code>)`; the warning is also printed as a `!` line |
 | `not-implemented` | `not implemented for GitLab` |
+
+## Stale rules (`yanf tune`)
+
+`yanf tune [--days N] [--min-reports N] [--candidates] [--json]` lists the
+project's Claude Code rules and flags the ones that look stale. A rule is a
+Markdown file under `.claude/rules/` (any depth); an optional `paths:`
+frontmatter field, a list or a comma-separated string, scopes it to matching
+files. Claude Code loads rules by itself; YANF only reports on them.
+
+The command reads the rule files, the verify reports
+(`.yanf/epics/*/updates/T-*/verify.md` and the archived `verify-<n>.md`), the
+task files and git. It makes no network call and writes nothing, the audit
+log included. It exits 0 whether or not a row is flagged.
+
+| Option | Meaning |
+|---|---|
+| `--days N` | `quiet` needs the rule's last change to be at least `N` days old. Default 30 |
+| `--min-reports N` | `quiet` needs at least `N` verify reports in the rule's area since that change. Default 5 |
+| `--candidates` | Return only the flagged rows |
+
+`N` is a non-negative whole number; anything else exits 2 (`usage`).
+
+`data` is `{rows, warnings, days, min_reports}`. There is one row per rule,
+sorted by `file`:
+
+| Field | Value |
+|---|---|
+| `file` | The rule's path relative to the project root, e.g. `.claude/rules/docs-with-cli.md` |
+| `paths` | Its patterns as written, or `null` when it has none (Claude Code then loads it in every session) |
+| `changed_at` | The committer date (ISO, UTC) of the last commit that touched the file; `null` if it is uncommitted or this is not a git project |
+| `age_days` | Whole days from `changed_at` to now; `null` with it |
+| `reports_in_area` | Verify reports created after `changed_at` for tasks in the rule's area: the tracked files the task's `scope` lists include at least one tracked file the rule's `paths` match. A task with an empty scope is in every area; a task whose scope lists no tracked file is in none |
+| `findings_in_area` | Finding lines, in reports created after `changed_at`, that name a tracked file the rule's `paths` match |
+| `last_finding` | `created` of the newest report with such a line, or `null` |
+| `flags` | A list, from `paths-gone` and `quiet` |
+| `remove` | `git rm <file>` when `flags` is not empty, else `null` |
+
+The three counts are `null` for a rule without `paths` and for a rule with no
+`changed_at`.
+
+**Flags.** Nothing records when a rule was loaded or whether it helped, so a
+flag is a fact for a person to judge, not a verdict:
+
+- `paths-gone`: this is a git project, the rule has `paths`, and they match no
+  tracked file.
+- `quiet`: `age_days` is at least `--days`, `reports_in_area` is at least
+  `--min-reports`, and `findings_in_area` is 0. The area was reviewed several
+  times since the rule last changed and no finding named a file in it. Whether
+  the rule prevents the problem or is no longer needed is the person's call.
+- A rule without `paths`, an uncommitted rule, and a rule with a pattern YANF
+  couldn't hand to git in full (see the warnings below) are listed and never
+  flagged.
+
+`quiet` is a coarse signal. A finding counts when it names a file in the
+rule's area, whatever the finding is about, so a finding about another matter
+in the same files keeps a rule unflagged. And a rule that works leaves no
+finding: `quiet` can't tell that rule from one nobody needs.
+
+**Removing a rule.** `yanf tune` removes nothing. A rule is removed by a pull
+request that deletes it (`remove` gives the command for the branch), reviewed
+and merged like any other change, the same way it was added.
+
+**Finding lines** are the lines starting `- ` under a report's `## Findings`
+heading, up to the next `## ` heading. A line names a file when one of its
+whitespace-separated tokens, after surrounding backticks, quotes and brackets,
+trailing punctuation and a trailing `:<line>` or `:<line>-<line>` are removed,
+holds a `/` or a `.` and equals a tracked file exactly. In
+`- [low] docs/design.md:465 and plugins/yanf/lib/yanf/hostcli.py:89 — …` the
+tokens `docs/design.md` and `plugins/yanf/lib/yanf/hostcli.py` are tested. A
+file deleted since doesn't count.
+
+**How patterns are matched.** Git does the matching. Each `paths` pattern is
+written as a git `:(glob)` pathspec and passed to `git ls-files`, so git's
+pathspec rules (`gitglossary`, "glob" magic) are the semantics, and only
+tracked files match. A task's `scope` globs are passed the same way, as
+written. The translation of a rule's pattern:
+
+| Pattern | Pathspecs |
+|---|---|
+| `*.md` (no `/`: any depth) | `:(glob)**/*.md` |
+| `src/**` (no `/` besides the trailing `/**`: a `src` directory at any depth) | `:(glob)**/src/**` |
+| `src/auth/**`, `src/*.py` (another `/`: from the root) | `:(glob)src/auth/**`, `:(glob)src/*.py` |
+| `/*.md`, `/src/**` (leading `/`: the root, removed) | `:(glob)*.md`, `:(glob)src/**` |
+| `src/*.{ts,tsx}` (one level of brace groups) | `:(glob)src/*.ts`, `:(glob)src/*.tsx` |
+| `src/{a,{b,c}}.ts` (a nested brace group) | none; warning `unsupported-pattern` |
+
+A rule gets at most 1,000 pathspecs; those past that are dropped with a
+warning (`too-many-pathspecs`). A `{` that is never closed and a group
+without a comma are passed to git as written.
+
+Git's matcher stands in for Claude Code's, which YANF can't call. The
+translation follows what a probe of Claude Code 2.1.340 observed
+([rules-loading.md](rules-loading.md)): `src/**` matched `pkg/src/b.py` as
+well as `src/a.py`, and `src/*.py` matched only at the root. A leading `/`
+and a pattern like `src/auth/**` were not probed; reading them as anchored
+is inferred. They may differ on
+`[...]` classes, on dotfiles, on nested brace groups and on brace ranges
+(`{1..3}`), so check a flag on a rule that uses those before acting on it.
+
+**Warnings** go in `data.warnings` (a `!` line each in the text output); none
+changes the exit code:
+
+- a rule whose frontmatter YANF's reader can't parse, or whose `paths` is
+  neither a list of strings nor a string: listed with `paths: null`, never
+  flagged;
+- a symlink under `.claude/rules/`, or the directory itself being one:
+  skipped;
+- `unsupported-pattern`, `too-many-pathspecs`, or a pattern git refuses: the
+  rule is listed and not flagged, because its area isn't fully known;
+- a task whose `scope` git refuses: its reports count in no area;
+- verify reports that can't be parsed, lack a `task` or `created`, or belong
+  to a task that no longer exists: skipped, with one warning giving the count;
+- not a git project: every `changed_at` is `null` and nothing is flagged.
+
+Without `--json` the rows are printed as one table, flagged rows first, with
+`remove: git rm <file>` under each flagged row. With no rule file it prints
+`No rules in .claude/rules/.`
 
 ## Trackers
 
