@@ -185,7 +185,7 @@ Release A is R1 to R5 and R10. Release B is R6 and R7.
   `usage`), so `--allow-unchecked`, `--lower`, `--via`, `--as`, `--quote`
   and `--root` exist under one spelling each.
 
-**R2. An approval counts only with its audit-log event (I-047).**
+**R2. An approval counts only with its audit-log event (I-047).** (dropped 2026-12-08)
 - `log.last_approval(config, ref)` (the name T-113 uses) returns the last
   `gate-approve` event for a ref, in line order, skipping lines that are
   not a JSON object; `None` when there is none or the log is missing.
@@ -237,7 +237,8 @@ Release A is R1 to R5 and R10. Release B is R6 and R7.
     logs `gate-approve` with `rerecorded: true`.
   Without `--rerecord` the approval command behaves as today.
 
-**R3. Hand edits cannot go around the commands.**
+**R3. Hand edits cannot go around the commands.** (narrowed 2026-12-08 to
+E2 and B11; the other changes dropped)
 
 The existing edit and shell-write rules, from `hooks.py`, with what
 changes. "Edit" means Edit, Write, MultiEdit and NotebookEdit.
@@ -292,7 +293,7 @@ changes. "Edit" means Edit, Write, MultiEdit and NotebookEdit.
   volume, in another case; allowed rows for an Edit of an artifact's
   body, a rating raised, and `cat .yanf/log.jsonl 2>/dev/null`.
 
-**R4. `blocked` is held like `open` (I-046).**
+**R4. `blocked` is held like `open` (I-046).** (dropped 2026-12-08)
 - `blocked` to `in-progress` checks `depends_on` (`blocked-by-deps`) and,
   for a high-risk task, plan approval by R2's function (`gated`), exactly
   as `open` to `in-progress` does.
@@ -361,7 +362,9 @@ changes. "Edit" means Edit, Write, MultiEdit and NotebookEdit.
   today's entry would change what that entry receives. The owner's
   check after release A is the proof on the installed version.
 
-**R6. Hook command rules hold against other spellings (I-044).**
+**R6. Hook command rules hold against other spellings (I-044).** (narrowed
+2026-12-08 to B4, B5, B8, B9 and the version in each reason; B1, B2, B3
+and the chat form dropped)
 
 The command rules, from `hooks.py` as it is:
 
@@ -436,7 +439,7 @@ What must hold:
   argument list built in its own code, and a script file. Same class as
   I-016.
 
-**R7. `--root` names a project exactly (I-049).**
+**R7. `--root` names a project exactly (I-049).** (dropped 2026-12-08)
 - An explicit root, from `--root` or a non-empty `YANF_ROOT`, must be an
   existing directory that itself holds `yanf.toml`. Anything else exits 2
   `no-config` naming the path given. No upward search and no worktree
@@ -483,6 +486,7 @@ what fails open is unchanged. `CLAUDE.md` is not edited.
   are built first.
 
 **R10. Only a full default-suite run is task evidence (I-050, I-040).**
+(dropped 2026-12-08)
 - **What writes `check.json`.** `yanf check --task T` writes or replaces
   `updates/T/check.json` only when it ran every check of the `default`
   suite. A run with `--only` writes no evidence file, whatever the suite:
@@ -606,6 +610,7 @@ assume them.
 - **Q5: Ask on every `yanf.toml` under the project, and deny it to planning roles?** Decided: yes (R3). Cost: Edits of `plugins/yanf/templates/yanf.toml` and of test fixtures named `yanf.toml` also ask, which can stall an unattended build until a person answers. Not taken: ask only for the root's, a worktree's, and any `yanf.toml` under `.yanf/`.
 - **Q6: A project whose `yanf.toml` cannot be loaded: deny or ask?** Decided: ask, for Edits in the project and for Bash, with the error in the reason and one log line (R5); a person at the terminal can let the agent repair the file, and an unattended session stalls. Not taken: deny both until a person fixes the file outside the session.
 - **Amendment after approval: is the Monitor tool covered by the hooks?** Decided by the owner on 2026-12-08, in chat ("amend guardrail-hardening: add Monitor to the hook matcher in release A"): yes, in release A (R5). The harness engineer observed that Monitor's shell commands are outside the hook matcher, so no Bash rule applies to them. Not taken: leave the matcher change to T-106 in epic/pm-schedule, which planned it later; Only T-106's Monitor handling becomes nil; the rest of T-106 stands. The matcher change is a second PreToolUse entry for Monitor, with today's entry unchanged (R5). No planned task is edited.
+- **Reduction after approval.** Decided by the owner on 2026-12-08, in chat: "Re: I-054 - this seems covered by the fact that a human reviewer validates PRs to main.", then "close T-168 T-169 T-172, shrink T-166 and T-171". Criterion: a gap that cannot put code on `main` without the owner's review of a pull request is an accepted residual. GitHub requires a pull request there but no approving review, so the hook's denial of merges and of base-branch pushes is what enforces the review, and what keeps that denial working stays. Dropped: R2, R4, R7, R10. Narrowed: R3 to E2 and B11; R6 to B4, B5, B8, B9 and the version. R1 and R5 stand; R8 and R9 follow what ships. I-040, I-046, I-049 and I-050 are accepted as residuals. Summary, Users, Sequencing, Acceptance Criteria (the owner's checks included), Failure Behavior and Verification Plan apply only to what is kept; epic/guardrail-hardening has the current owner's checks and what this means for planned tasks.
 
 ## Acceptance Criteria
 
