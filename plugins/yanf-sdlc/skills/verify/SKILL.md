@@ -65,9 +65,13 @@ the result.
   yanf review record T-NNN --verdict PASS|FAIL --summary "…" \
     --finding "[high] [correctness] src/x.py:42 — …" --guide "…"
   ```
-  If it exits 2 `usage` about a finding, the error names which one (first,
-  second…) and the allowed values. Correct that line and record again. Never
-  drop a finding to get the command through.
+  Never drop a finding to get the command through:
+  - Exit 2 `usage` about a finding (once the engine checks the format):
+    correct that line and record again. Change only the format; keep the
+    severity and the meaning.
+  - YANF's hook refuses the command because a finding's text matches one of
+    its rules (e.g. it names a merge command): reword the finding, keeping
+    the severity and the meaning, and record again.
 - When two steps resolve to the same agent (the default `qa` and `reviewer`),
   dispatch it once with both briefs: QA first, then review.
 
