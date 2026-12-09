@@ -1,55 +1,62 @@
 {
   "suite": "default",
-  "ran_at": "2026-12-09T16:44:27Z",
+  "ran_at": "2026-12-09T17:33:35Z",
   "ok": false,
-  "total_seconds": 90.58,
+  "total_seconds": 183.29,
   "budget_seconds": 120,
-  "over_budget": false,
+  "over_budget": true,
   "checks": [
     {
       "name": "validate",
       "command": "python3 plugins/yanf/bin/yanf validate",
       "ok": true,
       "exit_code": 0,
-      "seconds": 0.34
+      "seconds": 0.88
     },
     {
       "name": "components",
       "command": "python3 plugins/yanf/bin/yanf components",
       "ok": true,
       "exit_code": 0,
-      "seconds": 0.07
+      "seconds": 0.2
     },
     {
       "name": "test",
       "command": "python3 tests/parallel.py",
       "ok": false,
       "exit_code": 1,
-      "seconds": 89.01,
+      "seconds": 180.69,
       "summary": [
-        "FAIL: test_review_record_has_no_option_that_sets_the_commit (test_verify_binding.ParserTest.test_review_record_has_no_option_that_sets_the_commit)",
+        "ERROR: test_already_retargeted_makes_no_retarget_call (test_forge_restack.RestackChainTest.test_already_retargeted_makes_no_retarget_call)",
         "Traceback (most recent call last):",
-        "self.assertEqual(dests, {\"help\", \"json\", \"root\", \"task\", \"verdict\", \"summary\", \"finding\",",
-        "AssertionError: Items in the first set but not the second:",
-        "FAILED (failures=1)"
+        "raise Error(errors)",
+        "shutil.Error: [('/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/4b', '/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-remote-kjne99_t/remote.git/objects/4b', \"[Errno 2] No such file or directory: '/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/4b'\"), ('/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/28', '/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-remote-kjne99_t/remote.git/objects/28', \"[Errno 2] No such file or directory: '/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/28'\"), ('/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/17', '/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-remote-kjne99_t/remote.git/objects/17', \"[Errno 2] No such file or directory: '/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/17'\"), ('/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/75', '/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-remote-kjne99_t/remote.git/objects/75', \"[Errno 2] No such file or directory: '/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/75'\"), ('/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/0f', '/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-remote-kjne99_t/remote.git/objects/0f', \"[Errno 2] No such file or directory: '/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/0f'\"), ('/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/c2', '/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-remote-kjne99_t/remote.git/objects/c2', \"[Errno 2] No such file or directory: '/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/c2'\"), ('/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/8c', '/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-remote-kjne99_t/remote.git/objects/8c', \"[Errno 2] No such file or directory: '/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/8c'\"), ('/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/78', '/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-remote-kjne99_t/remote.git/objects/78', \"[Errno 2] No such file or directory: '/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/78'\"), ('/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/bitmap-ref-tips_79mVgW', '/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-remote-kjne99_t/remote.git/objects/bitmap-ref-tips_79mVgW', \"[Errno 2] No such file or directory: '/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/bitmap-ref-tips_79mVgW'\")]",
+        "FAIL: test_long_adversarial_text_is_redacted_quickly (test_hostcli.NewFormatRedactionTest.test_long_adversarial_text_is_redacted_quickly) [quoted query values]",
+        "Traceback (most recent call last):",
+        "self.assertLess(time.perf_counter() - start, 2, name)",
+        "AssertionError: 2.6936444580787793 not less than 2 : quoted query values",
+        "FAILED (failures=1, errors=1)"
       ],
       "tail": [
+        "                     ignore_dangling_symlinks=ignore_dangling_symlinks,",
+        "                     dirs_exist_ok=dirs_exist_ok)",
+        "  File \"/opt/homebrew/Cellar/python@3.15/3.15.0/Frameworks/Python.framework/Versions/3.15/lib/python3.15/shutil.py\", line 608, in _copytree",
+        "    raise Error(errors)",
+        "shutil.Error: [('/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/4b', '/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-remote-kjne99_t/remote.git/objects/4b', \"[Errno 2] No such file or directory: '/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/4b'\"), ('/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/28', '/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-remote-kjne99_t/remote.git/objects/28', \"[Errno 2] No such file or directory: '/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/28'\"), ('/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/17', '/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-remote-kjne99_t/remote.git/objects/17', \"[Errno 2] No such file or directory: '/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/17'\"), ('/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/75', '/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-remote-kjne99_t/remote.git/objects/75', \"[Errno 2] No such file or directory: '/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/75'\"), ('/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/0f', '/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-remote-kjne99_t/remote.git/objects/0f', \"[Errno 2] No such file or directory: '/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/0f'\"), ('/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/c2', '/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-remote-kjne99_t/remote.git/objects/c2', \"[Errno 2] No such file or directory: '/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/c2'\"), ('/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/8c', '/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-remote-kjne99_t/remote.git/objects/8c', \"[Errno 2] No such file or directory: '/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/8c'\"), ('/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/78', '/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-remote-kjne99_t/remote.git/objects/78', \"[Errno 2] No such file or directory: '/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/78'\"), ('/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/bitmap-ref-tips_79mVgW', '/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-remote-kjne99_t/remote.git/objects/bitmap-ref-tips_79mVgW', \"[Errno 2] No such file or directory: '/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-jaeunqw8/remote.git/objects/bitmap-ref-tips_79mVgW'\")]",
+        "",
         "======================================================================",
-        "FAIL: test_review_record_has_no_option_that_sets_the_commit (test_verify_binding.ParserTest.test_review_record_has_no_option_that_sets_the_commit)",
+        "FAIL: test_long_adversarial_text_is_redacted_quickly (test_hostcli.NewFormatRedactionTest.test_long_adversarial_text_is_redacted_quickly) [quoted query values]",
         "----------------------------------------------------------------------",
         "Traceback (most recent call last):",
-        "  File \"/Users/gmcnaught/projects/YANF/.yanf/worktrees/T-071/tests/test_verify_binding.py\", line 390, in test_review_record_has_no_option_that_sets_the_commit",
-        "    self.assertEqual(dests, {\"help\", \"json\", \"root\", \"task\", \"verdict\", \"summary\", \"finding\",",
-        "    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
-        "                             \"allow_unchecked\", \"guide\"})",
-        "                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
-        "AssertionError: Items in the first set but not the second:",
-        "'profile'",
+        "  File \"/Users/gmcnaught/projects/YANF/.yanf/worktrees/T-071/tests/test_hostcli.py\", line 1148, in test_long_adversarial_text_is_redacted_quickly",
+        "    self.assertLess(time.perf_counter() - start, 2, name)",
+        "    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+        "AssertionError: 2.6936444580787793 not less than 2 : quoted query values",
         "",
         "----------------------------------------------------------------------",
-        "Ran 1424 tests in 88.940s",
+        "Ran 1424 tests in 180.429s",
         "",
-        "FAILED (failures=1)",
+        "FAILED (failures=1, errors=1)",
         "parallel: 1424 tests in 55 modules, 8 workers"
       ]
     },
@@ -58,11 +65,11 @@
       "command": "if command -v pre-commit >/dev/null; then pre-commit run --all-files; elif command -v uvx >/dev/null; then uvx pre-commit@4.7.0 run --all-files; else echo 'error: pre-commit is not installed. Fix: pipx install pre-commit, or uv tool install pre-commit, then run yanf check again.'; exit 1; fi",
       "ok": true,
       "exit_code": 0,
-      "seconds": 1.15
+      "seconds": 1.53
     }
   ],
   "cwd": "/Users/gmcnaught/projects/YANF/.yanf/worktrees/T-071",
-  "head": "7aea0630516675610ddddaceea7fb1923ff0f64b395e92aab955e04c8e358031",
+  "head": "82d2702ef10ab61dee898b9e5750f04d91aa3a2c1e0c2b7f056ea94992fea8cf",
   "branch": "yanf/profiles/T-071",
   "clean": true
 }

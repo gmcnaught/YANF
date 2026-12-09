@@ -1,42 +1,65 @@
 {
   "suite": "default",
-  "ran_at": "2026-12-09T16:52:03Z",
-  "ok": true,
-  "total_seconds": 88.38,
+  "ran_at": "2026-12-09T17:33:53Z",
+  "ok": false,
+  "total_seconds": 166.82,
   "budget_seconds": 120,
-  "over_budget": false,
+  "over_budget": true,
   "checks": [
     {
       "name": "validate",
       "command": "python3 plugins/yanf/bin/yanf validate",
       "ok": true,
       "exit_code": 0,
-      "seconds": 0.35
+      "seconds": 3.19
     },
     {
       "name": "components",
       "command": "python3 plugins/yanf/bin/yanf components",
       "ok": true,
       "exit_code": 0,
-      "seconds": 0.08
+      "seconds": 0.45
     },
     {
       "name": "test",
       "command": "python3 tests/parallel.py",
-      "ok": true,
-      "exit_code": 0,
-      "seconds": 86.81
+      "ok": false,
+      "exit_code": 1,
+      "seconds": 158.22,
+      "summary": [
+        "FAIL: test_long_adversarial_text_is_redacted_quickly (test_hostcli.NewFormatRedactionTest.test_long_adversarial_text_is_redacted_quickly) [quoted query values]",
+        "Traceback (most recent call last):",
+        "self.assertLess(time.perf_counter() - start, 2, name)",
+        "AssertionError: 2.6901887920685112 not less than 2 : quoted query values",
+        "FAILED (failures=1)"
+      ],
+      "tail": [
+        "======================================================================",
+        "FAIL: test_long_adversarial_text_is_redacted_quickly (test_hostcli.NewFormatRedactionTest.test_long_adversarial_text_is_redacted_quickly) [quoted query values]",
+        "----------------------------------------------------------------------",
+        "Traceback (most recent call last):",
+        "  File \"/Users/gmcnaught/projects/YANF/.yanf/worktrees/T-102/tests/test_hostcli.py\", line 1148, in test_long_adversarial_text_is_redacted_quickly",
+        "    self.assertLess(time.perf_counter() - start, 2, name)",
+        "    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+        "AssertionError: 2.6901887920685112 not less than 2 : quoted query values",
+        "",
+        "----------------------------------------------------------------------",
+        "Ran 1393 tests in 157.867s",
+        "",
+        "FAILED (failures=1)",
+        "parallel: 1393 tests in 53 modules, 8 workers"
+      ]
     },
     {
       "name": "hygiene",
       "command": "if command -v pre-commit >/dev/null; then pre-commit run --all-files; elif command -v uvx >/dev/null; then uvx pre-commit@4.7.0 run --all-files; else echo 'error: pre-commit is not installed. Fix: pipx install pre-commit, or uv tool install pre-commit, then run yanf check again.'; exit 1; fi",
       "ok": true,
       "exit_code": 0,
-      "seconds": 1.14
+      "seconds": 4.97
     }
   ],
   "cwd": "/Users/gmcnaught/projects/YANF/.yanf/worktrees/T-102",
-  "head": "60bfbac12ea04d37dd0e8555071d7d4cba76ece9a73138375004768670d374ee",
+  "head": "b823dbaf6ceeb5434627be5a8a81200d6138a8949d106371d5c4a4976c1d037c",
   "branch": "yanf/learnings-tune/T-102",
   "clean": true
 }

@@ -50,3 +50,7 @@
 - Open: `docs/cli.md` has no `--profile` yet (T-075).
 
 - 2026-12-09: the owner approved the contract-test edit in chat ("approve T-128 T-134 T-131 T-114 T-107 prd/config-fail-closed, T-071 test edit"): add "profile" to the option set in tests/test_verify_binding.py ParserTest.test_review_record_has_no_option_that_sets_the_commit; the no-commit-option check stays.
+
+## 2026-12-09 (after the approval)
+- Did: added `"profile"` to the pinned option set in `tests/test_verify_binding.py` `ParserTest.test_review_record_has_no_option_that_sets_the_commit`; nothing else in that file changed, and the loop that refuses commit-setting option names is as it was. Commit `82d2702`.
+- Did: `yanf check --task T-071` passes at `82d2702`: validate, components, test (1424), hygiene; 100.65s of the 120s budget.

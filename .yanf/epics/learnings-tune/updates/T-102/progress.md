@@ -36,3 +36,21 @@
   task's scope and the epic's contract says they don't change.
 - Open: today's date and "30 days before today" come from the session, not
   from a command; `date` is not in the skill's `allowed-tools`.
+
+## 2026-12-09 (I-056 fixes, from the review of T-102)
+- Did: (1) the GitLab command now passes the body with
+  `--description-file <body file>`; the skill forbids the body on any
+  command line. (2) "Must not" now says the body file is in the temp
+  directory, as step 7.6 does. (3) Step 7.1 checks each removal with
+  `git cat-file -e origin/<base>:<file>` before any branch or worktree
+  exists, and stops with nothing created when nothing is left to change.
+- Source for `--description-file` ("Read the merge request description from
+  a file. Use "-" to read from standard input."): GitLab CLI docs,
+  `docs/source/mr/create.md` on `main` of gitlab.com/gitlab-org/cli, read
+  2026-12-09. `glab` is still not installed here, so the flag was not run;
+  which glab release first has it was not checked. The skill says to stop
+  if `glab` rejects the flag.
+- Not changed: the `"learn" arrives in M5` comment in `yanf.toml` and
+  `plugins/yanf/templates/yanf.toml`. Both are outside the task's scope,
+  match a high impact rule, and the epic's contract lists them as not
+  changed; editing them would raise this task's risk at verify.
