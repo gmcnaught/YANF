@@ -1,6 +1,6 @@
 name: pm-pass
 
-# The daily PM pass, unattended (prd/pm-schedule; docs/pm-schedule.md).
+# The daily PM pass, unattended (prd/pm-schedule).
 # This file is the pass's whole permission set: no hook rule bounds it.
 # tests/test_pm_workflow.py pins every limit below; change both together.
 #
