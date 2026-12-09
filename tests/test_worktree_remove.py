@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import (
+    GIT_IDENTITY,
     ProjectTest,
     approve_prd,
     commit_all,
@@ -44,6 +45,18 @@ def three_tasks(path):
 BUILD = template_steps(init_project, approve_prd, three_tasks, commit_all)
 
 
+def git_env():
+    """The environment for a git subprocess: the current one plus a fixed author and committer.
+
+    A clone made in a test has no identity of its own, and the machine may have none either (CI
+    has none), so a commit there needs one from here. Built on each call, because a test may
+    change os.environ (no_untracked does).
+    """
+    name, email = GIT_IDENTITY
+    return {**os.environ, "GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email,
+            "GIT_COMMITTER_NAME": name, "GIT_COMMITTER_EMAIL": email}
+
+
 class RemoveTest(ProjectTest):
     init = False  # the template is an initialized project
 
@@ -55,7 +68,8 @@ class RemoveTest(ProjectTest):
     # -- helpers ------------------------------------------------------------------------
 
     def g(self, *args, cwd=None):
-        return subprocess.run(["git", *args], cwd=cwd or self.tmp, check=True, capture_output=True, text=True).stdout
+        return subprocess.run(["git", *args], cwd=cwd or self.tmp, env=git_env(),
+                              check=True, capture_output=True, text=True).stdout
 
     def start(self, ref="T-001"):
         return Path(self.ok("start", ref)["worktree"])
@@ -232,7 +246,7 @@ class KeptTest(RemoveTest):
         wt = self.start()
         (wt / "scratch.txt").write_text("unsaved")
         (self.tmp / ".git/worktrees/T-001/index").write_bytes(b"not an index")
-        self.assertNotEqual(subprocess.run(["git", "status"], cwd=wt, capture_output=True).returncode, 0)
+        self.assertNotEqual(subprocess.run(["git", "status"], cwd=wt, env=git_env(), capture_output=True).returncode, 0)
         data = self.discard()
         self.assert_kept(data, "T-001", "git couldn't say", [wt / "scratch.txt", wt / "yanf.toml", wt / ".git"])
 
@@ -338,7 +352,7 @@ class CallerInsideTest(RemoveTest):
         self.no_untracked("repo")
         (wt / "scratch.txt").write_text("only copy")
         p = subprocess.run(["git", "-c", "status.showUntrackedFiles=all", "worktree", "remove", str(wt)],
-                           cwd=self.tmp, capture_output=True, text=True)
+                           cwd=self.tmp, env=git_env(), capture_output=True, text=True)
         self.assertNotEqual(p.returncode, 0, p.stdout)
         self.assertEqual((wt / "scratch.txt").read_text(), "only copy")
 
