@@ -1,0 +1,43 @@
+# T-077 progress
+
+## 2026-12-09
+- Did: `Config.extensions` and `Config.builds(slot)` in `config.py`; `[[extend]]`
+  rows, errors and the per-task warning in `components.report`; the builder
+  check on impact-rule reviewers. Tests in `tests/test_extend_config.py`
+  (28). Commit `86dd595`.
+- Did, outside this task's `scope`, at the team lead's instruction (T-076's
+  review finding): `worktree.branch_files` now passes the base to git as
+  `refs/heads/<base>`, the form `create()` checks, so a tag named like the
+  base branch can't be read instead. Files: `plugins/yanf/lib/yanf/worktree.py`,
+  `tests/test_branch_files.py`. One new test
+  (`test_a_tag_named_like_the_base_does_not_win`); the existing test that pins
+  the git arguments now expects `refs/heads/main...<sha>`. Commit `777189f`.
+- Checked by hand: `yanf components --json` from the control checkout's engine
+  and from this worktree's engine is byte-identical for this repository and
+  for a fresh `yanf init` project (neither has `[[extend]]`).
+- Decided: an entry's `problem` joins every problem found with `; `, not only
+  the first, so one run of `yanf components` shows everything to fix.
+- Decided: `extend` that isn't an array (`extend = "x"`, a plain `[extend]`
+  table) is one entry, `n` 1, `after` `None`, with a problem. T-078 then gets
+  an error step for every stage, as for any entry with no usable stage.
+- Decided: with more than 20 entries each entry's `problem` starts with the
+  limit message and keeps its own problems after it; `after` is still
+  computed.
+- Decided: a `when` glob is stripped of surrounding whitespace
+  (`"paths: src/**"` gives `src/**`); a glob that is empty after that is
+  invalid. An invalid `when` gives `[]`.
+- Decided: a stage whose `steps` is an empty list counts as having no `steps`.
+- Decided: an invalid entry that names a string `role` still counts that slot
+  as used, so it isn't also listed under unused roles.
+- Decided: an invalid impact-rule reviewer gets a row `risk rule N` with status
+  `error` and an issue with stage `risk`, as `check_role` already uses for
+  rules. Its message starts `impact rule N`.
+- Decided: `impact_rule` that isn't an array (a plain `[risk.impact_rule]`
+  table) is an error in `yanf components`. Before, it raised a traceback;
+  `risk.impact_rules` ignores such a value, so no floor applies to it.
+- Open: `risk.impact_rules` (`risk.py`, not to be changed in this epic) still
+  calls `.get` on each rule, so a rule that isn't a table raises there for
+  commands that compute a floor. `yanf components` now reports it.
+- Open: `Config.roles` and `Config.stage` still raise if `[roles]` or
+  `[stage]` is not a table. `extensions` is only safe against what `extend`
+  holds, as the task asks.

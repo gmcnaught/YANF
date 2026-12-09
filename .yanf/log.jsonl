@@ -1197,3 +1197,12 @@
 {"ts": "2026-12-09T05:06:31Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/profiles-maintenance", "frm": "open", "to": "in-progress", "why": "rollup from T-116"}
 {"ts": "2026-12-09T05:11:08Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-090", "frm": "in-progress", "to": "in-verify", "why": null}
 {"ts": "2026-12-09T05:11:48Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-116", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-09T13:05:35Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-100", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-09T13:05:35Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/learnings-tune", "frm": "open", "to": "in-progress", "why": "rollup from T-100"}
+{"ts": "2026-12-09T13:05:35Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-101", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-09T13:06:50Z", "actor": "Grant McNaught", "event": "risk-set", "ref": "T-128", "before": {"impact": "high", "likelihood": "high", "risk": "high"}, "after": {"impact": "medium", "likelihood": "high", "risk": "high"}, "why": "Scope no longer matches a high rule", "lowered": ["impact"]}
+{"ts": "2026-12-09T13:07:14Z", "actor": "Grant McNaught", "event": "review", "ref": "T-090", "result": "PASS"}
+{"ts": "2026-12-09T13:07:17Z", "actor": "Grant McNaught", "event": "risk-set", "ref": "T-129", "before": {"impact": "high", "likelihood": "low", "risk": "medium"}, "after": {"impact": "low", "likelihood": "low", "risk": "low"}, "why": "Scope no longer matches a high rule", "lowered": ["impact"]}
+{"ts": "2026-12-09T13:07:50Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-090", "pr": "https://github.com/gmcnaught/YANF/pull/170", "created": true}
+{"ts": "2026-12-09T13:07:52Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-090", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-09T13:09:58Z", "actor": "Grant McNaught", "event": "review", "ref": "T-116", "result": "PASS"}
