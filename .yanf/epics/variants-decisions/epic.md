@@ -2,9 +2,9 @@
 name: variants-decisions
 title: "Variants and decisions: build two designs of a contested task, compare on evidence, a person picks"
 prd: variants-decisions
-status: open
+status: in-progress
 created: 2026-12-08T21:24:08Z
-updated: 2026-12-08T21:24:08Z
+updated: 2026-12-08T21:51:09Z
 tracker_ref: "130"
 ---
 

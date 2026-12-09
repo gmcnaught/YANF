@@ -1034,3 +1034,72 @@
 {"ts": "2026-12-08T21:50:45Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-042", "frm": "new", "to": "triaged", "why": "Idea, cut from prd/pm-schedule, which names a pm-commit PRD as its home; no task covers it. Needed to finish M4 scope for markdown trackers. Effort L (forge pull-request calls over REST, proposal id collision rule). Define after pm-schedule is built."}
 {"ts": "2026-12-08T21:50:45Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-043", "frm": "new", "to": "triaged", "why": "Idea, cut from prd/watch-stage; no task covers it. Depends on watch-stage and on pm-proposals for the revert kind. Effort L and it holds three separable parts (failure handling, deployment signals, scheduled watch); split when defining. Lowest priority."}
 {"ts": "2026-12-08T21:50:50Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-041", "frm": "new", "to": "rejected", "why": "Bug, severity low, blocks no user: each of the seven denied calls was redone with the Write tool. Not worth the cost now: design section 8 and I-016 accept false denies, narrowing is a high-impact hooks.py change that could open a route the hook closes, and prd/guardrail-hardening R6 keeps mention-only denials as accepted. Re-file with a new count after release B if the rate rises."}
+{"ts": "2026-12-08T21:51:09Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-145", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-08T21:51:09Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/variants-decisions", "frm": "open", "to": "in-progress", "why": "rollup from T-145"}
+{"ts": "2026-12-08T21:58:08Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-145", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T22:05:06Z", "actor": "Grant McNaught", "event": "review", "ref": "T-145", "result": "FAIL"}
+{"ts": "2026-12-08T22:05:06Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-145", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
+{"ts": "2026-12-08T22:08:29Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-145", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-08T22:12:11Z", "actor": "Grant McNaught", "event": "review", "ref": "T-145", "result": "PASS"}
+{"ts": "2026-12-08T22:12:36Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-145", "pr": "https://github.com/gmcnaught/YANF/pull/150", "created": true}
+{"ts": "2026-12-08T22:12:37Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-145", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-08T22:12:46Z", "actor": "Grant McNaught", "event": "tracker-sync", "tracker": "github", "updated": [{"ref": "epic/variants-decisions", "tracker_ref": "130", "changes": ["body", "labels"]}, {"ref": "T-145", "tracker_ref": "131", "changes": ["body", "labels"]}]}
+{"ts": "2026-12-08T22:28:03Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-145", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-08T22:28:17Z", "actor": "Grant McNaught", "event": "tracker-sync", "tracker": "github", "updated": [{"ref": "T-145", "tracker_ref": "131", "changes": ["body", "labels"]}], "closed": [{"ref": "T-145", "tracker_ref": "131"}]}
+{"ts": "2026-12-08T22:32:56Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-050", "frm": "triaged", "to": "promoted", "why": "Promoted by the owner into prd/guardrail-hardening"}
+{"ts": "2026-12-08T22:32:56Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-040", "frm": "triaged", "to": "promoted", "why": "Promoted by the owner into prd/guardrail-hardening"}
+{"ts": "2026-12-08T22:32:56Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/guardrail-hardening", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-08T22:45:14Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/guardrail-hardening", "by": "Grant McNaught", "via": "chat", "quote": "approve prd/guardrail-hardening,"}
+{"ts": "2026-12-08T22:57:18Z", "actor": "Grant McNaught", "event": "new", "ref": "epic/guardrail-hardening", "type": "epic"}
+{"ts": "2026-12-08T22:57:18Z", "actor": "Grant McNaught", "event": "new", "ref": "T-165", "type": "task"}
+{"ts": "2026-12-08T22:57:18Z", "actor": "Grant McNaught", "event": "new", "ref": "T-166", "type": "task"}
+{"ts": "2026-12-08T22:57:18Z", "actor": "Grant McNaught", "event": "new", "ref": "T-167", "type": "task"}
+{"ts": "2026-12-08T22:57:18Z", "actor": "Grant McNaught", "event": "new", "ref": "T-168", "type": "task"}
+{"ts": "2026-12-08T22:57:19Z", "actor": "Grant McNaught", "event": "new", "ref": "T-169", "type": "task"}
+{"ts": "2026-12-08T22:57:19Z", "actor": "Grant McNaught", "event": "new", "ref": "T-170", "type": "task"}
+{"ts": "2026-12-08T22:57:19Z", "actor": "Grant McNaught", "event": "new", "ref": "T-171", "type": "task"}
+{"ts": "2026-12-08T22:57:19Z", "actor": "Grant McNaught", "event": "new", "ref": "T-172", "type": "task"}
+{"ts": "2026-12-08T22:57:19Z", "actor": "Grant McNaught", "event": "new", "ref": "T-173", "type": "task"}
+{"ts": "2026-12-08T23:41:03Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-071", "frm": "open", "to": "blocked", "why": "Held until guardrail-hardening release B is installed; return with: yanf advance T-071 open"}
+{"ts": "2026-12-08T23:41:03Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/profiles", "frm": "open", "to": "in-progress", "why": "rollup from T-071"}
+{"ts": "2026-12-08T23:41:03Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-076", "frm": "open", "to": "blocked", "why": "Held until guardrail-hardening release B is installed; return with: yanf advance T-076 open"}
+{"ts": "2026-12-08T23:41:03Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/extend-role-overlays", "frm": "open", "to": "in-progress", "why": "rollup from T-076"}
+{"ts": "2026-12-08T23:41:03Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-135", "frm": "open", "to": "blocked", "why": "Held until guardrail-hardening release B is installed; return with: yanf advance T-135 open"}
+{"ts": "2026-12-08T23:41:03Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/fixture-compare", "frm": "open", "to": "in-progress", "why": "rollup from T-135"}
+{"ts": "2026-12-08T23:41:05Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-164", "frm": "open", "to": "blocked", "why": "Held until guardrail-hardening release B is installed; return with: yanf advance T-164 open"}
+{"ts": "2026-12-08T23:41:05Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/role-proposals", "frm": "open", "to": "in-progress", "why": "rollup from T-164"}
+{"ts": "2026-12-08T23:46:43Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "epic/guardrail-hardening", "tracker_ref": "151"}
+{"ts": "2026-12-08T23:46:44Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-165", "tracker_ref": "152"}
+{"ts": "2026-12-08T23:46:47Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-166", "tracker_ref": "153"}
+{"ts": "2026-12-08T23:46:51Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-167", "tracker_ref": "154"}
+{"ts": "2026-12-08T23:46:54Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-168", "tracker_ref": "155"}
+{"ts": "2026-12-08T23:46:57Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-169", "tracker_ref": "156"}
+{"ts": "2026-12-08T23:47:00Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-170", "tracker_ref": "157"}
+{"ts": "2026-12-08T23:47:02Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-171", "tracker_ref": "158"}
+{"ts": "2026-12-08T23:47:05Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-172", "tracker_ref": "159"}
+{"ts": "2026-12-08T23:47:08Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-173", "tracker_ref": "160"}
+{"ts": "2026-12-08T23:47:27Z", "actor": "Grant McNaught", "event": "tracker-sync", "tracker": "github", "created": [{"ref": "epic/guardrail-hardening", "tracker_ref": "151"}, {"ref": "T-165", "tracker_ref": "152", "linked": "sub-issue"}, {"ref": "T-166", "tracker_ref": "153", "linked": "sub-issue"}, {"ref": "T-167", "tracker_ref": "154", "linked": "sub-issue"}, {"ref": "T-168", "tracker_ref": "155", "linked": "sub-issue"}, {"ref": "T-169", "tracker_ref": "156", "linked": "sub-issue"}, {"ref": "T-170", "tracker_ref": "157", "linked": "sub-issue"}, {"ref": "T-171", "tracker_ref": "158", "linked": "sub-issue"}, {"ref": "T-172", "tracker_ref": "159", "linked": "sub-issue"}, {"ref": "T-173", "tracker_ref": "160", "linked": "sub-issue"}], "updated": [{"ref": "epic/extend-role-overlays", "tracker_ref": "45", "changes": ["body", "labels"]}, {"ref": "T-076", "tracker_ref": "46", "changes": ["body", "labels"]}, {"ref": "epic/fixture-compare", "tracker_ref": "52", "changes": ["body", "labels"]}, {"ref": "T-135", "tracker_ref": "60", "changes": ["body", "labels"]}, {"ref": "epic/profiles", "tracker_ref": "88", "changes": ["body", "labels"]}, {"ref": "T-071", "tracker_ref": "89", "changes": ["body", "labels"]}, {"ref": "epic/role-proposals", "tracker_ref": "109", "changes": ["body", "labels"]}, {"ref": "T-164", "tracker_ref": "119", "changes": ["body", "labels"]}]}
+{"ts": "2026-12-08T23:47:37Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-165", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-08T23:47:37Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/guardrail-hardening", "frm": "open", "to": "in-progress", "why": "rollup from T-165"}
+{"ts": "2026-12-08T23:56:13Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-165", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-09T00:03:06Z", "actor": "Grant McNaught", "event": "review", "ref": "T-165", "result": "PASS"}
+{"ts": "2026-12-09T00:06:43Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-165", "frm": "in-verify", "to": "in-progress", "why": "Verify failed after the recorded PASS: harness-engineer findings on util.py:98, artifacts.py:56 and util.py:15"}
+{"ts": "2026-12-09T00:06:54Z", "actor": "Grant McNaught", "event": "new", "ref": "I-052", "type": "intake"}
+{"ts": "2026-12-09T00:09:47Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-165", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-09T00:15:49Z", "actor": "Grant McNaught", "event": "review", "ref": "T-165", "result": "PASS"}
+{"ts": "2026-12-09T00:16:10Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-165", "pr": "https://github.com/gmcnaught/YANF/pull/162", "created": true}
+{"ts": "2026-12-09T00:16:11Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-165", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-09T00:16:16Z", "actor": "Grant McNaught", "event": "new", "ref": "I-053", "type": "intake"}
+{"ts": "2026-12-09T00:16:24Z", "actor": "Grant McNaught", "event": "tracker-sync", "tracker": "github", "updated": [{"ref": "epic/guardrail-hardening", "tracker_ref": "151", "changes": ["body", "labels"]}, {"ref": "T-165", "tracker_ref": "152", "changes": ["body", "labels"]}]}
+{"ts": "2026-12-09T00:19:58Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-165", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-09T00:20:02Z", "actor": "Grant McNaught", "event": "new", "ref": "T-174", "type": "task"}
+{"ts": "2026-12-09T00:20:14Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-174", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-09T00:28:07Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-174", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-09T00:29:45Z", "actor": "Grant McNaught", "event": "risk-set", "ref": "T-174", "before": {"impact": "low", "likelihood": "low", "risk": "low"}, "after": {"impact": "medium", "likelihood": "low", "risk": "low"}, "why": "Test-only change in one file; no engine code. Raised to the path floor (medium) for tests of engine code. Likelihood low: the helper only adds identity variables to the git subprocess environment."}
+{"ts": "2026-12-09T00:32:14Z", "actor": "Grant McNaught", "event": "review", "ref": "T-174", "result": "PASS"}
+{"ts": "2026-12-09T00:32:34Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-174", "pr": "https://github.com/gmcnaught/YANF/pull/163", "created": true}
+{"ts": "2026-12-09T00:32:35Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-174", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-09T00:34:49Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-174", "tracker_ref": "164"}
+{"ts": "2026-12-09T00:34:54Z", "actor": "Grant McNaught", "event": "tracker-sync", "tracker": "github", "created": [{"ref": "T-174", "tracker_ref": "164", "linked": "sub-issue"}], "updated": [{"ref": "T-165", "tracker_ref": "152", "changes": ["body", "labels"]}], "closed": [{"ref": "T-165", "tracker_ref": "152"}]}
+{"ts": "2026-12-09T00:56:16Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-174", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-09T00:56:26Z", "actor": "Grant McNaught", "event": "tracker-sync", "tracker": "github", "updated": [{"ref": "T-174", "tracker_ref": "164", "changes": ["body", "labels"]}], "closed": [{"ref": "T-174", "tracker_ref": "164"}]}
