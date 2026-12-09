@@ -1269,3 +1269,11 @@
 {"ts": "2026-12-09T14:41:04Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-109", "pr": "https://github.com/gmcnaught/YANF/pull/175", "created": false}
 {"ts": "2026-12-09T14:41:05Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-109", "frm": "in-verify", "to": "in-pr", "why": null}
 {"ts": "2026-12-09T14:44:25Z", "actor": "Grant McNaught", "event": "restack", "ref": "T-109", "parent": "T-108", "onto": "main", "result": "restacked", "merged": true, "pushed": true, "retargeted": false}
+{"ts": "2026-12-09T16:36:30Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-109", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-09T16:36:32Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-077", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-09T16:36:34Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-094", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-09T16:36:34Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/watch-stage", "frm": "in-progress", "to": "done", "why": "rollup from T-094"}
+{"ts": "2026-12-09T16:36:36Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-112", "by": "Grant McNaught", "via": "chat", "quote": "approve T-112,128,134"}
+{"ts": "2026-12-09T16:36:37Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-128", "by": "Grant McNaught", "via": "chat", "quote": "approve T-112,128,134"}
+{"ts": "2026-12-09T16:36:39Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-134", "by": "Grant McNaught", "via": "chat", "quote": "approve T-112,128,134"}
+{"ts": "2026-12-09T16:36:44Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-136", "frm": "open", "to": "discarded", "why": "Owner discarded it in chat on 2026-12-09 (\"discard T-136\"), per the discovery-profile epic's recommendation"}

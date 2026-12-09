@@ -211,6 +211,13 @@ it. Each workflow's test checks the items marked *(tested)*.
 tokens for maintenance"): 2 and 3 below. Maintenance uses the same
 credentials as the PM pass. Still open: 1 and 4.
 
+**Decided 2026-12-09** (the owner, in chat: "Maintenance runner as a claude
+scheduled task for now." and "discard state"): 4 is **B, a Claude Code cloud
+scheduled task**, for now; 1 is **discard** the runner's lifecycle state. Under
+B there is no workflow artifact to upload; how the run's record is kept
+(the issue, the pull request and its packet body) is part of the B re-plan of
+T-114, T-118 and T-119.
+
 1. **Keep or discard the runner's lifecycle state.** *Recommended: discard,*
    and upload it as a workflow artifact (90-day retention) for the record. The
    durable record is the issue, the pull request (its body from `yanf packet`:
