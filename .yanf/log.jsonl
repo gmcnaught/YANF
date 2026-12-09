@@ -1294,3 +1294,8 @@
 {"ts": "2026-12-09T16:45:05Z", "actor": "Grant McNaught", "event": "risk-set", "ref": "T-117", "before": {"impact": "high", "likelihood": "medium", "risk": "high"}, "after": {"impact": "high", "likelihood": "medium", "risk": "high"}, "why": "Impact high (rated above the skills floor): likelihood has no script floor, so the plan-fix text decides whether a person sees a plan, and the unattended rules steer a session nobody watches, which under option B holds the owner's GitHub identity; the engine still refuses approvals when YANF_UNATTENDED is set, the project's deny rules and YANF's hook refuse merges, and a person merges. Likelihood medium: text checked by review only"}
 {"ts": "2026-12-09T16:45:35Z", "actor": "Grant McNaught", "event": "new", "ref": "I-055", "type": "intake"}
 {"ts": "2026-12-09T16:53:11Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/config-fail-closed", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-09T16:54:27Z", "actor": "Grant McNaught", "event": "review", "ref": "T-102", "result": "PASS"}
+{"ts": "2026-12-09T16:55:15Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-102", "pr": "https://github.com/gmcnaught/YANF/pull/180", "created": true}
+{"ts": "2026-12-09T16:55:16Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-102", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-09T16:55:21Z", "actor": "Grant McNaught", "event": "new", "ref": "I-056", "type": "intake"}
+{"ts": "2026-12-09T16:57:02Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-128", "frm": "in-progress", "to": "in-verify", "why": null}

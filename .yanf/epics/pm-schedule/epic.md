@@ -187,17 +187,20 @@ of `.claude/rules/**` to the medium rule.
 6. **`[tracker] account_id`** in `yanf.toml`: the id of
    `github-actions[bot]`, read from a comment it posted or as
    `docs/pm-schedule.md` says.
-- [ ] **Owner's check: canary**, on the day T-107 merges, before the next
-      cron time. Actions → `pm-pass` → Run workflow with `canary` ticked.
+- [ ] **Owner's check: canary**, after T-107 merges and before the
+      repository variable `YANF_PM_SCHEDULE` is set (until then scheduled
+      runs start no job). Actions → `pm-pass` → Run workflow with `canary` ticked.
       The log shows `git status` and the `/proc/` read denied, `yanf tracker
       preflight` run with `ok: true`, the plugin version equal to the release
       tag the workflow names, and the `.yanf/log.jsonl` write denied with
-      YANF's audit-log message. If it doesn't, disable the workflow and
-      report it.
+      YANF's audit-log message. If it does, set the repository variable
+      `YANF_PM_SCHEDULE` to `on`. If it doesn't, leave it unset and report
+      it.
 - [ ] **Owner's check: arrival.** The next weekday, with nobody at a
       terminal: one comment dated that day on the pinned digest issue, by
       `github-actions[bot]`, with MOVED covering the time since the previous
-      digest.
+      digest. This is also the first evidence that a `schedule` run reads
+      the `yanf-unattended` environment's secret.
 
-**To turn it off:** disable the workflow in the Actions tab, or
-`gh workflow disable pm-pass.yml`.
+**To turn it off:** delete the variable `YANF_PM_SCHEDULE`, disable the
+workflow in the Actions tab, or `gh workflow disable pm-pass.yml`.

@@ -143,11 +143,16 @@ ruleset lets the owner bypass it.
 *Alternatives considered:* option A (the separate jobs below; the owner chose
 B "for now"); a required approval on `main` (a solo owner can't approve their
 own pull request).
-*Consequences:* a spelling no rule matches (for example `curl` with `gh auth
-token`), or the hook failing open on an error, could merge a pull request whose
-checks pass; open question 7. gitleaks runs as a step the session is told to
-run, not one it can't skip. Code run by `yanf check` runs with the owner's
-GitHub credential in reach.
+*Consequences:* the rules see only the agent's own tool calls. Code that
+`yanf check` runs holds the session's credential outside them; if that
+credential can merge, so can that code, for any of the owner's open pull
+requests whose checks pass (open question 7, the main residual; T-114 (6)
+records the credential's rights and stops if nothing narrower exists). A
+spelling no rule matches (for example `curl` with `gh auth token`), or the
+hook failing open on an error, could merge too. Auto-merge must stay off: a
+GraphQL `enablePullRequestAutoMerge` call matches neither the deny rules nor
+the hook. gitleaks runs as a step the session is told to run, not one it
+can't skip.
 
 **ADR (option A, not used while B stands): the agent job can't push or merge.**
 *Context:* deny lists match command text, and earlier work (I-044) shows
@@ -245,7 +250,9 @@ marked *(tested)*.
    branch, by an agent's pull request for example, and run from that branch
    can't read the secrets; only workflow code on `main`, which a person
    reviewed, can. Scheduled and `workflow_dispatch` runs use `main`'s
-   workflow file, so they qualify (GitHub's docs; T-107's canary shows it).
+   workflow file, so they qualify (GitHub's docs; T-107's canary shows it for
+   `workflow_dispatch`, and its first scheduled run, gated on a repository
+   variable the owner sets after the canary, shows it for `schedule`).
    *(tested: each job that names `secrets.` declares the environment, and no
    other job does)*
 8. **No issue text in code.** No `${{ github.event.issue.title }}` or `.body`
@@ -277,28 +284,46 @@ the task table). What the decisions below become under B:
   and so what code run by `yanf check` could reach, is T-114 (1) and step b.
 
 **Open for B** (the owner's; T-118's plan waits on 5 to 7, T-119's on 8):
-5. **Approvals in the session's main thread.** YANF's hook refuses approvals
-   only in subagents, and the engine's `YANF_UNATTENDED` refusal is passed by
-   a prefix assignment or a Python import. *Recommended:* a hook rule that
+5. **Approvals in the session's main thread.** This project sets `[gates]
+   chat_approvals = true` (`yanf.toml`), so YANF's hook lets the main session
+   record an approval written as a chat approval (`--via chat --as …
+   --quote …`) and refuses only subagents; with it off, the hook refuses
+   approvals in the main session too (`hooks.py`, `_gate_approve_violation`).
+   The engine's `YANF_UNATTENDED` refusal is passed by a prefix assignment or
+   a Python import. T-118's docs state this dependency. *Recommended:* a hook rule that
    denies `yanf gate approve` when the hook's own environment has
    `YANF_UNATTENDED` set (the agent's prefix assignment doesn't reach the
    hook's environment), as its own task before T-119. It is a hook change,
    outside this epic's contracts, and high risk by design. *Otherwise:* accept
    the residual; the packet of a pull request that reached one would show an
    approval nobody gave.
-6. **`/proc/` in the session.** `.claude/settings.json` has no
-   `Read(//proc/**)` rule, so the session can read its own environment. Decide
-   after T-114 lists the variable names: if a credential is there, adding the
-   rule is a `.claude/` change (it would apply to attended sessions too,
-   harmlessly).
-7. **Merging past the rules.** The ADR "one session, as the owner's identity"
-   lists what gets past the deny rules and the hook. Accept for now, or move
-   to A. No recommendation before T-114's results (9), (10) and (12).
+6. **Is a credential in the session's environment at all?** Under B nothing
+   limits Bash, so `env` or `cat /proc/self/environ` reads it whatever Read
+   rule exists; a `Read(//proc/**)` rule wouldn't help. T-114 (1), step b
+   (names) and (6) answer it. If one is there, code that `yanf check` runs
+   can send it out; that goes into 7.
+7. **Merging past the rules.** *The main residual:* the session's credential
+   can merge, from code the agent's tests run. Code that `yanf check` runs is
+   a subprocess holding that credential, outside the deny rules and the hook,
+   and with 0 required approvals it could merge any of your open pull
+   requests whose checks pass. Then, from the ADR "one session, as the
+   owner's identity": spellings no rule matches, and the hook failing open.
+   *The option to narrow it:* a credential without merge rights, for example
+   pushes only through the session's proxy with no credential in the
+   session; whether the cloud allows that is unknown (T-114 (6)). If the
+   credential can merge and nothing narrower is available, T-114 stops for
+   you: accept the residual, or move to A. No recommendation before T-114's
+   results (6), (9), (10) and (12).
 8. **The interval.** Latency is up to one interval; each run that finds no
    label ends after a `gh` call or two. *Recommended:* once each weekday to
    start.
 
-1. **Keep or discard the runner's lifecycle state.** *Recommended: discard,*
+*The items below are the record as written before the decisions; where B
+changes them, a "Superseded" line says how.*
+
+1. **Keep or discard the runner's lifecycle state.** *Superseded
+   2026-12-09: discard, with no artifact under B; the record is as "Re-planned
+   for B" says above.* *Recommended: discard,*
    and upload it as a workflow artifact (90-day retention) for the record. The
    durable record is the issue, the pull request (its body from `yanf packet`:
    rating, review guide, verified commit) and the run log. *Not recommended:*
@@ -335,8 +360,9 @@ the task table). What the decisions below become under B:
    one that reaches a commit or a comment.
 4. **Which runner: GitHub Actions or a Claude Code cloud scheduled task.**
    The owner, in chat on 2026-12-09: "I may use claude scheduled tasks for
-   maintenance rather than CI". Not decided; **T-114, T-118 and T-119 wait on
-   it.** No recommendation: neither option has been run here, and the cloud
+   maintenance rather than CI". *Superseded 2026-12-09: decided, B (see
+   above); T-114, T-118 and T-119 are rewritten for it.* Not decided; **T-114,
+   T-118 and T-119 wait on it.** No recommendation: neither option has been run here, and the cloud
    option's documentation leaves the questions below open.
 
    | | **A. GitHub Actions + claude-code-action** (as planned) | **B. Cloud scheduled task** |
@@ -365,6 +391,9 @@ the task table). What the decisions below become under B:
    given to the session. *Either way,* pm-schedule's T-107 depends on
    T-114's Actions results (plugin ref, PATH, hooks, `/proc/`); under B,
    T-114 keeps those Actions checks for T-107, or T-107's dependency moves.
+   *Superseded 2026-12-09: T-107's dependency moved; T-107 finds those facts
+   itself (its item 8 and canary) and no longer depends on T-114. T-114's B
+   probe also records the session's credential and its rights.*
 
 ## Owner's setup (before T-114's check, and again for T-119)
 For option B (rewritten 2026-12-09). pm-schedule's workflow setup (the
@@ -379,8 +408,10 @@ and isn't needed here.
 - **Labels** `yanf-probe` (T-114) and `yanf-fix` (T-119).
 - **Settings → General:** "Automatically delete head branches" on, so a
   merged maintenance branch's name is free again.
-- **Settings → Rules:** read `main`'s ruleset and confirm no bypass actor
-  covers your account or role (T-114 (12)); the session acts as you.
+- **Settings → Rules and General, unchanged:** `main`'s ruleset "Protect
+  Main" has no bypass actors, and "Allow auto-merge" is off (both read with
+  `gh api` on 2026-12-09). Keep both: the session acts as you, and an
+  auto-merge request matches neither the deny rules nor the hook.
 - No Actions setting, Environment or secret is needed for maintenance under
   B.
 
@@ -414,9 +445,16 @@ These must keep passing. An implementer may edit only what is named here.
    run **T-114's owner's check** (in its task file). Record the session URL and
    results in T-114's progress log, or tell the team lead. If a stop condition
    holds, decide whether to stay on B (with a fix) or move to A.
-2. T-113, T-115, T-116 and T-117 are approved. T-117's text changed on
-   2026-12-09 only where it named the workflow, the open job and
-   `$RUNNER_TEMP` (now the scheduled task's prompt and `.yanf/cache/`).
+2. T-113, T-115 and T-116 are approved. **T-117 needs your re-approval.**
+   Its plan was approved at 05:06 on 2026-12-09 with damage limits that no
+   longer hold under B: "the agent job can't push or merge" (a read-only
+   token) and the workflow's `--disallowedTools` denying approvals. The
+   rewrite replaced them with command-text rules acting under your identity:
+   the project's deny rules and YANF's hook refusing merges, and the engine's
+   `YANF_UNATTENDED` refusal plus the `unattended` text for approvals (open
+   questions 5 and 7). It also moved the comment file to `.yanf/cache/` and
+   names the scheduled task's prompt in place of the workflow and the open
+   job.
 3. Answer open questions 5 to 7 above, then approve T-118's plan.
 4. Release once T-118 has merged; update the plugins.
 5. Write `prd/maintenance` (what counts as a maintenance fix here), approve
