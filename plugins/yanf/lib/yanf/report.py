@@ -1,8 +1,10 @@
 """Material for the PM loop (design §9.1): `yanf report digest` and `yanf report post`.
 
 `digest` computes facts from the local files and the audit log: no model, no
-network call, no file written. It covers the log as checked out, so events not
-yet committed are seen only in the checkout that made them.
+file written, and no network call except with `--since last-digest`, which
+asks the tracker adapter when the newest digest was posted (`last_digest`: on
+`github`, the reads `post` makes). It covers the log as checked out, so events
+not yet committed are seen only in the checkout that made them.
 
 `post` stores a digest a person or agent wrote, one per date, through the
 tracker adapter's `post_digest`. The text is checked (`outgoing_body`) before
@@ -19,6 +21,8 @@ from .trackers import common as tracker_common, get_tracker
 from .util import age_days, now_iso
 
 DEFAULT_SINCE = "1d"
+LAST_DIGEST = "last-digest"  # `--since last-digest`: from when the newest digest was posted
+MAX_WINDOW_DAYS = 14  # the furthest back `last-digest` starts the window
 _RELATIVE = re.compile(r"^([0-9]+)([dh])$")
 _DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _ISO = "%Y-%m-%dT%H:%M:%SZ"
@@ -51,16 +55,43 @@ def parse_since(when, now):
     except (OverflowError, ValueError):
         t = None
     if t is None:
-        raise YanfError("--since takes an ISO time (2026-01-31T09:00:00Z; no zone means UTC) or <N>d / <N>h, "
-                        f"got {when!r}", code="usage")
+        raise YanfError("--since takes an ISO time (2026-01-31T09:00:00Z; no zone means UTC), <N>d / <N>h or "
+                        f"{LAST_DIGEST}, got {when!r}", code="usage")
     return t
+
+
+def window_start(repo, since, now):
+    """Where the digest's window starts: `(start, since_source, warnings)`.
+
+    `since` is the `--since` text. None is the default, `DEFAULT_SINCE` before `now`
+    (`default`); a duration or a time is `parse_since`'s (`argument`). Neither loads the
+    tracker, so neither makes a host call.
+
+    `last-digest` asks the tracker adapter when the newest digest was posted (`last_digest`,
+    which may call the host; a failure there is raised, so no digest is computed from a window
+    that wasn't read). None found is the default (`default`). Otherwise the start is that time
+    (`last-digest`), moved to `now` when it is later than `now`, and to `MAX_WINDOW_DAYS`
+    before `now`, with a warning, when it is further back than that.
+    """
+    if since is None:
+        return parse_since(DEFAULT_SINCE, now), "default", []
+    if since.strip() != LAST_DIGEST:
+        return parse_since(since, now), "argument", []
+    posted = get_tracker(repo).last_digest()
+    if posted is None:
+        return parse_since(DEFAULT_SINCE, now), "default", []
+    earliest = now - timedelta(days=MAX_WINDOW_DAYS)
+    if posted < earliest:
+        return earliest, LAST_DIGEST, [f"the last digest was posted {posted.strftime(_ISO)}, more than "
+                                       f"{MAX_WINDOW_DAYS} days ago; the window starts {MAX_WINDOW_DAYS} days back"]
+    return min(posted, now), LAST_DIGEST, []
 
 
 def digest(repo, since=None):
     """Project facts since `since` (the `--since` text; default 1d), as a Result."""
     as_of = now_iso()
     now = _time(as_of) or datetime.now(timezone.utc)
-    start = parse_since(since if since is not None else DEFAULT_SINCE, now)
+    start, since_source, window_warnings = window_start(repo, since, now)
     entries, skipped = log.read_tolerant(repo.config)
 
     moved, done_in_window = [], set()
@@ -119,6 +150,7 @@ def digest(repo, since=None):
     data = {
         "as_of": as_of,
         "since": start.strftime(_ISO),
+        "since_source": since_source,
         "log_last_event_at": entries[-1].get("ts") if entries else None,
         "needs_you": inbox.items(repo),
         "moved": moved,
@@ -128,7 +160,8 @@ def digest(repo, since=None):
         "epics": epics,
         "intake_new": intake_new,
         "main_health": {"source": "not-implemented"},
-        "warnings": [f"skipped {skipped} unreadable line(s) in .yanf/log.jsonl"] if skipped else [],
+        "warnings": window_warnings
+        + ([f"skipped {skipped} unreadable line(s) in .yanf/log.jsonl"] if skipped else []),
     }
     return Result(data=data, render=_render)
 

@@ -290,7 +290,9 @@ class FakeGitHub:
         `"author_id"` and `"url"` if they matter): other people's, or filler for the
         500-comment limit. Without `"author_id"` the author is a stranger (`stranger_id`); give
         `account_id` for a comment that stands for one the account wrote. Each is served with
-        `user: {login, id}` and its body unchanged. The list is in id order, 100 to a page; a
+        `user: {login, id}` and its body unchanged. An extra's `"updated_at"` is served as
+        given, whatever it is; a comment without one (every comment added through the double)
+        is served without the key. The list is in id order, 100 to a page; a
         full last page is followed by an empty one, as on GitHub. A page the list no longer
         has fails.
         """
@@ -302,7 +304,8 @@ class FakeGitHub:
             self._script_edit(n, c["id"])
         items = sorted(self.comments(n) + extra, key=lambda c: c["id"])
         items = [{"id": c["id"], "body": c["body"], "user": {"login": c["author"], "id": c["author_id"]},
-                  "html_url": c["url"]} for c in items]
+                  "html_url": c["url"], **({"updated_at": c["updated_at"]} if "updated_at" in c else {})}
+                 for c in items]
         pages = [items[i:i + PAGE] for i in range(0, len(items), PAGE)]
         if len(items) % PAGE == 0:
             pages.append([])

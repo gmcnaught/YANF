@@ -126,6 +126,13 @@ class ListTest(FakeGitHubTest):
         self.assertEqual([(c["body"], c["user"]) for c in json.loads(self.page(7, 1).stdout)],
                          [(body, {"login": "old-name", "id": 7}), ("theirs", {"login": "someone-else", "id": 9})])
 
+    def test_an_extras_updated_at_is_served_as_given_and_left_out_when_it_has_none(self):
+        self.gh.serve_comments(7, extra=[{"id": 5, "body": "a", "updated_at": "2026-12-04T12:07:00Z"},
+                                         {"id": 6, "body": "b", "updated_at": None}, {"id": 8, "body": "c"}])
+        got = json.loads(self.page(7, 1).stdout)
+        self.assertEqual([c.get("updated_at", "absent") for c in got], ["2026-12-04T12:07:00Z", None, "absent"])
+        self.assertNotIn("updated_at", got[2])
+
     def test_150_comments_are_two_pages(self):
         extra = [{"id": i, "body": f"filler {i}"} for i in range(1, 151)]
         self.gh.serve_comments(7, extra=extra)

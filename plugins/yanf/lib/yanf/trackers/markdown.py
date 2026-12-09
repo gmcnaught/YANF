@@ -2,9 +2,14 @@
 are no-ops, comments are appended to a per-artifact log and a day's digest is a
 file under `.yanf/reports/`."""
 
+import re
+from datetime import date as date_cls, datetime, timezone
+
 from ..errors import YanfFail
 from ..util import actor, now_iso
 from . import common
+
+_REPORT_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")  # `[0-9]`: `\d` takes any script's digits
 
 
 class MarkdownTracker:
@@ -52,6 +57,22 @@ class MarkdownTracker:
         path.write_text(body_md.strip() + "\n", encoding="utf-8")
         return {"tracker": self.name, "date": date, "action": action,
                 "path": path.relative_to(self.repo.root).as_posix()}
+
+    def last_digest(self):
+        """00:00 UTC of the newest real date that names a file `.yanf/reports/<date>.md`, or
+        None when there is none (no directory, or no file so named). No file is opened."""
+        days = []
+        reports = self.repo.state / "reports"
+        for path in reports.glob("*.md") if reports.is_dir() else ():
+            if _REPORT_DATE.fullmatch(path.stem) and path.is_file():
+                try:
+                    days.append(date_cls.fromisoformat(path.stem))
+                except ValueError:
+                    pass  # shaped like a date, but not a real day
+        if not days:
+            return None
+        newest = max(days)
+        return datetime(newest.year, newest.month, newest.day, tzinfo=timezone.utc)
 
     def transition(self, art, status):
         return None  # status in frontmatter is the record
