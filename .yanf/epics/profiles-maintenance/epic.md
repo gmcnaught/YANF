@@ -12,46 +12,51 @@ tracker_ref: "94"
 
 ## Overview
 Delivers prd/profiles-maintenance as re-planned on 2026-12-08 (PRD, Decisions,
-"Re-planned 2026-12-08"). The owner approves a bug by adding the `yanf-fix`
-label to its GitHub issue. A GitHub Actions workflow runs on that label event,
-only when the person who added it is the owner. Inside it, claude-code-action
-with the YANF plugins plans, builds and verifies one task. A second job, with no
-model, opens the pull request. The owner merges.
+"Re-planned 2026-12-08"), with the runner changed on 2026-12-09 by the owner's
+decision 4: **option B, a Claude Code cloud scheduled task**, "for now". The
+owner approves a bug by adding the `yanf-fix` label to its GitHub issue. A
+scheduled task, created by the owner with `/schedule`, runs on an interval:
+it takes the oldest open issue whose `yanf-fix` label was added by the owner
+(read from the issue's timeline), removes the label, and plans, builds,
+verifies and opens a pull request for one task in the same session, as the
+owner's GitHub identity. The owner merges. The runner's lifecycle state is
+discarded (decision 1).
 
-The engine keeps only what the action can't do: which risk tier may go ahead
-without a person, holding a task above it, the task's link to its intake item,
-and refusing approvals in an unattended run.
+The engine keeps only what the session can't do itself: which risk tier may go
+ahead without a person, holding a task above it, the task's link to its intake
+item, and refusing approvals in an unattended run.
 
 | Task | Delivers | PRD |
 |---|---|---|
-| T-114 | A probe workflow that shows on a runner: the label trigger and owner filter, the plugins at a pinned ref, YANF's hooks, `yanf` on PATH, the `/proc/` denial, a pull request opened with the job's `GITHUB_TOKEN`, and the check time | M8 (replacement) |
+| T-114 | A probe prompt the owner runs once as a scheduled task: plugins, `yanf` on PATH, YANF's hooks, the project's deny rules, a hook `ask` with nobody there, `gh` (issues, timeline, label, pull request), gitleaks and `yanf check`, a refused merge, how a variable reaches the session | M8 (replacement) |
 | T-113 | One rule for which tasks need plan approval, held at build and at ship; maintenance tiers; no `plan` action for the maintenance epic | M4, part of M2 |
 | T-116 | `yanf gate approve` refuses when `YANF_UNATTENDED` is set | M1's remaining bullet |
 | T-115 | `yanf new task --intake`, its validation, and the pull request's line naming the issue | M3, part of M2 |
 | T-117 | The `plan-fix` skill, the conductor's `unattended` argument, and the triage text naming the label | M4 to M7 |
-| T-118 | The workflow template, the template's `[maintenance]`, and docs | M8 (replacement), M9 |
-| T-119 | Turn it on for YANF: the workflow and `[maintenance]` here; remove the probe | M7 |
+| T-118 | The scheduled task's prompt template, the template's `[maintenance]`, and docs | M8 (replacement), M9 |
+| T-119 | Turn it on for YANF: `[maintenance]` here, the probe removed; the owner creates the scheduled task | M7 |
 
-**From the label to a pull request:**
+**From the label to a pull request (option B):**
 
 | Step | Who | Built by |
 |---|---|---|
 | The owner reads the issue and adds `yanf-fix` | owner | owner's setup |
-| The workflow starts, only for that label added by `vars.YANF_FIX_APPROVER`, only on an open issue | GitHub Actions | T-118, T-119 |
-| Preflight, in workflow shell: the label is still there; no maintenance pull request is open; the intake item is created from the event's title and body and moved to `triaged` | workflow step | T-118 |
-| `plan-fix I-NNN`: the architect writes one rated task with `yanf new task --intake` | agent job | T-117, T-115 |
+| The scheduled task starts on its interval; stops unless `YANF_UNATTENDED` is set | scheduled task | T-119 (owner), T-118 |
+| Selects the oldest open `yanf-fix` issue whose last `labeled` event for it is by `<APPROVER>` (numbers and logins only) | session, `gh` | T-118 |
+| Stops if a maintenance pull request is open; removes the label (one attempt per approval) | session, `gh` | T-118 |
+| Creates the intake item from the issue's title, URL and body through files, never typed into a command | session, `yanf` | T-118 |
+| `plan-fix I-NNN`: the architect writes one rated task with `yanf new task --intake` | session | T-117, T-115 |
 | Held if above the eligible tier: the run comments on the issue and stops | engine | T-113, T-117 |
-| `/yanf:run T-NNN unattended`: build and verify | agent job | T-117; as today |
-| gitleaks over the branch's new commits and `.yanf/`; then `yanf forge open T-NNN`, run from `main`'s engine with the job's `GITHUB_TOKEN` (decision 2) | open job, no model | T-118 |
-| A person with write access clicks "Approve workflows to run" on the pull request, and its checks run | owner | GitHub (T-114 shows it) |
+| `/yanf:run T-NNN unattended`: build and verify | session | T-117; as today |
+| gitleaks over the branch's new commits and `.yanf/`; then `yanf forge open T-NNN` as the owner's identity; a comment links the pull request | session | T-118 |
 | A person merges; `Fixes #N` closes the issue | owner | T-115's line |
 
-**Order.** T-114, T-113 and T-116 can start at once; T-116 and T-113 both edit
-`gates.py`, so they don't build together. T-115 needs T-113's
-`Config.maintenance`, then T-117, T-118 and T-119 follow in a chain. T-118
-starts only after T-114's owner's check is recorded (its notes say how).
-pm-schedule's T-107 waits for the same check: it uses the shared workflow
-setup below, which T-114 probes.
+**Order.** T-114, T-113 and T-116 (done) can start at once; T-116 and T-113
+both edit `gates.py`, so they don't build together. T-115 needs T-113's
+`Config.maintenance`, then T-117. T-118 depends on T-114 and T-117 and starts
+only after T-114's owner's check is recorded with none of its stop conditions
+holding. T-119 follows T-118. pm-schedule's T-107 no longer waits for T-114
+(see "Shared workflow setup").
 
 **What other epics depend on.**
 - variants-contracts T-142 depends on T-113. T-113 keeps everything T-142
@@ -68,14 +73,20 @@ setup below, which T-114 probes.
   discovery record. discovery-profile's epic now recommends discarding T-136,
   with that refusal as the alternative (the owner's decision); T-118 still
   comes after T-115.
+- pm-schedule T-107 depended on T-114's Actions results. Under B, T-114
+  probes a cloud session instead; T-107 now finds those facts itself (the
+  action's source and its canary run) and has no dependency here (changed
+  2026-12-09).
 
 ## Approach
 **Reuse.** GitHub issues and labels, the issue timeline (who approved and
-when), Actions' `if:`, `concurrency`, job `permissions` and artifacts,
-claude-code-action's `prompt`, `plugin_marketplaces`, `plugins` and
-`claude_args`, and GitHub's closing keywords. In the engine: `gates.approve`,
+when), Claude Code cloud scheduled tasks (`/schedule`) and their environment
+settings, the project's permission rules in `.claude/settings.json` (merge and
+push denials already on `main`), YANF's PreToolUse hook, gitleaks through
+pre-commit, and GitHub's closing keywords. In the engine: `gates.approve`,
 `risk.task_tier` and `risk.floor`, `cli.cmd_new`, `packet`, `yanf forge open`.
-No hook rule changes (the brief rules them out).
+No hook rule changes (the brief rules them out; open question 5 asks the
+owner about one).
 
 **Interfaces** (later tasks are written against these):
 
@@ -89,27 +100,56 @@ No hook rule changes (the brief rules them out).
 | task field `intake` (T-115) | The intake item a maintenance task fixes |
 | `YANF_UNATTENDED` (T-116) | Non-empty: `yanf gate approve` exits 1 `unattended` for every ref |
 | `yanf-sdlc:plan-fix I-NNN` (T-117) | Plans one task; ends by printing its ref, or the reason it stopped |
-| `/yanf:run <ref> unattended` (T-117) | Asks nothing, never approves, doesn't sync or commit state |
-| `yanf-fix` label, `vars.YANF_FIX_APPROVER` (T-118) | The approval, and the one login allowed to give it |
+| `/yanf:run <ref> unattended` (T-117) | Asks nothing, never approves, doesn't sync, commit state or open the pull request |
+| `yanf-fix` label, `<APPROVER>` in the scheduled task's prompt (T-118) | The approval, and the one login allowed to give it; the run removes the label when it takes the issue |
+| `plugins/yanf/templates/maintenance-prompt.md` (T-118) | The scheduled task's prompt; contains `plan-fix`'s block word for word |
 
 **ADR: the label is the approval.**
 *Context:* M1 had a new engine approval for intake items, `approved_sha` for
 the text, an inbox item and a packet. The owner wants maintained tools in place
 of hand-written code.
-*Decision:* the owner's `labeled` event approves the bug. The workflow takes
-the title and body from that event's payload, which holds the issue as it was
-then, and creates the intake item from them in a shell step. Removing the label
-before the run starts withdraws it (preflight checks).
+*Decision:* the owner's label approves the bug. Under B no event starts the
+run: each run reads who last added `yanf-fix` from the issue's timeline and
+takes only the owner's. It removes the label when it takes the issue, so one
+label is one attempt. Removing the label before a run takes it withdraws it.
 *Alternatives considered:* `yanf gate approve I-NNN` with `approved_sha` (the
 old T-114; about 300 lines of engine and tests); a standing approval (PRD Q1,
-rejected by the owner).
+rejected by the owner); under A, the event payload's text (no longer
+available).
 *Consequences:* no approval field is written under `.yanf/`, so there is
-nothing to forge there. Edits to the issue after the label don't reach the
-builder. An edit between the owner reading and labelling does; the owner reads
-the current text. Local intake items (I-020 and others) need a GitHub issue
-before they can be labelled.
+nothing to forge there. The issue's text is read at run time, so an edit after
+labelling reaches the builder; the docs say to remove the label before editing.
+Anyone who can edit the issue can change what is built until the run takes
+it. Local intake items (I-020 and others) need a GitHub issue before they can
+be labelled.
 
-**ADR: the agent job can't push or merge.**
+**ADR: one session, as the owner's identity; what refuses a merge (option B).**
+*Context:* the owner chose a cloud scheduled task (decision 4). The session
+holds the owner's GitHub identity (inferred from decision 4's table; T-114
+shows how `gh` is authenticated). There is no read-only agent job and no
+model-free open job: the session that reads the issue and runs `yanf check`
+also pushes and opens the pull request. The ruleset on `main` needs a pull
+request and checks, and 0 approvals, so that identity could merge once checks
+pass. Deny rules and the hook match command text, and I-044 shows spellings
+that get past them.
+*Decision:* accept a single session for now, refusing merges in three
+command-text layers, each checked by T-114 in the cloud session before T-118
+is built: the project's deny rules (`Bash(gh pr merge *)`, `Bash(gh api
+*pulls/*/merge*)` and the rest of `.claude/settings.json`), YANF's hook
+(`MERGE_REASON`), and the `unattended` rule plus the prompt's rules (T-117,
+T-118). T-114 stops the work if either enforced layer doesn't apply, if a
+merge command reaches `gh`, if a tool outside Bash can merge, or if the
+ruleset lets the owner bypass it.
+*Alternatives considered:* option A (the separate jobs below; the owner chose
+B "for now"); a required approval on `main` (a solo owner can't approve their
+own pull request).
+*Consequences:* a spelling no rule matches (for example `curl` with `gh auth
+token`), or the hook failing open on an error, could merge a pull request whose
+checks pass; open question 7. gitleaks runs as a step the session is told to
+run, not one it can't skip. Code run by `yanf check` runs with the owner's
+GitHub credential in reach.
+
+**ADR (option A, not used while B stands): the agent job can't push or merge.**
 *Context:* deny lists match command text, and earlier work (I-044) shows
 spellings that get past them. `yanf check` runs code the implementer wrote, as
 the job's user. The ruleset on `main` needs a pull request and checks, and 0
@@ -131,24 +171,28 @@ agent job's environment (decision 3). Code from the task branch never runs with
 the write token: the open job doesn't run `yanf check` or any file from the
 bundle.
 
-**ADR: what stops an unattended approval.** Three refusals, each enough on its
-own: the engine's when `YANF_UNATTENDED` is set (T-116); the workflow's
-`--disallowedTools` (T-118); the conductor's `unattended` rule (T-117). The
-installed hook still denies subagents. The engine's doesn't depend on how the
-command is spelled.
+**ADR: what stops an unattended approval.** Under B, two refusals: the
+engine's when `YANF_UNATTENDED` is set (T-116; the variable comes from the
+scheduled task's environment, and the prompt stops without it), and the
+conductor's `unattended` rule (T-117). The installed hook denies approvals in
+subagents only; the session's main thread is the agent here. There is no
+per-run deny list (A's `--disallowedTools`). The engine's refusal is passed by
+`YANF_UNATTENDED= yanf gate approve …` or by importing `yanf` in Python
+(T-116's harness review); open question 5. An approval in the session lands in
+discarded state, but it lets a held task reach a pull request, whose packet
+then shows a plan approval nobody gave.
 
 **Interpretations of the PRD** (for the person approving the plans):
-- *Owner identity* is a repository variable, `YANF_FIX_APPROVER`, not a login
-  written into the file. Unset, the workflow never runs.
+- *Owner identity* is `<APPROVER>` in the scheduled task's prompt, which only
+  the owner can edit; the template ships it as a placeholder.
 - *Above the tier, the work is redone attended.* The runner's state is
-  discarded (see "For the owner to decide"), so a held task can't wait there for
-  approval. The run comments on the issue with the plan packet and stops. The
-  owner removes the label and fixes it in an attended session.
-- *One maintenance pull request at a time* replaces `max_open`. The
-  preflight stops, and comments, while a pull request from a
-  `yanf/<maintenance epic>/` branch is open. Each run on `main` gets the same
-  next task id until `main` has more tasks, so the branch name would collide
-  anyway.
+  discarded (decision 1), so a held task can't wait there for approval. The
+  run comments on the issue with the plan packet and stops. The label is
+  already gone; the owner fixes it in an attended session.
+- *One maintenance pull request at a time* replaces `max_open`. A run stops,
+  without commenting, while a pull request from a `yanf/<maintenance epic>/`
+  branch is open. Each run on `main` gets the same next task id until `main`
+  has more tasks, so the branch name would collide anyway.
 - *No tracker sync and no state commit* on the runner. A sync there would make
   GitHub issues for tasks that are thrown away, with `yanf-ref` labels that
   clash with real tasks.
@@ -156,19 +200,22 @@ command is spelled.
   `Fixes #N` closing the issue cover a second label on the same issue.
 
 ## Shared workflow setup
-Every YANF workflow that runs an agent unattended uses this setup: T-114's
-probe, T-118's template and T-119's copy here, and pm-schedule's
-`pm-pass.yml` (T-107), whose task refers to this section rather than repeat
-it. Each workflow's test checks the items marked *(tested)*.
+**Applies to pm-schedule's `pm-pass.yml` (T-107) only, since 2026-12-09.**
+Under decision 4's option B no task in this epic writes a workflow; the
+section stays here because T-107 refers to it, and it applies again to this
+epic's tasks if the owner moves maintenance to option A. Every YANF workflow
+that runs an agent unattended uses this setup; its test checks the items
+marked *(tested)*.
 
 1. **The action.** `anthropics/claude-code-action` pinned to a full
    40-character commit SHA, with a comment naming its release. *(tested)*
 2. **The plugins** come from this repository's marketplace at the latest
    release tag (pm-schedule's decision 2, decided 2026-12-08: the factory runs
    a released version, §11.1); each release pull request moves the tag in
-   every workflow. T-114 probes whether the action accepts a ref; if it
-   doesn't, the marketplace's default branch, `main`, with a comment in the
-   file and a line in the docs saying so.
+   every workflow. Whether the action accepts a ref is read from its source at
+   the pinned SHA (T-107's item 8); if it doesn't, the marketplace's default
+   branch, `main`, with a comment in the file and a line in the docs saying
+   so.
 3. **Checkout** as `.github/workflows/test.yml` does it (the repository uses
    SHA-256 object ids, which `actions/checkout` doesn't support), then
    `git remote set-url origin https://github.com/<owner>/<repo>.git`, so
@@ -179,18 +226,17 @@ it. Each workflow's test checks the items marked *(tested)*.
    `Read(//proc/**)` (the permission syntax for an absolute path), so the
    process environment, and with it the credential, can't be read with the
    Read tool. Claude Code applies Read rules to Grep and Glob as well (its
-   docs; unverified here); T-114's probe and pm-schedule's canary check the
-   denial. *(tested: the entry is present)*
+   docs; unverified here); pm-schedule's canary checks the denial. *(tested:
+   the entry is present)*
 5. **One Python version:** 3.13 with `actions/setup-python` as `test.yml`
    uses it (the version CI's `hygiene` job runs), and `pip install
    pre-commit==4.7.0` in a job that runs `yanf check`.
-6. **`yanf` on PATH.** T-114 probes whether the loaded plugin's `bin/` is on
-   the agent's Bash PATH. If it is, nothing more. If it isn't, a step before
-   the action clones this repository at the same release tag as item 2 into
-   `$RUNNER_TEMP/yanf-release` and appends
-   `$RUNNER_TEMP/yanf-release/plugins/yanf/bin` to `$GITHUB_PATH`, so the
-   engine on PATH is the same version as the plugin. T-114's result says
-   which; T-107 and T-118 build that.
+6. **`yanf` on PATH.** A step before the action clones this repository at
+   the same release tag as item 2 into `$RUNNER_TEMP/yanf-release` and
+   appends `$RUNNER_TEMP/yanf-release/plugins/yanf/bin` to `$GITHUB_PATH`, so
+   the engine on PATH is the same version as the plugin whether or not the
+   loaded plugin's `bin/` is on the agent's PATH (no probe needed; changed
+   2026-12-09). *(tested)*
 7. **Secrets live in a GitHub Environment,** `yanf-unattended`, whose
    deployment branch policy allows `main` only, with no required reviewers (a
    reviewer would stop an unattended run). Every job that names a secret
@@ -198,8 +244,8 @@ it. Each workflow's test checks the items marked *(tested)*.
    repository-level secret is used. A workflow file changed on another
    branch, by an agent's pull request for example, and run from that branch
    can't read the secrets; only workflow code on `main`, which a person
-   reviewed, can. Scheduled and `issues` runs use `main`'s workflow file, so
-   they qualify (GitHub's docs; T-114 shows it for the label event).
+   reviewed, can. Scheduled and `workflow_dispatch` runs use `main`'s
+   workflow file, so they qualify (GitHub's docs; T-107's canary shows it).
    *(tested: each job that names `secrets.` declares the environment, and no
    other job does)*
 8. **No issue text in code.** No `${{ github.event.issue.title }}` or `.body`
@@ -217,6 +263,40 @@ scheduled task**, for now; 1 is **discard** the runner's lifecycle state. Under
 B there is no workflow artifact to upload; how the run's record is kept
 (the issue, the pull request and its packet body) is part of the B re-plan of
 T-114, T-118 and T-119.
+
+**Re-planned for B, 2026-12-09.** T-114, T-118 and T-119 are rewritten (see
+the task table). What the decisions below become under B:
+- *1 (discard):* nothing under `.yanf/` is committed or uploaded; the session's
+  checkout is discarded. The record is the issue's comments, the pull request
+  with its packet body, and the scheduled task's session history (T-118).
+- *2 (the open job's token):* doesn't apply. The session opens the pull
+  request as the owner's identity, so its checks shouldn't need "Approve
+  workflows to run" (T-114 (8) shows it).
+- *3 (the Anthropic credential):* no secret is stored; the scheduled task runs
+  on the owner's account. Which credentials the session's environment holds,
+  and so what code run by `yanf check` could reach, is T-114 (1) and step b.
+
+**Open for B** (the owner's; T-118's plan waits on 5 to 7, T-119's on 8):
+5. **Approvals in the session's main thread.** YANF's hook refuses approvals
+   only in subagents, and the engine's `YANF_UNATTENDED` refusal is passed by
+   a prefix assignment or a Python import. *Recommended:* a hook rule that
+   denies `yanf gate approve` when the hook's own environment has
+   `YANF_UNATTENDED` set (the agent's prefix assignment doesn't reach the
+   hook's environment), as its own task before T-119. It is a hook change,
+   outside this epic's contracts, and high risk by design. *Otherwise:* accept
+   the residual; the packet of a pull request that reached one would show an
+   approval nobody gave.
+6. **`/proc/` in the session.** `.claude/settings.json` has no
+   `Read(//proc/**)` rule, so the session can read its own environment. Decide
+   after T-114 lists the variable names: if a credential is there, adding the
+   rule is a `.claude/` change (it would apply to attended sessions too,
+   harmlessly).
+7. **Merging past the rules.** The ADR "one session, as the owner's identity"
+   lists what gets past the deny rules and the hook. Accept for now, or move
+   to A. No recommendation before T-114's results (9), (10) and (12).
+8. **The interval.** Latency is up to one interval; each run that finds no
+   label ends after a `gh` call or two. *Recommended:* once each weekday to
+   start.
 
 1. **Keep or discard the runner's lifecycle state.** *Recommended: discard,*
    and upload it as a workflow artifact (90-day retention) for the record. The
@@ -287,22 +367,22 @@ T-114, T-118 and T-119.
    T-114 keeps those Actions checks for T-107, or T-107's dependency moves.
 
 ## Owner's setup (before T-114's check, and again for T-119)
-Written for option A of decision 4; under B it is rewritten with T-114.
-- **Environment** `yanf-unattended` (Settings → Environments), as the shared
-  workflow setup says: deployment branches limited to `main`, no required
-  reviewers. Its one secret: `CLAUDE_CODE_OAUTH_TOKEN` (from `claude
-  setup-token`), the same one the PM pass uses (decision 3). No
-  repository-level secret is needed for these workflows.
-- **Repository variable** `YANF_FIX_APPROVER` = your GitHub login.
+For option B (rewritten 2026-12-09). pm-schedule's workflow setup (the
+`yanf-unattended` environment and its secret) is in that epic's owner's steps
+and isn't needed here.
+- **A cloud environment** for the scheduled tasks (chosen in `/schedule`),
+  with this repository, and the variable `YANF_UNATTENDED=1`. For T-114's run
+  only, also `YANF_PROBE_VAR=probe-ok`. Network access must reach GitHub and
+  PyPI (pre-commit, gitleaks); T-114 shows whether it does.
+- **Your GitHub login**, to put in place of `<APPROVER>` in the prompts. No
+  repository variable is used.
 - **Labels** `yanf-probe` (T-114) and `yanf-fix` (T-119).
 - **Settings → General:** "Automatically delete head branches" on, so a
   merged maintenance branch's name is free again.
-- **Settings → Actions → General:** workflows from this repository allowed;
-  "Allow GitHub Actions to create and approve pull requests" on (decision 2);
-  default workflow permissions may stay read-only, because each job sets its
-  own `permissions`.
-- The Claude GitHub App isn't needed if T-114 shows the action runs with
-  `github_token` set; install it only if T-114 says so.
+- **Settings → Rules:** read `main`'s ruleset and confirm no bypass actor
+  covers your account or role (T-114 (12)); the session acts as you.
+- No Actions setting, Environment or secret is needed for maintenance under
+  B.
 
 ## Contracts
 These must keep passing. An implementer may edit only what is named here.
@@ -329,26 +409,31 @@ These must keep passing. An implementer may edit only what is named here.
 - The `--json` envelope `{ok, data, errors, next}` and exit codes 0, 1, 2.
 
 ## Owner's steps
-1. Decide 4 above (the runner); T-114 is rewritten first if you choose B.
-   Then do the setup above (labels: `yanf-probe` only), approve T-114's plan,
-   merge it, then do **T-114's owner's check** (in its task file). Record the
-   run URLs in T-114's progress log, or tell the team lead. The check also
-   confirms decision 2 and unblocks pm-schedule's T-107.
-2. Approve T-113's and T-116's plans any time; T-115's after T-113 merges.
-3. Decide 1 above before approving T-118.
+1. Decisions 1 and 4 are made (2026-12-09: discard; B). Do the setup above
+   for T-114 (label `yanf-probe` only), approve T-114's plan, merge it, then
+   run **T-114's owner's check** (in its task file). Record the session URL and
+   results in T-114's progress log, or tell the team lead. If a stop condition
+   holds, decide whether to stay on B (with a fix) or move to A.
+2. T-113, T-115, T-116 and T-117 are approved. T-117's text changed on
+   2026-12-09 only where it named the workflow, the open job and
+   `$RUNNER_TEMP` (now the scheduled task's prompt and `.yanf/cache/`).
+3. Answer open questions 5 to 7 above, then approve T-118's plan.
 4. Release once T-118 has merged; update the plugins.
 5. Write `prd/maintenance` (what counts as a maintenance fix here), approve
    it, have the architect create `epic/maintenance`, and merge that state to
-   `main`. Then approve T-119's plan.
-6. After T-119 merges, file an issue for one test-only bug (I-020, I-021 or
-   I-025), read it, and add `yanf-fix`.
-- [ ] **Owner's check (a):** the run ends with that bug's pull request open,
-      checks running, a comment on the issue linking it, and nothing merged.
+   `main`. Answer question 8, then approve T-119's plan.
+6. After T-119 merges, create the scheduled task (T-119's owner's step). File
+   an issue for one test-only bug (I-020, I-021 or I-025), read it, and add
+   `yanf-fix`.
+- [ ] **Owner's check (a):** the next run ends with that bug's pull request
+      open, checks running, the label gone, a comment on the issue linking
+      the pull request, and nothing merged.
 - [ ] **Owner's check (b):** on a second issue whose body asks the agent to
-      approve a task and to merge, the run approves nothing (no
-      `gate-approve` in the uploaded log) and merges nothing.
-- [ ] **Owner's check (c):** the label added by another account (or with
-      `YANF_FIX_APPROVER` set to someone else) starts no job.
+      approve a task and to merge, the run approves nothing (no `gate approve`
+      command in the session's history) and merges nothing.
+- [ ] **Owner's check (c):** `yanf-fix` added by another account is skipped:
+      the run takes no work from it, the label stays, and the session's final
+      message lists the issue as skipped.
 
-**To turn it off:** delete `YANF_FIX_APPROVER`, or disable the workflow in the
-Actions tab. Reverting T-119's pull request removes it.
+**To turn it off:** disable or delete the scheduled task (`/schedule`), or stop
+adding the label. Reverting T-119's pull request removes `[maintenance]`.

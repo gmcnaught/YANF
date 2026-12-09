@@ -28,11 +28,13 @@ loaded and the owner's subscription token, limited by the workflow's
 Discarded: T-105, T-106 (hook rules; the owner's "no new hook rules"), T-110
 (`yanf pm preflight`).
 
-**Order.** Wave 1: T-108, T-112 (T-112 after its owner's steps), and T-107
-once profiles-maintenance's T-114 has merged and its owner's check is recorded
-(T-107 depends on T-114: the probe shows the plugin ref form, `yanf` on PATH,
-YANF's hooks and the `/proc/` denial in the action). Wave 2: T-109 on T-108.
-Wave 3: T-111 on T-109, started once T-107 has merged.
+**Order.** Wave 1: T-108, T-112 (T-112 after its owner's steps), and T-107.
+Wave 2: T-109 on T-108. Wave 3: T-111 on T-109, started once T-107 has
+merged. *Changed 2026-12-09:* T-107 no longer depends on profiles-maintenance's
+T-114. Maintenance moved to a cloud scheduled task (that epic's decision 4,
+option B), so T-114 no longer probes Actions. T-107 reads the plugin ref
+form from the action's source, always puts the release clone on PATH, and
+its canary shows the plugin version, YANF's hook and the `/proc/` denial.
 
 **Shared workflow setup.** The parts every unattended workflow has in common
 (the action pinned by SHA, the plugins at the latest release tag, the
@@ -173,8 +175,8 @@ of `.claude/rules/**` to the medium rule.
    with the existing `risk_why` plus "Raised to high impact: edits cli.py or
    hostcli.py (prd/pm-schedule R9)"; wait for any task that is `in-progress`
    or `in-verify`); merge that state to `main`; then start T-112.
-2. **Approve T-108.** Approve T-107 once profiles-maintenance's T-114 owner's
-   check is recorded (items 1 and 2 above are decided).
+2. **Approve T-108.** Approve T-107's plan (items 1 and 2 above are decided;
+   it no longer waits for profiles-maintenance's T-114).
 3. **Approve T-111** once T-107 has merged.
 4. **Release** once T-111 has merged; update the plugins.
 5. **Secret:** run `claude setup-token` and add the output as the secret
@@ -185,10 +187,13 @@ of `.claude/rules/**` to the medium rule.
 6. **`[tracker] account_id`** in `yanf.toml`: the id of
    `github-actions[bot]`, read from a comment it posted or as
    `docs/pm-schedule.md` says.
-- [ ] **Owner's check: canary.** Actions → `pm-pass` → Run workflow with
-      `canary` ticked. The log shows `git status` and the `/proc/` read
-      denied, and `yanf tracker preflight` run with `ok: true`. If it
-      doesn't, disable the workflow and report it.
+- [ ] **Owner's check: canary**, on the day T-107 merges, before the next
+      cron time. Actions → `pm-pass` → Run workflow with `canary` ticked.
+      The log shows `git status` and the `/proc/` read denied, `yanf tracker
+      preflight` run with `ok: true`, the plugin version equal to the release
+      tag the workflow names, and the `.yanf/log.jsonl` write denied with
+      YANF's audit-log message. If it doesn't, disable the workflow and
+      report it.
 - [ ] **Owner's check: arrival.** The next weekday, with nobody at a
       terminal: one comment dated that day on the pinned digest issue, by
       `github-actions[bot]`, with MOVED covering the time since the previous

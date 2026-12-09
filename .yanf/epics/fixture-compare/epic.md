@@ -2,9 +2,9 @@
 name: fixture-compare
 title: "Fixture repos: run two bindings of a stage side by side and compare the outputs"
 prd: fixture-compare
-status: open
+status: in-progress
 created: 2026-12-08T21:00:15Z
-updated: 2026-12-09T04:51:10Z
+updated: 2026-12-09T16:37:16Z
 tracker_ref: "52"
 ---
 
