@@ -2,10 +2,10 @@
 name: config-fail-closed
 title: An invalid yanf.toml fails closed
 prd: config-fail-closed
-status: open
+status: in-progress
 created: 2026-12-09T17:29:54Z
-updated: 2026-12-09T17:29:54Z
-tracker_ref:
+updated: 2026-12-09T17:58:01Z
+tracker_ref: "183"
 ---
 
 # Epic: An invalid yanf.toml fails closed
