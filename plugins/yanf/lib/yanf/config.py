@@ -8,6 +8,7 @@ import tomllib
 from pathlib import Path
 
 from .errors import YanfError
+from .util import NAME_RE
 
 CONFIG_NAME = "yanf.toml"
 STATE_DIR = ".yanf"
@@ -528,6 +529,28 @@ class Config:
     def risk_matrix(self):
         m = self.raw.get("risk", {}).get("matrix")
         return m if m else DEFAULT_MATRIX
+
+    @property
+    def maintenance(self):
+        """The [maintenance] table: None without one, else `{"epic": <name>}` (default "maintenance").
+
+        Read from the base table whatever profile is selected. Other keys are ignored. Raises
+        `bad-config`, naming the key, for a value that isn't a table or an `epic` that isn't a
+        valid artifact name. Config.load never reads it, so a bad value can't stop a load.
+        """
+        table = self.raw.get("maintenance")
+        if table is None:
+            return None
+        if not isinstance(table, dict):
+            raise YanfError(f"{CONFIG_NAME}: maintenance must be a table ([maintenance])", code="bad-config")
+        epic = table.get("epic", "maintenance")
+        if not isinstance(epic, str) or not NAME_RE.fullmatch(epic):
+            raise YanfError(
+                f"{CONFIG_NAME}: maintenance.epic must be an epic's name: lowercase letters, digits and "
+                "hyphens, starting with a letter",
+                code="bad-config",
+            )
+        return {"epic": epic}
 
     @property
     def worktrees_dir(self):
