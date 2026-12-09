@@ -93,19 +93,14 @@ def _preconditions(repo, art, frm, to, why, allow_unchecked=False):
         return
     if to == "blocked" and not why:
         raise YanfFail("say why the task is blocked: --why \"...\"", code="needs-reason", ref=art.ref)
-    if to == "in-progress" and frm == "open":
+    # The build hold. Not applied from in-verify or in-pr: a FAIL verdict must still send a task
+    # back to in-progress; the ship hold below covers those.
+    if to == "in-progress" and frm in ("open", "blocked"):
         pending = blockers(art, repo)
         if pending:
             raise YanfFail(f"waiting on {', '.join(pending)}", code="blocked-by-deps", ref=art.ref)
-        tier = risk_mod.task_tier(repo.config, art)
-        if tier == "high" and not art.meta.get("plan_approved_by"):
-            raise YanfFail(
-                "high-risk task: a person must approve the plan first (`yanf gate approve "
-                + art.ref
-                + "`)",
-                code="gated",
-                ref=art.ref,
-            )
+        if risk_mod.awaits_approval(repo.config, art):
+            raise YanfFail(_hold_message(repo.config, art, frm), code="gated", ref=art.ref)
     if to == "in-verify" and not allow_unchecked:
         # Done means checked: the build must have passed `yanf check` since it started.
         ev = check_evidence(art)
@@ -127,13 +122,8 @@ def _preconditions(repo, art, frm, to, why, allow_unchecked=False):
                 code="risk-raised",
                 ref=art.ref,
             )
-        if risk_mod.task_tier(repo.config, art) == "high" and not art.meta.get("plan_approved_by"):
-            raise YanfFail(
-                f"{art.ref} is now high risk: a person approves it before the pull request "
-                f"(`yanf gate approve {art.ref}`)",
-                code="gated",
-                ref=art.ref,
-            )
+        if risk_mod.awaits_approval(repo.config, art):  # the ship hold
+            raise YanfFail(_hold_message(repo.config, art, frm, built=True), code="gated", ref=art.ref)
         report = repo.verify_for(art.ref)
         if report is None or report.meta.get("result") != "PASS":
             raise YanfFail(
@@ -143,6 +133,25 @@ def _preconditions(repo, art, frm, to, why, allow_unchecked=False):
             )
         if worktree.is_git_project(repo.config):
             _check_verified_commit(repo, art)
+
+
+def _hold_message(config, task, frm, built=False):
+    """The refusal for a task that awaits plan approval: why, and the approval a person gives.
+
+    `built`: it is built and waiting to be opened, not waiting to be built. From `blocked` the
+    task goes back to `open` first: approval is given in `open` (or `in-verify`) only.
+    """
+    ref = task.ref
+    approve = f"`yanf gate approve {ref}`"
+    subject = risk_mod.approval_subject(config, task)
+    note = risk_mod.unlogged_approval(config, task)
+    if built:
+        return f"{ref} is now {subject}: a person approves it before the pull request ({approve}){note}"
+    lead = "high-risk task" if subject == "high risk" else f"{ref} is {subject}"
+    if frm == "blocked":
+        return (f"{lead}: move it to open first (`yanf advance {ref} open`), then a person must approve "
+                f"the plan ({approve}){note}")
+    return f"{lead}: a person must approve the plan first ({approve}){note}"
 
 
 def verified_commit(repo, task):
@@ -406,6 +415,7 @@ def _verified(repo, task):
 def next_actions(repo):
     """Everything a component could do now, in lifecycle order."""
     cfg = repo.config
+    maintenance = risk_mod.check_maintenance(cfg)  # up front: a bad value shows even with no task
     stages = cfg.stages
     acts = []
 
@@ -427,6 +437,10 @@ def next_actions(repo):
             if p.status != "approved":
                 continue
             epic = repo.epic_for_prd(p.meta["name"])
+            if maintenance and epic is not None and epic.meta["name"] == maintenance["epic"]:
+                # Its tasks are made one per bug (`yanf new task --intake`), never by a plan
+                # pass, so having none is its usual state: no plan action for it or its PRD.
+                continue
             if epic is None:
                 acts.append(_action(cfg, "plan", p.ref, "approved PRD has no epic"))
             elif epic.status != "archived" and not repo.tasks_for(epic.meta["name"]):
@@ -444,11 +458,10 @@ def next_actions(repo):
         if st == "open" and on("build"):
             pending = blockers(t, repo)
             busy = conflicting_active(t, repo)
-            tier = risk_mod.task_tier(cfg, t)
             if pending or busy:
                 continue
-            if tier == "high" and not t.meta.get("plan_approved_by"):
-                continue  # waiting on a person; shows in the inbox
+            if risk_mod.awaits_approval(cfg, t):
+                continue  # the build hold: waiting on a person; shows in the inbox
             if _clashes(t, offered):
                 continue  # offered next time, once the conflicting task is done
             offered.append(t)
@@ -461,7 +474,9 @@ def next_actions(repo):
         elif st == "in-verify":
             if _verified(repo, t):
                 # A failed open waits in the inbox (`open-failed`); offering it again would only repeat it.
-                if on("ship") and open_failure(repo, t) is None:
+                # The ship hold: a task whose rating was raised in verify waits for its approval
+                # (`approve-plan` in the inbox).
+                if on("ship") and open_failure(repo, t) is None and not risk_mod.awaits_approval(cfg, t):
                     acts.append(_action(cfg, "ship", t.ref, "verified; open the pull request",
                                         base=stack_base(t, repo)))
             elif on("verify"):
