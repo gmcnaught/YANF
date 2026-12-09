@@ -30,6 +30,12 @@ claude plugin eval . --case define-textkit --runs 1 --ablation none \
   graders' patterns without a model.
 - **`--scaffold` runs each case's `scaffold.sh` as you**, outside the agent's
   sandbox. Pass it only for a checkout whose cases you trust.
+- **Start it from a shell whose `PATH` has no other copy of `yanf`.** The run
+  inherits your `PATH`, and its sandbox lets a command read each `PATH`
+  directory but not the rest of your home directory. An installed YANF
+  plugin's `bin/` (Claude Code adds it inside a session) comes first, and that
+  copy can't read its own `lib/` there: every `yanf` command in the run fails
+  with `ModuleNotFoundError: No module named 'yanf'` (observed, T-128).
 - Put the target (`.`) before `--allow-tools` and `--json`; both read a
   following word as their own value.
 - Results go to `evals/results/<timestamp>/` (gitignored).

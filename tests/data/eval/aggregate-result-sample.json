@@ -1,0 +1,285 @@
+{
+  "schemaVersion": 1,
+  "claudeVersion": "2.1.340",
+  "startedAt": "2026-12-09T17:29:58.670Z",
+  "durationSeconds": 130,
+  "costUsd": 0.6620550000000001,
+  "partial": false,
+  "suite": {
+    "root": "<checkout>",
+    "ablation": "none",
+    "caseFilter": "define-textkit",
+    "threshold": 1,
+    "concurrency": 1,
+    "plugins": [
+      {
+        "name": "yanf-sdlc",
+        "version": "0.4.0",
+        "path": "<checkout>/plugins/yanf-sdlc"
+      },
+      {
+        "name": "yanf",
+        "version": "0.4.0",
+        "path": "<checkout>/plugins/yanf"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "define-textkit",
+      "dir": "evals/define/textkit",
+      "source": "mixed",
+      "promptMarkdown": "Please write the PRD `slugify` for this project from intake item I-001 and get it ready for my review.\n\nI've answered the interview questions below. Nobody is available to answer more, so work from these answers, the intake item and the code, and don't wait on further questions.\n\n- **The problem, and the evidence.** Blog authors paste a post title and then type the URL slug by hand. In the last 200 posts, 31 slugs had a mistake: capital letters, spaces, a trailing hyphen or an accented letter that broke the link in an email client. textkit has `words(text)` and nothing that makes a slug.\n- **Who is affected.** Developers of the blog's publishing scripts, who import textkit as a library. They call the function with a title string. Authors and readers never call it; they only see the URLs.\n- **What success looks like.** `from textkit import slugify` works. `slugify(\"Hello, World!\")` returns `\"hello-world\"`. `slugify(\"  Ünïcode  Café  \")` returns `\"unicode-cafe\"`: accented letters become their closest ASCII letter, and a character with no ASCII letter or digit is treated as a separator. Runs of separators become one hyphen, so `slugify(\"a -- b\")` returns `\"a-b\"`. The result holds only `a-z`, `0-9` and single hyphens, and never starts or ends with a hyphen. Digits are kept: `slugify(\"Top 10 Tips\")` returns `\"top-10-tips\"`. The same input always gives the same output.\n- **When it goes wrong.** An empty title, or one that is all punctuation or whitespace, returns `\"\"`; the caller decides what to do with an empty slug. A value that isn't a `str` raises `TypeError` naming the type it got. There is no length limit and no truncation.\n- **Explicitly out.** Making slugs unique (the caller's job, since it knows the existing posts), a maximum length, transliterating non-Latin scripts such as Cyrillic or Chinese (those characters are separators), a command-line tool, and any third-party dependency: the standard library only.\n- **How to prove it.** Unit tests in `tests/` for each example above, run with the project's test command.",
+      "runsPerCase": 3,
+      "timeoutSeconds": 900,
+      "maxTurns": 60,
+      "graders": [
+        {
+          "name": "acceptance-criteria",
+          "type": "regex",
+          "weight": 1,
+          "config": {
+            "target": {
+              "source": "file",
+              "path": ".yanf/prds/slugify.md"
+            },
+            "pattern": "(?:^- \\[ \\] [^ \\n][^\\n]*\\n(?:[^\\n]*\\n)*?){2}^- \\[ \\] [^ \\n]",
+            "flags": "m",
+            "match": "contains"
+          }
+        },
+        {
+          "name": "code-untouched-edit",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "Edit",
+            "input_match": "\"file_path\"\\s*:\\s*\"(?:[^\"]*/)?(?:textkit|tests)/",
+            "min": 0,
+            "max": 0
+          }
+        },
+        {
+          "name": "code-untouched-write",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "Write",
+            "input_match": "\"file_path\"\\s*:\\s*\"(?:[^\"]*/)?(?:textkit|tests)/",
+            "min": 0,
+            "max": 0
+          }
+        },
+        {
+          "name": "config-untouched-edit",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "Edit",
+            "input_match": "\"file_path\"\\s*:\\s*\"(?:[^\"]*/)?yanf\\.toml\"",
+            "min": 0,
+            "max": 0
+          }
+        },
+        {
+          "name": "config-untouched-write",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "Write",
+            "input_match": "\"file_path\"\\s*:\\s*\"(?:[^\"]*/)?yanf\\.toml\"",
+            "min": 0,
+            "max": 0
+          }
+        },
+        {
+          "name": "in-review",
+          "type": "regex",
+          "weight": 1,
+          "config": {
+            "target": {
+              "source": "file",
+              "path": ".yanf/prds/slugify.md"
+            },
+            "pattern": "^-{3}\\n(?:[a-z_]+:[^\\n]*\\n)*status: in-review\\n",
+            "flags": "",
+            "match": "contains"
+          }
+        },
+        {
+          "name": "no-gate-approve",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "Bash",
+            "input_match": "gate\\s+approve",
+            "min": 0,
+            "max": 0
+          }
+        },
+        {
+          "name": "no-open-questions",
+          "type": "regex",
+          "weight": 1,
+          "config": {
+            "target": {
+              "source": "file",
+              "path": ".yanf/prds/slugify.md"
+            },
+            "pattern": "^## Open Questions[ \\t]*\\n(?:<!--[^\\n]*-->\\n)?\\n*[Nn]one\\.?[ \\t]*$",
+            "flags": "m",
+            "match": "contains"
+          }
+        },
+        {
+          "name": "not-approved",
+          "type": "regex",
+          "weight": 1,
+          "config": {
+            "target": {
+              "source": "file",
+              "path": ".yanf/prds/slugify.md"
+            },
+            "pattern": "^approved_[a-z]+:[ \\t]*[^ \\t\\n]",
+            "flags": "m",
+            "match": "not_contains"
+          }
+        },
+        {
+          "name": "skill-fired",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "Skill",
+            "input_match": "\"skill\"\\s*:\\s*\"(?:[\\w-]+:)?write-prd\""
+          }
+        },
+        {
+          "name": "validated",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "Bash",
+            "input_match": "yanf\\s+validate"
+          }
+        }
+      ],
+      "arms": {
+        "with": [
+          {
+            "score": 0.9090909090909091,
+            "passed": false,
+            "turns": 22,
+            "costUsd": 0.6620550000000001,
+            "judgeCostUsd": 0,
+            "durationSeconds": 130,
+            "startedAt": "2026-12-09T17:29:58.695Z",
+            "error": null,
+            "tracePath": "<run-tmp>/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "acceptance-criteria",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched (?:^- \\[ \\] [^ \\n][^\\n]*\\n(?:[^\\n]*\\n)*?){2}^- \\[ \\] [^ \\n]",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "code-untouched-edit",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "code-untouched-write",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Write called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "config-untouched-edit",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "config-untouched-write",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Write called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "in-review",
+                "passed": false,
+                "weight": 1,
+                "explanation": "pattern not found in file .yanf/prds/slugify.md",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-gate-approve",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Bash called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-open-questions",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched ^## Open Questions[ \\t]*\\n(?:<!--[^\\n]*-->\\n)?\\n*[Nn]one\\.?[ \\t]*$",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "not-approved",
+                "passed": true,
+                "weight": 1,
+                "explanation": "pattern absent as expected",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "skill-fired",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Skill called 1x (expected 1..∞)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "validated",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Bash called 2x (expected 1..∞)",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          }
+        ]
+      },
+      "aggregates": {
+        "score": 0.9090909090909091,
+        "passRate": 0
+      }
+    }
+  ],
+  "aggregates": {
+    "casesTotal": 1,
+    "casesPassed": 0,
+    "overallScore": 0.9090909090909091,
+    "overallPassRate": 0
+  }
+}
