@@ -1111,3 +1111,4 @@
 {"ts": "2026-12-09T01:44:04Z", "actor": "Grant McNaught", "event": "review", "ref": "T-166", "result": "FAIL"}
 {"ts": "2026-12-09T01:44:04Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-166", "frm": "in-verify", "to": "in-progress", "why": "verify failed"}
 {"ts": "2026-12-09T01:44:27Z", "actor": "Grant McNaught", "event": "new", "ref": "I-054", "type": "intake"}
+{"ts": "2026-12-09T01:48:54Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-054", "frm": "new", "to": "rejected", "why": "Owner, chat 2026-12-08: accepted residuals, covered by a person reviewing every pull request to main. Checked: the Protect Main ruleset is active, requires a pull request, has no bypass actors. Caveat recorded: it requires 0 approving reviews, so the review step is enforced by the hooks and the session's permissions, not by GitHub."}
