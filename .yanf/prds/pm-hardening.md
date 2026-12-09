@@ -1,9 +1,9 @@
 ---
 name: pm-hardening
 title: "Harden public tracker writes: own-comment markers, wider secret check, body-file limit, digest summary"
-status: approved
+status: done
 created: 2026-12-08T07:59:37Z
-updated: 2026-12-08T12:33:53Z
+updated: 2026-12-08T17:23:49Z
 approved_by: gmcnaught
 approved_at: 2026-12-08T12:33:53Z
 intake: I-036

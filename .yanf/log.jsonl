@@ -714,3 +714,323 @@
 {"ts": "2026-12-08T15:48:28Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-062", "frm": "in-verify", "to": "in-pr", "why": null}
 {"ts": "2026-12-08T16:37:43Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-062", "frm": "in-pr", "to": "done", "why": null}
 {"ts": "2026-12-08T16:37:44Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/pm-hardening", "frm": "in-progress", "to": "done", "why": "rollup from T-062"}
+{"ts": "2026-12-08T17:23:49Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/pm-hardening", "frm": "approved", "to": "done", "why": "owner closed it in chat: the posting-account half of the owner's check passed on issue 23; the second-account case is not exercised against GitHub and rests on unit tests (recorded in the 0.4.0 changelog's known gaps)"}
+{"ts": "2026-12-08T17:33:52Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-023", "frm": "new", "to": "triaged", "why": "Source intake of prd/release-ci (PRD summary: 'From intake I-023'); owner asked for it in chat."}
+{"ts": "2026-12-08T17:33:52Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-023", "frm": "triaged", "to": "promoted", "why": "Delivered: prd/release-ci and epic/release-ci are done, .github/workflows/release.yml exists, tags v0.3.0 and v0.4.0 published. Not a duplicate: it is that PRD's own source item. The PRD frontmatter lacks an intake: field; the link is in its Summary."}
+{"ts": "2026-12-08T17:33:53Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-038", "frm": "new", "to": "triaged", "why": "Bug, medium severity, does not block users. Checked on main: hostcli._URL_USERINFO is still the unbounded-scheme pattern (hostcli.py:96), used by redact(), the strict body check and strip_url_credentials. Slow redaction (seconds on 60k+ chars of host output or a body) can stall a command or a hook; no data exposure. Two parts: (a) regex fix, S, standalone small PRD because it changes strip_url_credentials; (b) yanf.toml high-impact rule still omits hostcli.py and cli.py (checked), needs owner approval, fold into the M4 PRD that enforces the PM pass's command limits."}
+{"ts": "2026-12-08T17:33:53Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-039", "frm": "new", "to": "triaged", "why": "Guardrail gap, security-adjacent, does not block users. Checked: hooks.py has no rule for yanf tracker comment or yanf report post, so piping or redirecting a project file into --body-file - is stopped only by instruction (T-062) and by check_body's credential formats. Private non-credential text could be posted publicly. Fold into the M4 PRD for the scheduled PM loop's enforced command allowlist; the scheduled loop should not ship without it."}
+{"ts": "2026-12-08T17:33:53Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-029", "frm": "new", "to": "triaged", "why": "Bug bundle, all low severity, none blocks users. Spot-checked on main. Still open: open.py _write_note tmp.unlink in the except block can raise OSError over the original failure (open.py:161); github._pr_ref echoes its input unredacted (github.py:122); restack check_branch(new_base) refusal returns no data.stacking (restack.py:113); no calls_in doubles helper in tests; the unqualified 'changes nothing' claim about native submit in design.md:517 and run SKILL.md:93; 'opened none' wording in open.py:84,383 and cli.md:716; the rejected-by-host code is listed as an open failure though only restack.py raises it. Looks fixed: 'not yet run against GitHub' wording is gone; the rerere claim is now qualified in design.md. Not checked: worktree .git edit, tag/remote-ref snapshot, gh stack record rollback, closed-ancestor PR, stuck open-failed inbox item, suite time. Standalone small PRD (forge lows and doc wording); re-verify each finding when drafting."}
+{"ts": "2026-12-08T17:33:53Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-025", "frm": "new", "to": "triaged", "why": "Bug, low severity, does not block users. Violates prd/test-suite-speed R8 (no leftover temp dirs). 66 yanf-test-tpl-* directories are present in this machine's temp dir now; which tests left them was not re-measured. Effort S. Bundle with I-020, I-021, I-022, I-024 in one test-hygiene PRD."}
+{"ts": "2026-12-08T17:33:53Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-021", "frm": "new", "to": "triaged", "why": "Test gap, low severity, does not block users. Checked: hostcli.py:423 ':' refspec check is shadowed by _BAD_REF (hostcli.py:404), and test_hostcli's a_colon_refspec case asserts only the refusal, not the reason. Behaviour is safe either way; only the message differs. Effort S: assert the reason or drop the check. Bundle into the test-hygiene PRD."}
+{"ts": "2026-12-08T17:33:53Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-020", "frm": "new", "to": "triaged", "why": "Test gap, low severity, does not block users. Checked: config.py:119 isinstance check is still there; the only test found is CLI-level (test_tracker_common.ConfigFormsTest.test_not_a_string_or_table_is_bad_config), which the item says passes without the check. Effort S: add a config-level test or drop the check. Bundle into the test-hygiene PRD."}
+{"ts": "2026-12-08T17:33:53Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-024", "frm": "new", "to": "triaged", "why": "Idea, low value: caps a test-suite guard loophole (20 module-level templates ran 1,900 uncounted subprocesses in one test). Affects contributors only, and only if someone writes such a module; protects the 120s check budget. Effort S-M. Bundle into the test-hygiene PRD; a reported total is the cheaper option."}
+{"ts": "2026-12-08T17:33:53Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-022", "frm": "new", "to": "triaged", "why": "Idea, lowest value: about 7s of suite time, blocked by the ledger recording hook-errors.log text exactly. Needs an owner decision (normalise exception reprs in the ledger, or accept the text change) more than a design. Effort S. Bundle into the test-hygiene PRD as an open question; reject if the owner prefers exact text."}
+{"ts": "2026-12-08T17:34:27Z", "actor": "Grant McNaught", "event": "new", "ref": "prd/pm-proposals", "type": "prd"}
+{"ts": "2026-12-08T17:34:27Z", "actor": "Grant McNaught", "event": "new", "ref": "prd/pm-schedule", "type": "prd"}
+{"ts": "2026-12-08T17:34:27Z", "actor": "Grant McNaught", "event": "new", "ref": "prd/watch-stage", "type": "prd"}
+{"ts": "2026-12-08T17:34:27Z", "actor": "Grant McNaught", "event": "new", "ref": "prd/profiles-maintenance", "type": "prd"}
+{"ts": "2026-12-08T17:34:28Z", "actor": "Grant McNaught", "event": "new", "ref": "prd/fixture-compare", "type": "prd"}
+{"ts": "2026-12-08T17:34:28Z", "actor": "Grant McNaught", "event": "new", "ref": "prd/extend-role-overlays", "type": "prd"}
+{"ts": "2026-12-08T17:34:28Z", "actor": "Grant McNaught", "event": "new", "ref": "prd/learnings-tune", "type": "prd"}
+{"ts": "2026-12-08T17:34:28Z", "actor": "Grant McNaught", "event": "new", "ref": "prd/variants-contracts", "type": "prd"}
+{"ts": "2026-12-08T17:34:28Z", "actor": "Grant McNaught", "event": "new", "ref": "prd/discovery-profile", "type": "prd"}
+{"ts": "2026-12-08T17:34:28Z", "actor": "Grant McNaught", "event": "new", "ref": "prd/role-proposals", "type": "prd"}
+{"ts": "2026-12-08T17:44:31Z", "actor": "Grant McNaught", "event": "new", "ref": "I-040", "type": "intake"}
+{"ts": "2026-12-08T17:44:31Z", "actor": "Grant McNaught", "event": "new", "ref": "prd/variants-decisions", "type": "prd"}
+{"ts": "2026-12-08T17:49:45Z", "actor": "Grant McNaught", "event": "new", "ref": "prd/profiles", "type": "prd"}
+{"ts": "2026-12-08T17:50:24Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/pm-proposals", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-08T17:50:41Z", "actor": "Grant McNaught", "event": "new", "ref": "prd/role-overlays", "type": "prd"}
+{"ts": "2026-12-08T17:52:55Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/discovery-profile", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-08T17:52:55Z", "actor": "Grant McNaught", "event": "new", "ref": "I-041", "type": "intake"}
+{"ts": "2026-12-08T17:53:36Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/profiles", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-08T17:54:01Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/extend-role-overlays", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-08T17:54:01Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/role-overlays", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-08T18:13:13Z", "actor": "Grant McNaught", "event": "new", "ref": "I-042", "type": "intake"}
+{"ts": "2026-12-08T18:13:13Z", "actor": "Grant McNaught", "event": "new", "ref": "I-043", "type": "intake"}
+{"ts": "2026-12-08T18:33:43Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/pm-schedule", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-08T18:33:43Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/watch-stage", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-08T18:33:43Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/profiles-maintenance", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-08T18:33:43Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/fixture-compare", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-08T18:33:43Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/learnings-tune", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-08T18:33:43Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/variants-contracts", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-08T18:33:43Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/variants-decisions", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-08T18:33:43Z", "actor": "Grant McNaught", "event": "advance", "ref": "prd/role-proposals", "frm": "draft", "to": "in-review", "why": null}
+{"ts": "2026-12-08T19:40:45Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/pm-proposals", "by": "Grant McNaught", "via": "chat", "quote": "approve all 13 PRDs"}
+{"ts": "2026-12-08T19:40:47Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/profiles", "by": "Grant McNaught", "via": "chat", "quote": "approve all 13 PRDs"}
+{"ts": "2026-12-08T19:40:48Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/extend-role-overlays", "by": "Grant McNaught", "via": "chat", "quote": "approve all 13 PRDs"}
+{"ts": "2026-12-08T19:40:49Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/role-overlays", "by": "Grant McNaught", "via": "chat", "quote": "approve all 13 PRDs"}
+{"ts": "2026-12-08T19:40:51Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/watch-stage", "by": "Grant McNaught", "via": "chat", "quote": "approve all 13 PRDs"}
+{"ts": "2026-12-08T19:40:52Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/learnings-tune", "by": "Grant McNaught", "via": "chat", "quote": "approve all 13 PRDs"}
+{"ts": "2026-12-08T19:40:53Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/pm-schedule", "by": "Grant McNaught", "via": "chat", "quote": "approve all 13 PRDs"}
+{"ts": "2026-12-08T19:40:54Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/profiles-maintenance", "by": "Grant McNaught", "via": "chat", "quote": "approve all 13 PRDs"}
+{"ts": "2026-12-08T19:40:55Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/discovery-profile", "by": "Grant McNaught", "via": "chat", "quote": "approve all 13 PRDs"}
+{"ts": "2026-12-08T19:40:56Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/fixture-compare", "by": "Grant McNaught", "via": "chat", "quote": "approve all 13 PRDs"}
+{"ts": "2026-12-08T19:40:57Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/variants-contracts", "by": "Grant McNaught", "via": "chat", "quote": "approve all 13 PRDs"}
+{"ts": "2026-12-08T19:40:58Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/variants-decisions", "by": "Grant McNaught", "via": "chat", "quote": "approve all 13 PRDs"}
+{"ts": "2026-12-08T19:40:59Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "prd/role-proposals", "by": "Grant McNaught", "via": "chat", "quote": "approve all 13 PRDs"}
+{"ts": "2026-12-08T19:46:32Z", "actor": "Claude", "event": "new", "ref": "epic/pm-proposals", "type": "epic"}
+{"ts": "2026-12-08T19:46:32Z", "actor": "Claude", "event": "new", "ref": "T-063", "type": "task"}
+{"ts": "2026-12-08T19:46:32Z", "actor": "Claude", "event": "new", "ref": "T-064", "type": "task"}
+{"ts": "2026-12-08T19:46:32Z", "actor": "Claude", "event": "new", "ref": "T-065", "type": "task"}
+{"ts": "2026-12-08T19:46:32Z", "actor": "Claude", "event": "new", "ref": "T-066", "type": "task"}
+{"ts": "2026-12-08T19:46:32Z", "actor": "Claude", "event": "new", "ref": "T-067", "type": "task"}
+{"ts": "2026-12-08T19:46:33Z", "actor": "Claude", "event": "new", "ref": "T-068", "type": "task"}
+{"ts": "2026-12-08T19:46:33Z", "actor": "Claude", "event": "new", "ref": "T-069", "type": "task"}
+{"ts": "2026-12-08T19:46:33Z", "actor": "Claude", "event": "new", "ref": "T-070", "type": "task"}
+{"ts": "2026-12-08T19:53:10Z", "actor": "Grant McNaught", "event": "new", "ref": "epic/profiles", "type": "epic"}
+{"ts": "2026-12-08T19:53:10Z", "actor": "Grant McNaught", "event": "new", "ref": "T-071", "type": "task"}
+{"ts": "2026-12-08T19:53:20Z", "actor": "Grant McNaught", "event": "new", "ref": "T-072", "type": "task"}
+{"ts": "2026-12-08T19:53:20Z", "actor": "Grant McNaught", "event": "new", "ref": "T-073", "type": "task"}
+{"ts": "2026-12-08T19:53:20Z", "actor": "Grant McNaught", "event": "new", "ref": "T-074", "type": "task"}
+{"ts": "2026-12-08T19:53:20Z", "actor": "Grant McNaught", "event": "new", "ref": "T-075", "type": "task"}
+{"ts": "2026-12-08T19:55:52Z", "actor": "Grant McNaught", "event": "new", "ref": "I-044", "type": "intake"}
+{"ts": "2026-12-08T19:56:36Z", "actor": "Claude", "event": "risk-set", "ref": "T-066", "before": {"impact": "medium", "likelihood": "medium", "risk": "medium"}, "after": {"impact": "high", "likelihood": "medium", "risk": "high"}, "why": "Impact high: from the moment its build starts, agents can reach yanf proposal accept, the command behind a human-only gate, because a worktree's engine acts on the control checkout's state; only T-064's hook, once released and installed, keeps them out, so the plan approval holds the start until then. What accept can change is limited: discarded, rejected or duplicate, each reversible. Likelihood medium: new behaviour with a two-file write (target, then proposal), on a tested transition function"}
+{"ts": "2026-12-08T20:00:32Z", "actor": "Grant McNaught", "event": "new", "ref": "epic/extend-role-overlays", "type": "epic"}
+{"ts": "2026-12-08T20:00:32Z", "actor": "Grant McNaught", "event": "new", "ref": "T-076", "type": "task"}
+{"ts": "2026-12-08T20:00:32Z", "actor": "Grant McNaught", "event": "new", "ref": "T-077", "type": "task"}
+{"ts": "2026-12-08T20:00:32Z", "actor": "Grant McNaught", "event": "new", "ref": "T-078", "type": "task"}
+{"ts": "2026-12-08T20:00:33Z", "actor": "Grant McNaught", "event": "new", "ref": "T-079", "type": "task"}
+{"ts": "2026-12-08T20:00:33Z", "actor": "Grant McNaught", "event": "new", "ref": "T-080", "type": "task"}
+{"ts": "2026-12-08T20:00:33Z", "actor": "Grant McNaught", "event": "new", "ref": "T-081", "type": "task"}
+{"ts": "2026-12-08T20:06:31Z", "actor": "Grant McNaught", "event": "new", "ref": "epic/role-overlays", "type": "epic"}
+{"ts": "2026-12-08T20:06:32Z", "actor": "Grant McNaught", "event": "new", "ref": "T-082", "type": "task"}
+{"ts": "2026-12-08T20:06:32Z", "actor": "Grant McNaught", "event": "new", "ref": "T-083", "type": "task"}
+{"ts": "2026-12-08T20:06:32Z", "actor": "Grant McNaught", "event": "new", "ref": "T-084", "type": "task"}
+{"ts": "2026-12-08T20:06:32Z", "actor": "Grant McNaught", "event": "new", "ref": "T-085", "type": "task"}
+{"ts": "2026-12-08T20:06:32Z", "actor": "Grant McNaught", "event": "new", "ref": "T-086", "type": "task"}
+{"ts": "2026-12-08T20:06:32Z", "actor": "Grant McNaught", "event": "new", "ref": "T-087", "type": "task"}
+{"ts": "2026-12-08T20:07:54Z", "actor": "Grant McNaught", "event": "risk-set", "ref": "T-079", "before": {"impact": "medium", "likelihood": "medium", "risk": "medium"}, "after": {"impact": "high", "likelihood": "medium", "risk": "high"}, "why": "Impact high: yanf review record is what ties a PASS to check evidence for the branch tip, and this reorders its refusals; a mistake lets unchecked work reach a pull request, or refuses every PASS. Likelihood medium: existing checks keep their code, and the command has good tests"}
+{"ts": "2026-12-08T20:13:54Z", "actor": "Grant McNaught", "event": "risk-set", "ref": "T-082", "before": {"impact": "medium", "likelihood": "medium", "risk": "medium"}, "after": {"impact": "high", "likelihood": "medium", "risk": "high"}, "why": "Impact high, rated by hand (no impact rule lists agentfile.py): it decides the frontmatter, and so the tools, of every generated agent. Likelihood medium: a new module of small functions, but it reads YAML and a Claude Code file that YANF doesn't control"}
+{"ts": "2026-12-08T20:13:54Z", "actor": "Grant McNaught", "event": "risk-set", "ref": "T-083", "before": {"impact": "medium", "likelihood": "medium", "risk": "medium"}, "after": {"impact": "high", "likelihood": "medium", "risk": "high"}, "why": "Impact high, rated by hand (no impact rule lists overlays.py): a missed refusal would let an overlay add a tool or a frontmatter line to an agent. Likelihood medium: a closed list of checks with a test row each, but every input is hand-written and may be hostile"}
+{"ts": "2026-12-08T20:13:54Z", "actor": "Grant McNaught", "event": "risk-set", "ref": "T-084", "before": {"impact": "medium", "likelihood": "medium", "risk": "medium"}, "after": {"impact": "high", "likelihood": "medium", "risk": "high"}, "why": "Impact high, rated by hand (no impact rule lists overlays.py): it writes the agent files that decide a role's tools, and rewrites yanf.toml, where invalid TOML turns the hooks off. Likelihood medium: text edits of a hand-written file, each result checked by parsing before anything is written"}
+{"ts": "2026-12-08T20:14:44Z", "actor": "Grant McNaught", "event": "new", "ref": "epic/watch-stage", "type": "epic"}
+{"ts": "2026-12-08T20:14:44Z", "actor": "Grant McNaught", "event": "new", "ref": "T-088", "type": "task"}
+{"ts": "2026-12-08T20:14:44Z", "actor": "Grant McNaught", "event": "new", "ref": "T-089", "type": "task"}
+{"ts": "2026-12-08T20:14:44Z", "actor": "Grant McNaught", "event": "new", "ref": "T-090", "type": "task"}
+{"ts": "2026-12-08T20:14:44Z", "actor": "Grant McNaught", "event": "new", "ref": "T-091", "type": "task"}
+{"ts": "2026-12-08T20:14:44Z", "actor": "Grant McNaught", "event": "new", "ref": "T-092", "type": "task"}
+{"ts": "2026-12-08T20:14:44Z", "actor": "Grant McNaught", "event": "new", "ref": "T-093", "type": "task"}
+{"ts": "2026-12-08T20:14:45Z", "actor": "Grant McNaught", "event": "new", "ref": "T-094", "type": "task"}
+{"ts": "2026-12-08T20:14:45Z", "actor": "Grant McNaught", "event": "new", "ref": "T-095", "type": "task"}
+{"ts": "2026-12-08T20:22:14Z", "actor": "Grant McNaught", "event": "new", "ref": "I-045", "type": "intake"}
+{"ts": "2026-12-08T20:22:49Z", "actor": "Grant McNaught", "event": "new", "ref": "epic/learnings-tune", "type": "epic"}
+{"ts": "2026-12-08T20:22:49Z", "actor": "Grant McNaught", "event": "new", "ref": "T-096", "type": "task"}
+{"ts": "2026-12-08T20:22:49Z", "actor": "Grant McNaught", "event": "new", "ref": "T-097", "type": "task"}
+{"ts": "2026-12-08T20:22:49Z", "actor": "Grant McNaught", "event": "new", "ref": "T-098", "type": "task"}
+{"ts": "2026-12-08T20:22:50Z", "actor": "Grant McNaught", "event": "new", "ref": "T-099", "type": "task"}
+{"ts": "2026-12-08T20:22:50Z", "actor": "Grant McNaught", "event": "new", "ref": "T-100", "type": "task"}
+{"ts": "2026-12-08T20:22:50Z", "actor": "Grant McNaught", "event": "new", "ref": "T-101", "type": "task"}
+{"ts": "2026-12-08T20:22:50Z", "actor": "Grant McNaught", "event": "new", "ref": "T-102", "type": "task"}
+{"ts": "2026-12-08T20:22:50Z", "actor": "Grant McNaught", "event": "new", "ref": "T-103", "type": "task"}
+{"ts": "2026-12-08T20:25:37Z", "actor": "Grant McNaught", "event": "risk-set", "ref": "T-103", "before": {"impact": "high", "likelihood": "low", "risk": "medium"}, "after": {"impact": "high", "likelihood": "medium", "risk": "high"}, "why": "Impact high (lifecycle.py, yanf.toml and template floor): yanf next drives every run, and the template reaches every new project. Likelihood medium: one additive rule and one optional stage, but whether a run behaves depends on which release of the skills is installed when it is turned on; the plan approval holds the start until then"}
+{"ts": "2026-12-08T20:25:59Z", "actor": "Grant McNaught", "event": "new", "ref": "T-104", "type": "task"}
+{"ts": "2026-12-08T20:30:45Z", "actor": "Grant McNaught", "event": "risk-set", "ref": "T-099", "before": {"impact": "medium", "likelihood": "medium", "risk": "medium"}, "after": {"impact": "high", "likelihood": "medium", "risk": "high"}, "why": "Impact high, rated by hand (no impact rule lists these files): it builds the packet a person's approval rests on, gives agents text as instructions, and edits the module that decides which learnings are deliverable. Likelihood medium: glob matching plus a git diff, and files that may be malformed"}
+{"ts": "2026-12-08T20:33:11Z", "actor": "Grant McNaught", "event": "new", "ref": "epic/pm-schedule", "type": "epic"}
+{"ts": "2026-12-08T20:33:11Z", "actor": "Grant McNaught", "event": "new", "ref": "T-105", "type": "task"}
+{"ts": "2026-12-08T20:33:11Z", "actor": "Grant McNaught", "event": "new", "ref": "T-106", "type": "task"}
+{"ts": "2026-12-08T20:33:11Z", "actor": "Grant McNaught", "event": "new", "ref": "T-107", "type": "task"}
+{"ts": "2026-12-08T20:33:11Z", "actor": "Grant McNaught", "event": "new", "ref": "T-108", "type": "task"}
+{"ts": "2026-12-08T20:33:11Z", "actor": "Grant McNaught", "event": "new", "ref": "T-109", "type": "task"}
+{"ts": "2026-12-08T20:33:11Z", "actor": "Grant McNaught", "event": "new", "ref": "T-110", "type": "task"}
+{"ts": "2026-12-08T20:33:12Z", "actor": "Grant McNaught", "event": "new", "ref": "T-111", "type": "task"}
+{"ts": "2026-12-08T20:33:12Z", "actor": "Grant McNaught", "event": "new", "ref": "T-112", "type": "task"}
+{"ts": "2026-12-08T20:41:43Z", "actor": "Grant McNaught", "event": "new", "ref": "epic/profiles-maintenance", "type": "epic"}
+{"ts": "2026-12-08T20:41:43Z", "actor": "Grant McNaught", "event": "new", "ref": "T-113", "type": "task"}
+{"ts": "2026-12-08T20:41:43Z", "actor": "Grant McNaught", "event": "new", "ref": "T-114", "type": "task"}
+{"ts": "2026-12-08T20:41:43Z", "actor": "Grant McNaught", "event": "new", "ref": "T-115", "type": "task"}
+{"ts": "2026-12-08T20:41:44Z", "actor": "Grant McNaught", "event": "new", "ref": "T-116", "type": "task"}
+{"ts": "2026-12-08T20:41:44Z", "actor": "Grant McNaught", "event": "new", "ref": "T-117", "type": "task"}
+{"ts": "2026-12-08T20:41:44Z", "actor": "Grant McNaught", "event": "new", "ref": "T-118", "type": "task"}
+{"ts": "2026-12-08T20:41:44Z", "actor": "Grant McNaught", "event": "new", "ref": "T-119", "type": "task"}
+{"ts": "2026-12-08T20:44:40Z", "actor": "Grant McNaught", "event": "new", "ref": "I-046", "type": "intake"}
+{"ts": "2026-12-08T20:48:56Z", "actor": "Grant McNaught", "event": "new", "ref": "I-047", "type": "intake"}
+{"ts": "2026-12-08T20:52:53Z", "actor": "Grant McNaught", "event": "risk-set", "ref": "T-117", "before": {"impact": "medium", "likelihood": "medium", "risk": "medium"}, "after": {"impact": "high", "likelihood": "medium", "risk": "high"}, "why": "Impact high (rated above the skills floor): likelihood has no script floor, so the plan-fix text decides whether a person sees a plan, and the unattended rules steer a session nobody watches; the engine still refuses approvals and a person merges. Likelihood medium: text checked by review only"}
+{"ts": "2026-12-08T20:53:21Z", "actor": "Grant McNaught", "event": "new", "ref": "epic/discovery-profile", "type": "epic"}
+{"ts": "2026-12-08T20:53:21Z", "actor": "Grant McNaught", "event": "new", "ref": "T-120", "type": "task"}
+{"ts": "2026-12-08T20:53:21Z", "actor": "Grant McNaught", "event": "new", "ref": "T-121", "type": "task"}
+{"ts": "2026-12-08T20:53:21Z", "actor": "Grant McNaught", "event": "new", "ref": "T-122", "type": "task"}
+{"ts": "2026-12-08T20:53:21Z", "actor": "Grant McNaught", "event": "new", "ref": "T-123", "type": "task"}
+{"ts": "2026-12-08T20:53:22Z", "actor": "Grant McNaught", "event": "new", "ref": "T-124", "type": "task"}
+{"ts": "2026-12-08T20:53:22Z", "actor": "Grant McNaught", "event": "new", "ref": "T-125", "type": "task"}
+{"ts": "2026-12-08T20:53:22Z", "actor": "Grant McNaught", "event": "new", "ref": "T-126", "type": "task"}
+{"ts": "2026-12-08T20:53:22Z", "actor": "Grant McNaught", "event": "new", "ref": "T-127", "type": "task"}
+{"ts": "2026-12-08T20:58:01Z", "actor": "Grant McNaught", "event": "new", "ref": "I-048", "type": "intake"}
+{"ts": "2026-12-08T21:00:15Z", "actor": "Grant McNaught", "event": "new", "ref": "epic/fixture-compare", "type": "epic"}
+{"ts": "2026-12-08T21:00:15Z", "actor": "Grant McNaught", "event": "new", "ref": "T-128", "type": "task"}
+{"ts": "2026-12-08T21:00:15Z", "actor": "Grant McNaught", "event": "new", "ref": "T-129", "type": "task"}
+{"ts": "2026-12-08T21:00:15Z", "actor": "Grant McNaught", "event": "new", "ref": "T-130", "type": "task"}
+{"ts": "2026-12-08T21:00:15Z", "actor": "Grant McNaught", "event": "new", "ref": "T-131", "type": "task"}
+{"ts": "2026-12-08T21:00:16Z", "actor": "Grant McNaught", "event": "new", "ref": "T-132", "type": "task"}
+{"ts": "2026-12-08T21:00:16Z", "actor": "Grant McNaught", "event": "new", "ref": "T-133", "type": "task"}
+{"ts": "2026-12-08T21:00:16Z", "actor": "Grant McNaught", "event": "new", "ref": "T-134", "type": "task"}
+{"ts": "2026-12-08T21:00:16Z", "actor": "Grant McNaught", "event": "new", "ref": "T-135", "type": "task"}
+{"ts": "2026-12-08T21:01:44Z", "actor": "Grant McNaught", "event": "risk-set", "ref": "T-124", "before": {"impact": "medium", "likelihood": "medium", "risk": "medium"}, "after": {"impact": "high", "likelihood": "medium", "risk": "high"}, "why": "Impact high: it decides whether a PRD may be planned, and puts an agent's text into the packet the owner approves from. Likelihood medium: refusals and a text block in commands that have tests, but the refusal rests on fields and git state an agent can change"}
+{"ts": "2026-12-08T21:03:59Z", "actor": "Grant McNaught", "event": "new", "ref": "T-136", "type": "task"}
+{"ts": "2026-12-08T21:08:33Z", "actor": "Grant McNaught", "event": "new", "ref": "I-049", "type": "intake"}
+{"ts": "2026-12-08T21:10:40Z", "actor": "Grant McNaught", "event": "new", "ref": "epic/variants-contracts", "type": "epic"}
+{"ts": "2026-12-08T21:10:40Z", "actor": "Grant McNaught", "event": "new", "ref": "T-137", "type": "task"}
+{"ts": "2026-12-08T21:10:40Z", "actor": "Grant McNaught", "event": "new", "ref": "T-138", "type": "task"}
+{"ts": "2026-12-08T21:10:40Z", "actor": "Grant McNaught", "event": "new", "ref": "T-139", "type": "task"}
+{"ts": "2026-12-08T21:10:40Z", "actor": "Grant McNaught", "event": "new", "ref": "T-140", "type": "task"}
+{"ts": "2026-12-08T21:10:40Z", "actor": "Grant McNaught", "event": "new", "ref": "T-141", "type": "task"}
+{"ts": "2026-12-08T21:10:41Z", "actor": "Grant McNaught", "event": "new", "ref": "T-142", "type": "task"}
+{"ts": "2026-12-08T21:10:41Z", "actor": "Grant McNaught", "event": "new", "ref": "T-143", "type": "task"}
+{"ts": "2026-12-08T21:10:41Z", "actor": "Grant McNaught", "event": "new", "ref": "T-144", "type": "task"}
+{"ts": "2026-12-08T21:16:59Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-044", "frm": "new", "to": "triaged", "why": "High-severity guardrail bug; owner chose to promote it into one hardening PRD"}
+{"ts": "2026-12-08T21:16:59Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-046", "frm": "new", "to": "triaged", "why": "High-severity guardrail bug; owner chose to promote it into one hardening PRD"}
+{"ts": "2026-12-08T21:17:00Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-047", "frm": "new", "to": "triaged", "why": "High-severity guardrail bug; owner chose to promote it into one hardening PRD"}
+{"ts": "2026-12-08T21:17:00Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-048", "frm": "new", "to": "triaged", "why": "High-severity guardrail bug; owner chose to promote it into one hardening PRD"}
+{"ts": "2026-12-08T21:17:00Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-049", "frm": "new", "to": "triaged", "why": "High-severity guardrail bug; owner chose to promote it into one hardening PRD"}
+{"ts": "2026-12-08T21:17:00Z", "actor": "Grant McNaught", "event": "new", "ref": "prd/guardrail-hardening", "type": "prd"}
+{"ts": "2026-12-08T21:17:00Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-044", "frm": "triaged", "to": "promoted", "why": "Promoted by the owner into prd/guardrail-hardening"}
+{"ts": "2026-12-08T21:17:00Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-046", "frm": "triaged", "to": "promoted", "why": "Promoted by the owner into prd/guardrail-hardening"}
+{"ts": "2026-12-08T21:17:00Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-047", "frm": "triaged", "to": "promoted", "why": "Promoted by the owner into prd/guardrail-hardening"}
+{"ts": "2026-12-08T21:17:01Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-048", "frm": "triaged", "to": "promoted", "why": "Promoted by the owner into prd/guardrail-hardening"}
+{"ts": "2026-12-08T21:17:01Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-049", "frm": "triaged", "to": "promoted", "why": "Promoted by the owner into prd/guardrail-hardening"}
+{"ts": "2026-12-08T21:19:14Z", "actor": "Grant McNaught", "event": "new", "ref": "I-050", "type": "intake"}
+{"ts": "2026-12-08T21:24:08Z", "actor": "Grant McNaught", "event": "new", "ref": "epic/variants-decisions", "type": "epic"}
+{"ts": "2026-12-08T21:24:09Z", "actor": "Grant McNaught", "event": "new", "ref": "T-145", "type": "task"}
+{"ts": "2026-12-08T21:24:09Z", "actor": "Grant McNaught", "event": "new", "ref": "T-146", "type": "task"}
+{"ts": "2026-12-08T21:24:09Z", "actor": "Grant McNaught", "event": "new", "ref": "T-147", "type": "task"}
+{"ts": "2026-12-08T21:24:09Z", "actor": "Grant McNaught", "event": "new", "ref": "T-148", "type": "task"}
+{"ts": "2026-12-08T21:24:09Z", "actor": "Grant McNaught", "event": "new", "ref": "T-149", "type": "task"}
+{"ts": "2026-12-08T21:24:09Z", "actor": "Grant McNaught", "event": "new", "ref": "T-150", "type": "task"}
+{"ts": "2026-12-08T21:24:09Z", "actor": "Grant McNaught", "event": "new", "ref": "T-151", "type": "task"}
+{"ts": "2026-12-08T21:24:10Z", "actor": "Grant McNaught", "event": "new", "ref": "T-152", "type": "task"}
+{"ts": "2026-12-08T21:24:10Z", "actor": "Grant McNaught", "event": "new", "ref": "T-153", "type": "task"}
+{"ts": "2026-12-08T21:25:19Z", "actor": "Grant McNaught", "event": "new", "ref": "T-154", "type": "task"}
+{"ts": "2026-12-08T21:29:33Z", "actor": "Grant McNaught", "event": "new", "ref": "I-051", "type": "intake"}
+{"ts": "2026-12-08T21:31:03Z", "actor": "Grant McNaught", "event": "new", "ref": "epic/role-proposals", "type": "epic"}
+{"ts": "2026-12-08T21:31:03Z", "actor": "Grant McNaught", "event": "new", "ref": "T-155", "type": "task"}
+{"ts": "2026-12-08T21:31:03Z", "actor": "Grant McNaught", "event": "new", "ref": "T-156", "type": "task"}
+{"ts": "2026-12-08T21:31:04Z", "actor": "Grant McNaught", "event": "new", "ref": "T-157", "type": "task"}
+{"ts": "2026-12-08T21:31:04Z", "actor": "Grant McNaught", "event": "new", "ref": "T-158", "type": "task"}
+{"ts": "2026-12-08T21:31:04Z", "actor": "Grant McNaught", "event": "new", "ref": "T-159", "type": "task"}
+{"ts": "2026-12-08T21:31:04Z", "actor": "Grant McNaught", "event": "new", "ref": "T-160", "type": "task"}
+{"ts": "2026-12-08T21:31:04Z", "actor": "Grant McNaught", "event": "new", "ref": "T-161", "type": "task"}
+{"ts": "2026-12-08T21:31:04Z", "actor": "Grant McNaught", "event": "new", "ref": "T-162", "type": "task"}
+{"ts": "2026-12-08T21:31:04Z", "actor": "Grant McNaught", "event": "new", "ref": "T-163", "type": "task"}
+{"ts": "2026-12-08T21:40:09Z", "actor": "Grant McNaught", "event": "new", "ref": "T-164", "type": "task"}
+{"ts": "2026-12-08T21:42:59Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "epic/discovery-profile", "tracker_ref": "35"}
+{"ts": "2026-12-08T21:43:01Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-120", "tracker_ref": "36"}
+{"ts": "2026-12-08T21:43:04Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-121", "tracker_ref": "37"}
+{"ts": "2026-12-08T21:43:07Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-122", "tracker_ref": "38"}
+{"ts": "2026-12-08T21:43:10Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-123", "tracker_ref": "39"}
+{"ts": "2026-12-08T21:43:13Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-124", "tracker_ref": "40"}
+{"ts": "2026-12-08T21:43:16Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-125", "tracker_ref": "41"}
+{"ts": "2026-12-08T21:43:20Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-126", "tracker_ref": "42"}
+{"ts": "2026-12-08T21:43:23Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-127", "tracker_ref": "43"}
+{"ts": "2026-12-08T21:43:26Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-136", "tracker_ref": "44"}
+{"ts": "2026-12-08T21:43:29Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "epic/extend-role-overlays", "tracker_ref": "45"}
+{"ts": "2026-12-08T21:43:31Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-076", "tracker_ref": "46"}
+{"ts": "2026-12-08T21:43:35Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-077", "tracker_ref": "47"}
+{"ts": "2026-12-08T21:43:38Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-078", "tracker_ref": "48"}
+{"ts": "2026-12-08T21:43:41Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-079", "tracker_ref": "49"}
+{"ts": "2026-12-08T21:43:45Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-080", "tracker_ref": "50"}
+{"ts": "2026-12-08T21:43:48Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-081", "tracker_ref": "51"}
+{"ts": "2026-12-08T21:43:52Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "epic/fixture-compare", "tracker_ref": "52"}
+{"ts": "2026-12-08T21:43:53Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-128", "tracker_ref": "53"}
+{"ts": "2026-12-08T21:43:57Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-129", "tracker_ref": "54"}
+{"ts": "2026-12-08T21:44:00Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-130", "tracker_ref": "55"}
+{"ts": "2026-12-08T21:44:03Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-131", "tracker_ref": "56"}
+{"ts": "2026-12-08T21:44:06Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-132", "tracker_ref": "57"}
+{"ts": "2026-12-08T21:44:10Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-133", "tracker_ref": "58"}
+{"ts": "2026-12-08T21:44:13Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-134", "tracker_ref": "59"}
+{"ts": "2026-12-08T21:44:16Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-135", "tracker_ref": "60"}
+{"ts": "2026-12-08T21:44:20Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "epic/learnings-tune", "tracker_ref": "61"}
+{"ts": "2026-12-08T21:44:23Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-096", "tracker_ref": "62"}
+{"ts": "2026-12-08T21:44:26Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-097", "tracker_ref": "63"}
+{"ts": "2026-12-08T21:44:29Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-098", "tracker_ref": "64"}
+{"ts": "2026-12-08T21:44:33Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-099", "tracker_ref": "65"}
+{"ts": "2026-12-08T21:44:37Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-100", "tracker_ref": "66"}
+{"ts": "2026-12-08T21:44:40Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-101", "tracker_ref": "67"}
+{"ts": "2026-12-08T21:44:43Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-102", "tracker_ref": "68"}
+{"ts": "2026-12-08T21:44:46Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-103", "tracker_ref": "69"}
+{"ts": "2026-12-08T21:44:49Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "epic/pm-proposals", "tracker_ref": "70"}
+{"ts": "2026-12-08T21:44:51Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-063", "tracker_ref": "71"}
+{"ts": "2026-12-08T21:44:54Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-064", "tracker_ref": "72"}
+{"ts": "2026-12-08T21:44:58Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-065", "tracker_ref": "73"}
+{"ts": "2026-12-08T21:45:01Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-066", "tracker_ref": "74"}
+{"ts": "2026-12-08T21:45:04Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-067", "tracker_ref": "75"}
+{"ts": "2026-12-08T21:45:08Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-068", "tracker_ref": "76"}
+{"ts": "2026-12-08T21:45:11Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-069", "tracker_ref": "77"}
+{"ts": "2026-12-08T21:45:14Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-070", "tracker_ref": "78"}
+{"ts": "2026-12-08T21:45:18Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "epic/pm-schedule", "tracker_ref": "79"}
+{"ts": "2026-12-08T21:45:20Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-105", "tracker_ref": "80"}
+{"ts": "2026-12-08T21:45:23Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-106", "tracker_ref": "81"}
+{"ts": "2026-12-08T21:45:26Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-107", "tracker_ref": "82"}
+{"ts": "2026-12-08T21:45:30Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-108", "tracker_ref": "83"}
+{"ts": "2026-12-08T21:45:33Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-109", "tracker_ref": "84"}
+{"ts": "2026-12-08T21:45:36Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-110", "tracker_ref": "85"}
+{"ts": "2026-12-08T21:45:40Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-111", "tracker_ref": "86"}
+{"ts": "2026-12-08T21:45:43Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-112", "tracker_ref": "87"}
+{"ts": "2026-12-08T21:45:46Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "epic/profiles", "tracker_ref": "88"}
+{"ts": "2026-12-08T21:45:48Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-071", "tracker_ref": "89"}
+{"ts": "2026-12-08T21:45:52Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-072", "tracker_ref": "90"}
+{"ts": "2026-12-08T21:45:55Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-073", "tracker_ref": "91"}
+{"ts": "2026-12-08T21:45:58Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-074", "tracker_ref": "92"}
+{"ts": "2026-12-08T21:46:01Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-075", "tracker_ref": "93"}
+{"ts": "2026-12-08T21:46:04Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "epic/profiles-maintenance", "tracker_ref": "94"}
+{"ts": "2026-12-08T21:46:07Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-113", "tracker_ref": "95"}
+{"ts": "2026-12-08T21:46:11Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-114", "tracker_ref": "96"}
+{"ts": "2026-12-08T21:46:14Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-115", "tracker_ref": "97"}
+{"ts": "2026-12-08T21:46:18Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-116", "tracker_ref": "98"}
+{"ts": "2026-12-08T21:46:21Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-117", "tracker_ref": "99"}
+{"ts": "2026-12-08T21:46:25Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-118", "tracker_ref": "100"}
+{"ts": "2026-12-08T21:46:29Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-119", "tracker_ref": "101"}
+{"ts": "2026-12-08T21:46:32Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "epic/role-overlays", "tracker_ref": "102"}
+{"ts": "2026-12-08T21:46:35Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-082", "tracker_ref": "103"}
+{"ts": "2026-12-08T21:46:38Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-083", "tracker_ref": "104"}
+{"ts": "2026-12-08T21:46:41Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-084", "tracker_ref": "105"}
+{"ts": "2026-12-08T21:46:45Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-085", "tracker_ref": "106"}
+{"ts": "2026-12-08T21:46:48Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-086", "tracker_ref": "107"}
+{"ts": "2026-12-08T21:46:51Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-087", "tracker_ref": "108"}
+{"ts": "2026-12-08T21:46:54Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "epic/role-proposals", "tracker_ref": "109"}
+{"ts": "2026-12-08T21:46:56Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-155", "tracker_ref": "110"}
+{"ts": "2026-12-08T21:46:59Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-156", "tracker_ref": "111"}
+{"ts": "2026-12-08T21:47:04Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-157", "tracker_ref": "112"}
+{"ts": "2026-12-08T21:47:07Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-158", "tracker_ref": "113"}
+{"ts": "2026-12-08T21:47:11Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-159", "tracker_ref": "114"}
+{"ts": "2026-12-08T21:47:16Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-160", "tracker_ref": "115"}
+{"ts": "2026-12-08T21:47:20Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-161", "tracker_ref": "116"}
+{"ts": "2026-12-08T21:47:24Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-162", "tracker_ref": "117"}
+{"ts": "2026-12-08T21:47:30Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-163", "tracker_ref": "118"}
+{"ts": "2026-12-08T21:47:34Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-164", "tracker_ref": "119"}
+{"ts": "2026-12-08T21:47:38Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "epic/variants-contracts", "tracker_ref": "120"}
+{"ts": "2026-12-08T21:47:40Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-137", "tracker_ref": "121"}
+{"ts": "2026-12-08T21:47:44Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-138", "tracker_ref": "122"}
+{"ts": "2026-12-08T21:47:48Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-139", "tracker_ref": "123"}
+{"ts": "2026-12-08T21:47:51Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-140", "tracker_ref": "124"}
+{"ts": "2026-12-08T21:47:55Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-141", "tracker_ref": "125"}
+{"ts": "2026-12-08T21:47:59Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-142", "tracker_ref": "126"}
+{"ts": "2026-12-08T21:48:03Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-143", "tracker_ref": "127"}
+{"ts": "2026-12-08T21:48:06Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-144", "tracker_ref": "128"}
+{"ts": "2026-12-08T21:48:10Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-154", "tracker_ref": "129"}
+{"ts": "2026-12-08T21:48:14Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "epic/variants-decisions", "tracker_ref": "130"}
+{"ts": "2026-12-08T21:48:16Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-145", "tracker_ref": "131"}
+{"ts": "2026-12-08T21:48:20Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-146", "tracker_ref": "132"}
+{"ts": "2026-12-08T21:48:24Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-147", "tracker_ref": "133"}
+{"ts": "2026-12-08T21:48:28Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-148", "tracker_ref": "134"}
+{"ts": "2026-12-08T21:48:32Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-149", "tracker_ref": "135"}
+{"ts": "2026-12-08T21:48:35Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-150", "tracker_ref": "136"}
+{"ts": "2026-12-08T21:48:39Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-151", "tracker_ref": "137"}
+{"ts": "2026-12-08T21:48:42Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-152", "tracker_ref": "138"}
+{"ts": "2026-12-08T21:48:46Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-153", "tracker_ref": "139"}
+{"ts": "2026-12-08T21:48:49Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "epic/watch-stage", "tracker_ref": "140"}
+{"ts": "2026-12-08T21:48:51Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-088", "tracker_ref": "141"}
+{"ts": "2026-12-08T21:48:54Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-089", "tracker_ref": "142"}
+{"ts": "2026-12-08T21:48:58Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-090", "tracker_ref": "143"}
+{"ts": "2026-12-08T21:49:02Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-091", "tracker_ref": "144"}
+{"ts": "2026-12-08T21:49:06Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-092", "tracker_ref": "145"}
+{"ts": "2026-12-08T21:49:09Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-093", "tracker_ref": "146"}
+{"ts": "2026-12-08T21:49:13Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-094", "tracker_ref": "147"}
+{"ts": "2026-12-08T21:49:16Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-095", "tracker_ref": "148"}
+{"ts": "2026-12-08T21:49:20Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-104", "tracker_ref": "149"}
+{"ts": "2026-12-08T21:49:21Z", "actor": "Grant McNaught", "event": "tracker-sync", "tracker": "github", "created": [{"ref": "epic/discovery-profile", "tracker_ref": "35"}, {"ref": "T-120", "tracker_ref": "36", "linked": "sub-issue"}, {"ref": "T-121", "tracker_ref": "37", "linked": "sub-issue"}, {"ref": "T-122", "tracker_ref": "38", "linked": "sub-issue"}, {"ref": "T-123", "tracker_ref": "39", "linked": "sub-issue"}, {"ref": "T-124", "tracker_ref": "40", "linked": "sub-issue"}, {"ref": "T-125", "tracker_ref": "41", "linked": "sub-issue"}, {"ref": "T-126", "tracker_ref": "42", "linked": "sub-issue"}, {"ref": "T-127", "tracker_ref": "43", "linked": "sub-issue"}, {"ref": "T-136", "tracker_ref": "44", "linked": "sub-issue"}, {"ref": "epic/extend-role-overlays", "tracker_ref": "45"}, {"ref": "T-076", "tracker_ref": "46", "linked": "sub-issue"}, {"ref": "T-077", "tracker_ref": "47", "linked": "sub-issue"}, {"ref": "T-078", "tracker_ref": "48", "linked": "sub-issue"}, {"ref": "T-079", "tracker_ref": "49", "linked": "sub-issue"}, {"ref": "T-080", "tracker_ref": "50", "linked": "sub-issue"}, {"ref": "T-081", "tracker_ref": "51", "linked": "sub-issue"}, {"ref": "epic/fixture-compare", "tracker_ref": "52"}, {"ref": "T-128", "tracker_ref": "53", "linked": "sub-issue"}, {"ref": "T-129", "tracker_ref": "54", "linked": "sub-issue"}, {"ref": "T-130", "tracker_ref": "55", "linked": "sub-issue"}, {"ref": "T-131", "tracker_ref": "56", "linked": "sub-issue"}, {"ref": "T-132", "tracker_ref": "57", "linked": "sub-issue"}, {"ref": "T-133", "tracker_ref": "58", "linked": "sub-issue"}, {"ref": "T-134", "tracker_ref": "59", "linked": "sub-issue"}, {"ref": "T-135", "tracker_ref": "60", "linked": "sub-issue"}, {"ref": "epic/learnings-tune", "tracker_ref": "61"}, {"ref": "T-096", "tracker_ref": "62", "linked": "sub-issue"}, {"ref": "T-097", "tracker_ref": "63", "linked": "sub-issue"}, {"ref": "T-098", "tracker_ref": "64", "linked": "sub-issue"}, {"ref": "T-099", "tracker_ref": "65", "linked": "sub-issue"}, {"ref": "T-100", "tracker_ref": "66", "linked": "sub-issue"}, {"ref": "T-101", "tracker_ref": "67", "linked": "sub-issue"}, {"ref": "T-102", "tracker_ref": "68", "linked": "sub-issue"}, {"ref": "T-103", "tracker_ref": "69", "linked": "sub-issue"}, {"ref": "epic/pm-proposals", "tracker_ref": "70"}, {"ref": "T-063", "tracker_ref": "71", "linked": "sub-issue"}, {"ref": "T-064", "tracker_ref": "72", "linked": "sub-issue"}, {"ref": "T-065", "tracker_ref": "73", "linked": "sub-issue"}, {"ref": "T-066", "tracker_ref": "74", "linked": "sub-issue"}, {"ref": "T-067", "tracker_ref": "75", "linked": "sub-issue"}, {"ref": "T-068", "tracker_ref": "76", "linked": "sub-issue"}, {"ref": "T-069", "tracker_ref": "77", "linked": "sub-issue"}, {"ref": "T-070", "tracker_ref": "78", "linked": "sub-issue"}, {"ref": "epic/pm-schedule", "tracker_ref": "79"}, {"ref": "T-105", "tracker_ref": "80", "linked": "sub-issue"}, {"ref": "T-106", "tracker_ref": "81", "linked": "sub-issue"}, {"ref": "T-107", "tracker_ref": "82", "linked": "sub-issue"}, {"ref": "T-108", "tracker_ref": "83", "linked": "sub-issue"}, {"ref": "T-109", "tracker_ref": "84", "linked": "sub-issue"}, {"ref": "T-110", "tracker_ref": "85", "linked": "sub-issue"}, {"ref": "T-111", "tracker_ref": "86", "linked": "sub-issue"}, {"ref": "T-112", "tracker_ref": "87", "linked": "sub-issue"}, {"ref": "epic/profiles", "tracker_ref": "88"}, {"ref": "T-071", "tracker_ref": "89", "linked": "sub-issue"}, {"ref": "T-072", "tracker_ref": "90", "linked": "sub-issue"}, {"ref": "T-073", "tracker_ref": "91", "linked": "sub-issue"}, {"ref": "T-074", "tracker_ref": "92", "linked": "sub-issue"}, {"ref": "T-075", "tracker_ref": "93", "linked": "sub-issue"}, {"ref": "epic/profiles-maintenance", "tracker_ref": "94"}, {"ref": "T-113", "tracker_ref": "95", "linked": "sub-issue"}, {"ref": "T-114", "tracker_ref": "96", "linked": "sub-issue"}, {"ref": "T-115", "tracker_ref": "97", "linked": "sub-issue"}, {"ref": "T-116", "tracker_ref": "98", "linked": "sub-issue"}, {"ref": "T-117", "tracker_ref": "99", "linked": "sub-issue"}, {"ref": "T-118", "tracker_ref": "100", "linked": "sub-issue"}, {"ref": "T-119", "tracker_ref": "101", "linked": "sub-issue"}, {"ref": "epic/role-overlays", "tracker_ref": "102"}, {"ref": "T-082", "tracker_ref": "103", "linked": "sub-issue"}, {"ref": "T-083", "tracker_ref": "104", "linked": "sub-issue"}, {"ref": "T-084", "tracker_ref": "105", "linked": "sub-issue"}, {"ref": "T-085", "tracker_ref": "106", "linked": "sub-issue"}, {"ref": "T-086", "tracker_ref": "107", "linked": "sub-issue"}, {"ref": "T-087", "tracker_ref": "108", "linked": "sub-issue"}, {"ref": "epic/role-proposals", "tracker_ref": "109"}, {"ref": "T-155", "tracker_ref": "110", "linked": "sub-issue"}, {"ref": "T-156", "tracker_ref": "111", "linked": "sub-issue"}, {"ref": "T-157", "tracker_ref": "112", "linked": "sub-issue"}, {"ref": "T-158", "tracker_ref": "113", "linked": "sub-issue"}, {"ref": "T-159", "tracker_ref": "114", "linked": "sub-issue"}, {"ref": "T-160", "tracker_ref": "115", "linked": "sub-issue"}, {"ref": "T-161", "tracker_ref": "116", "linked": "sub-issue"}, {"ref": "T-162", "tracker_ref": "117", "linked": "sub-issue"}, {"ref": "T-163", "tracker_ref": "118", "linked": "sub-issue"}, {"ref": "T-164", "tracker_ref": "119", "linked": "sub-issue"}, {"ref": "epic/variants-contracts", "tracker_ref": "120"}, {"ref": "T-137", "tracker_ref": "121", "linked": "sub-issue"}, {"ref": "T-138", "tracker_ref": "122", "linked": "sub-issue"}, {"ref": "T-139", "tracker_ref": "123", "linked": "sub-issue"}, {"ref": "T-140", "tracker_ref": "124", "linked": "sub-issue"}, {"ref": "T-141", "tracker_ref": "125", "linked": "sub-issue"}, {"ref": "T-142", "tracker_ref": "126", "linked": "sub-issue"}, {"ref": "T-143", "tracker_ref": "127", "linked": "sub-issue"}, {"ref": "T-144", "tracker_ref": "128", "linked": "sub-issue"}, {"ref": "T-154", "tracker_ref": "129", "linked": "sub-issue"}, {"ref": "epic/variants-decisions", "tracker_ref": "130"}, {"ref": "T-145", "tracker_ref": "131", "linked": "sub-issue"}, {"ref": "T-146", "tracker_ref": "132", "linked": "sub-issue"}, {"ref": "T-147", "tracker_ref": "133", "linked": "sub-issue"}, {"ref": "T-148", "tracker_ref": "134", "linked": "sub-issue"}, {"ref": "T-149", "tracker_ref": "135", "linked": "sub-issue"}, {"ref": "T-150", "tracker_ref": "136", "linked": "sub-issue"}, {"ref": "T-151", "tracker_ref": "137", "linked": "sub-issue"}, {"ref": "T-152", "tracker_ref": "138", "linked": "sub-issue"}, {"ref": "T-153", "tracker_ref": "139", "linked": "sub-issue"}, {"ref": "epic/watch-stage", "tracker_ref": "140"}, {"ref": "T-088", "tracker_ref": "141", "linked": "sub-issue"}, {"ref": "T-089", "tracker_ref": "142", "linked": "sub-issue"}, {"ref": "T-090", "tracker_ref": "143", "linked": "sub-issue"}, {"ref": "T-091", "tracker_ref": "144", "linked": "sub-issue"}, {"ref": "T-092", "tracker_ref": "145", "linked": "sub-issue"}, {"ref": "T-093", "tracker_ref": "146", "linked": "sub-issue"}, {"ref": "T-094", "tracker_ref": "147", "linked": "sub-issue"}, {"ref": "T-095", "tracker_ref": "148", "linked": "sub-issue"}, {"ref": "T-104", "tracker_ref": "149", "linked": "sub-issue"}]}
+{"ts": "2026-12-08T21:50:44Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-050", "frm": "new", "to": "triaged", "why": "Bug, severity high, reproduced: one passing --only run let a task with a failing suite reach in-verify, PASS and in-pr. Blocks no user. Covered by T-139 (variants-contracts) part 3; recommend moving that part into prd/guardrail-hardening with I-040 so it ships before the 13 epics. Stale local base branch part is unowned and lower severity."}
+{"ts": "2026-12-08T21:50:44Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-040", "frm": "new", "to": "triaged", "why": "Bug, severity high, from a code read, not reproduced: a passing named-suite run replaces check.json and is accepted as default-suite evidence. Blocks no user. Covered by T-139 (variants-contracts) part 3, same fix as I-050; recommend both join prd/guardrail-hardening."}
+{"ts": "2026-12-08T21:50:44Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-051", "frm": "new", "to": "triaged", "why": "Bug, severity high (silent loss of files outside the task), low likelihood, reproduced twice. Blocks no user. Covered by T-145 (variants-decisions), medium risk, no dependencies, already exempt from guardrail-hardening sequencing; build T-145 first, no PRD needed and no need to join guardrail-hardening."}
+{"ts": "2026-12-08T21:50:45Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-045", "frm": "new", "to": "triaged", "why": "Bug, severity low today, confirmed by reading test.yml line 22 (fetches github.ref), not reproduced. Blocks no user. Effort S: release.yml from T-036 already fetches github.sha. No task covers it; fix before watch-stage reads CI results per merge commit."}
+{"ts": "2026-12-08T21:50:45Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-042", "frm": "new", "to": "triaged", "why": "Idea, cut from prd/pm-schedule, which names a pm-commit PRD as its home; no task covers it. Needed to finish M4 scope for markdown trackers. Effort L (forge pull-request calls over REST, proposal id collision rule). Define after pm-schedule is built."}
+{"ts": "2026-12-08T21:50:45Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-043", "frm": "new", "to": "triaged", "why": "Idea, cut from prd/watch-stage; no task covers it. Depends on watch-stage and on pm-proposals for the revert kind. Effort L and it holds three separable parts (failure handling, deployment signals, scheduled watch); split when defining. Lowest priority."}
+{"ts": "2026-12-08T21:50:50Z", "actor": "Grant McNaught", "event": "advance", "ref": "I-041", "frm": "new", "to": "rejected", "why": "Bug, severity low, blocks no user: each of the seven denied calls was redone with the Write tool. Not worth the cost now: design section 8 and I-016 accept false denies, narrowing is a high-impact hooks.py change that could open a route the hook closes, and prd/guardrail-hardening R6 keeps mention-only denials as accepted. Re-file with a new count after release B if the rate rises."}
