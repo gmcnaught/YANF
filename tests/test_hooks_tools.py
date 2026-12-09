@@ -18,6 +18,7 @@ import unittest.mock
 from pathlib import Path
 
 import helpers
+import test_forge_restack
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / ".pre-commit-config.yaml"
@@ -158,6 +159,29 @@ class GitHooksInstalledTest(helpers.ProjectTest):
         self.assertIn(".yanf/intake/I-001.md", d["files"])
         self.assertIn("yanf: I-001 created", self.g("log", "-1", "--format=%s"))
         self.assertEqual(self.g("status", "--porcelain"), "")
+
+
+class RestackWithGitHooksTest(test_forge_restack.RestackProject):
+    """`yanf forge restack` in a project whose git hooks are pre-commit's. The branches carry no
+    pre-commit config, so the installed hook refuses every commit that runs it: restack's merges
+    get through because they don't run git hooks (CI covers what they produce)."""
+
+    def test_restack_passes_with_git_hooks_installed(self):
+        common = Path(self.rgit(self.tmp, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
+        self.assertEqual(common, (self.tmp / ".git").resolve())  # never this repository's shared hooks
+        subprocess.run(pre_commit_argv("pre-commit install"), cwd=self.tmp, check=True, capture_output=True)
+        self.assertTrue((common / "hooks" / "pre-commit").is_file())
+        refused = subprocess.run(["git", "-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit",
+                                  "--allow-empty", "-m", "x"], cwd=self.worktree("B"), capture_output=True, text=True)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn(".pre-commit-config.yaml", refused.stdout + refused.stderr)
+
+        code, res = self.restack()
+        self.assertEqual(code, 0, res)
+        self.assertEqual({r["status"] for r in res["data"]["children"]}, {"restacked"})
+        self.assertEqual(self.status("A"), "done")
+        self.assertTrue(self.on_remote("main", "B"))
+        self.assertTrue(self.on_remote("B", "C"))
 
 
 class WiringTest(unittest.TestCase):
