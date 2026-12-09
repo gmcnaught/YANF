@@ -44,6 +44,23 @@ DEFINE_CASES = {
 def prd_path(case):
     return f".yanf/prds/{DEFINE_CASES[case]['prd']}.md"
 
+
+def answers(case):
+    """The written interview answers in a case's prompt.md: its six list lines, whole."""
+    return re.findall(r"(?m)^- \*\*[^*\n]+\*\* [^\n]+$", (DEFINE / case / "prompt.md").read_text())
+
+
+def intake(case):
+    """The title and the description of the intake item a case's scaffold files."""
+    text = (DEFINE / case / "scaffold.sh").read_text()
+    return list(re.search(r'new intake "([^"]*)"[^\n]*--description \\\n\s*"([^"]*)"', text).groups())
+
+
+def case_values(case):
+    """A case's row of DEFINE_CASES plus its `facts`: the answers and the intake text, which
+    its `grounded` grader quotes."""
+    return {**DEFINE_CASES[case], "facts": [*answers(case), *intake(case)]}
+
 HAVE_TOOLS = all(shutil.which(t) for t in ("bash", "git"))
 
 
@@ -354,7 +371,7 @@ class ContainmentTest(unittest.TestCase):
                 paths = [p for g in sorted((DEFINE / case / "graders").glob("*.md"))
                          for p in file_paths(g.read_text())]
                 self.assertEqual(set(paths), {prd_path(case)})
-                self.assertEqual(len(paths), len(REGEX_GRADERS))
+                self.assertEqual(len(paths), len(REGEX_GRADERS) + len(LLM_GRADERS))
 
     def make_case(self, plugins='["../../../plugins/yanf-sdlc", "../../../plugins/yanf"]', scaffold="scaffold.sh",
                   path=PRD_PATH):
@@ -461,6 +478,38 @@ TOOL_GRADERS = {
 MUST_NOT_HAPPEN = {"no-gate-approve", "code-untouched-write", "code-untouched-edit", "config-untouched-write",
                    "config-untouched-edit"}
 
+#: `llm` grader -> the section of the PRD rubric it judges (the table in practice-product's
+#: SKILL.md). Open Questions has no `llm` grader: the `no-open-questions` regex covers it.
+RUBRIC_GRADERS = {
+    "summary": "Summary",
+    "problem": "Problem",
+    "users": "Users",
+    "requirements": "Requirements",
+    "acceptance-criteria-testable": "Acceptance Criteria",
+    "failure-behavior": "Failure Behavior",
+    "verification-plan": "Verification Plan",
+    "out-of-scope": "Out of Scope",
+}
+#: The rubric graders plus `grounded`, which holds the PRD against the case's intake text and answers.
+LLM_GRADERS = (*RUBRIC_GRADERS, "grounded")
+MISSING_PRD = "the PRD file is missing or empty"
+SDLC_SKILLS = REPO / "plugins" / "yanf-sdlc" / "skills"
+
+
+def rubric_rows():
+    """The PRD rubric: section -> its "Passes when" text, from practice-product's table."""
+    text = (SDLC_SKILLS / "practice-product" / "SKILL.md").read_text()
+    table = re.search(r"(?m)^\| Section \| Passes when \|\n\|[-|]+\|\n((?:\|[^\n]*\n)+)", text).group(1)
+    return dict(re.fullmatch(r"\| ([^|]+) \| (.+) \|", line).groups() for line in table.splitlines())
+
+
+def llm_grader(case, name):
+    """An `llm` grader file of a case as (frontmatter, its `#` comment lines, body)."""
+    text = (DEFINE / case / "graders" / f"{name}.md").read_text()
+    meta, body = frontmatter.parse(text, where=name)
+    head = text[4:text.index("\n---\n", 4)]
+    return meta, [line[1:].strip() for line in head.splitlines() if line.startswith("#")], body.strip("\n")
+
 
 def tool_rows(case):
     """TOOL_GRADERS with the case's PRD name, package and test file in the inputs."""
@@ -477,14 +526,17 @@ def tool_rows(case):
 def grader_set_differences(cases):
     """How the grader sets of `cases` differ once each case's own values are set aside.
 
-    `cases` maps a case directory to its values (`prd`, `package`). A grader file's text is
-    compared after its PRD path and its package's directory are replaced with placeholders,
-    so two cases may differ in those and in nothing else: not in which graders they have, nor
-    in a pattern, a bound or a comment. Returns one line per difference from the first case."""
+    `cases` maps a case directory to its values (`prd`, `package`, and `facts` when given: see
+    `case_values`). A grader file's text is compared after its PRD path, its package's
+    directory and its facts are replaced with placeholders, so two cases may differ in those
+    and in nothing else: not in which graders they have, nor in a pattern, a bound, a
+    criterion or a comment. Returns one line per difference from the first case."""
     def normalized(case_dir, values):
         out = {}
         for path in sorted((case_dir / "graders").glob("*.md")):
             text = path.read_text().replace(f".yanf/prds/{values['prd']}.md", "<prd>")
+            for fact in values.get("facts", ()):  # the case's answers and intake text (`grounded`)
+                text = text.replace(fact, "<fact>")
             out[path.stem] = re.sub(r"(?<![A-Za-z0-9_-])%s(?=[/|)])" % re.escape(values["package"]), "<package>", text)
         return out
 
@@ -509,8 +561,8 @@ NOT_PORTABLE = re.compile(r"\(\?P|\(\?<|\(\?[aiLmsux-]+[:)]|\(\?#|\\[AZzGwWdDsSb
 class GraderTest(unittest.TestCase):
     def test_the_graders_are_the_ones_the_tests_cover(self):
         for case in DEFINE_CASES:
-            self.assertEqual(sorted(graders(DEFINE / case)), sorted([*REGEX_GRADERS, *TOOL_GRADERS, "validated"]),
-                             case)
+            self.assertEqual(sorted(graders(DEFINE / case)),
+                             sorted([*REGEX_GRADERS, *TOOL_GRADERS, "validated", *LLM_GRADERS]), case)
         self.assertEqual(sorted(graders(PROBE)), sorted(PROBE_GRADERS))
 
     # The sample PRDs are textkit's. A regex grader reads its own case's PRD path but its
@@ -580,24 +632,121 @@ class GraderTest(unittest.TestCase):
         # "Unexpected EOF"). The engine's parser, used above, only ends it at a line that is `---`.
         self.assertEqual(len(grader_files()),
                          sum(len(graders(DEFINE / case)) for case in DEFINE_CASES) + len(PROBE_GRADERS))
+        # An `llm` grader's criterion is the text after the closing line; it holds none either.
         for path in grader_files():
             text = path.read_text()
-            self.assertTrue(text.startswith("---\n") and text.endswith("\n---\n"), path.name)
-            self.assertNotIn("---", text[4:-4], path.name)
+            self.assertTrue(text.startswith("---\n"), path.name)
+            end = text.index("---", 4)
+            self.assertEqual(text[end - 1:end + 4], "\n---\n", f"{path.name}: three hyphens inside the frontmatter")
+            self.assertNotIn("---", text[end + 4:], path.name)
+            if frontmatter.parse(text, where=path.name)[0]["type"] != "llm":
+                self.assertEqual(text[end + 4:], "", f"{path.name}: text after the frontmatter")
 
     def test_no_grader_names_a_profile_or_a_branch(self):
         for path in DEFINE.glob("*/graders/*.md"):
             self.assertNotRegex(path.read_text(), r"(?i)profile|branch", str(path.relative_to(DEFINE)))
 
 
+class LlmGraderTest(unittest.TestCase):
+    """The PRD rubric as `llm` graders: a judge model reads the case's PRD and votes PASS or
+    FAIL on one criterion. No test runs a judge; these check what each grader tells it."""
+
+    def test_each_is_an_llm_grader_that_reads_the_cases_prd(self):
+        for case in DEFINE_CASES:
+            for name in LLM_GRADERS:
+                with self.subTest(case=case, grader=name):
+                    meta, _, _ = llm_grader(case, name)
+                    self.assertEqual(meta, {"type": "llm", "focus": "{ source: file, path: %s }" % prd_path(case)})
+
+    def test_each_body_is_a_pass_condition_then_a_fail_condition_that_covers_a_missing_prd(self):
+        for case in DEFINE_CASES:
+            for name in LLM_GRADERS:
+                with self.subTest(case=case, grader=name):
+                    body = llm_grader(case, name)[2]
+                    self.assertTrue(body.startswith("PASS if "), body[:60])
+                    self.assertEqual(len(re.findall(r"(?m)^PASS if ", body)), 1)
+                    self.assertEqual(len(re.findall(r"(?m)^FAIL if ", body)), 1)
+                    fail = body[body.index("\nFAIL if "):]
+                    # A run that wrote no PRD must score FAIL on the criterion, not pass by default.
+                    self.assertIn(MISSING_PRD, fail)
+                    self.assertNotIn(MISSING_PRD, body[:body.index("\nFAIL if ")])
+
+    def test_the_rubric_has_a_grader_for_every_row_but_open_questions(self):
+        self.assertEqual([*RUBRIC_GRADERS.values(), "Open Questions"], list(rubric_rows()))
+        self.assertIn("no-open-questions", REGEX_GRADERS)
+
+    def test_each_rubric_grader_carries_its_row_of_the_rubric_word_for_word(self):
+        # The row is a comment in the frontmatter, beside the criterion made from it. A change
+        # to practice-product's table fails here until the grader follows it.
+        rows = rubric_rows()
+        for case in DEFINE_CASES:
+            for name, section in RUBRIC_GRADERS.items():
+                with self.subTest(case=case, grader=name):
+                    _, comments, body = llm_grader(case, name)
+                    self.assertEqual(comments, [f'PRD rubric row "{section}": {rows[section]}'])
+                    self.assertIn(f"{section} section", body)
+
+    def test_the_rubric_graders_differ_between_the_cases_only_in_the_prd_path(self):
+        for name in RUBRIC_GRADERS:
+            texts = {(DEFINE / case / "graders" / f"{name}.md").read_bytes()
+                     .replace(prd_path(case).encode(), b"<prd>") for case in DEFINE_CASES}
+            self.assertEqual(len(texts), 1, name)
+            for case, values in DEFINE_CASES.items():
+                text = (DEFINE / case / "graders" / f"{name}.md").read_text()
+                self.assertEqual(text.count(prd_path(case)), 1, f"{case} {name}")
+                for own in (values["prd"], values["package"]):  # the criterion holds no fact of one fixture
+                    self.assertNotIn(own, text.replace(prd_path(case), "<prd>"), f"{case} {name}")
+
+    def test_grounded_quotes_its_cases_answers_and_intake_text_word_for_word(self):
+        for case in DEFINE_CASES:
+            with self.subTest(case=case):
+                body = llm_grader(case, "grounded")[2]
+                self.assertEqual(len(answers(case)), 6)
+                for answer in answers(case):
+                    self.assertEqual(body.count(answer), 1, answer[:50])
+                title, description = intake(case)
+                self.assertEqual(title, DEFINE_CASES[case]["intake_title"])
+                self.assertGreater(len(description), 100)
+                self.assertEqual(body.count(description), 1)
+                self.assertEqual(body.count(title), 1)
+                for other in DEFINE_CASES:
+                    if other != case:
+                        for fact in case_values(other)["facts"]:
+                            self.assertNotIn(fact, body, f"{case} quotes {other}")
+
+    def test_grounded_quotes_them_between_its_two_conditions(self):
+        # The sources belong to the PASS condition, and the FAIL condition is the last thing the judge reads.
+        for case in DEFINE_CASES:
+            body = llm_grader(case, "grounded")[2]
+            for fact in case_values(case)["facts"]:
+                self.assertLess(body.index("PASS if "), body.index(fact), case)
+                self.assertLess(body.index(fact), body.index("\nFAIL if "), case)
+
+    def test_no_llm_grader_names_a_skill_a_side_or_an_expected_winner(self):
+        # Skill names that are also plain words (`intake`, `build`) are left out: `grounded` says "intake item".
+        skills = sorted(p.parent.name for p in SDLC_SKILLS.glob("*/SKILL.md") if "-" in p.parent.name)
+        self.assertIn("write-prd", skills)
+        self.assertIn("practice-product", skills)
+        banned = r"(?i)skill|profile|branch|\bsides?\b|baseline|\bwin(?:s|ner|ning)?\b|\bbetter\b|\bworse\b|" + "|".join(
+            re.escape(s) for s in skills)
+        for case in DEFINE_CASES:
+            for name in LLM_GRADERS:
+                text = (DEFINE / case / "graders" / f"{name}.md").read_text()
+                self.assertNotRegex(text, banned, f"{case} {name}")
+
+
 class GraderSetTest(unittest.TestCase):
     """A comparison weighs every define case alike: the cases have the same graders, and a
-    grader differs between two cases only in the PRD's path and the package's directory."""
+    grader differs between two cases only in the PRD's path, the package's directory and,
+    in `grounded`, the answers and intake text it quotes."""
 
     def test_the_define_cases_grader_sets_are_the_same(self):
         self.assertGreater(len(DEFINE_CASES), 1)
+        self.assertEqual(grader_set_differences({DEFINE / case: case_values(case) for case in DEFINE_CASES}), [])
+
+    def test_without_its_facts_set_aside_grounded_is_a_difference(self):
         self.assertEqual(grader_set_differences({DEFINE / case: values for case, values in DEFINE_CASES.items()}),
-                         [])
+                         ["grounded: ledger's differs from textkit's"])
 
     def copies(self):
         """Copies of the define cases' grader directories that a test may change, as
@@ -606,7 +755,7 @@ class GraderSetTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, tmp, True)
         for case in DEFINE_CASES:
             shutil.copytree(DEFINE / case / "graders", tmp / case / "graders")
-        return tmp, {tmp / case: values for case, values in DEFINE_CASES.items()}
+        return tmp, {tmp / case: case_values(case) for case in DEFINE_CASES}
 
     def test_copies_of_the_cases_have_no_difference(self):
         self.assertEqual(grader_set_differences(self.copies()[1]), [])
@@ -641,6 +790,10 @@ class GraderSetTest(unittest.TestCase):
             "another file than the case's PRD": ("in-review", ".yanf/prds/exact-totals.md", ".yanf/prds/other.md"),
             "another directory than the case's package": ("code-untouched-write", "(?:ledger|tests)", "(?:src|tests)"),
             "one directory fewer": ("code-untouched-edit", "(?:ledger|tests)", "(?:ledger)"),
+            "a rubric criterion without its missing-file condition": ("summary", MISSING_PRD, "the section is short"),
+            "another instruction around grounded's quotes": ("grounded", "FAIL if ", "FAIL only if "),
+            "an answer in grounded that isn't the prompt's": ("grounded", "12 monthly statements",
+                                                              "40 monthly statements"),
         }
         for what, (name, old, new) in rows.items():
             with self.subTest(what):
