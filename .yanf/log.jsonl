@@ -1462,3 +1462,9 @@
 {"ts": "2026-12-09T19:08:29Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-179", "frm": "open", "to": "in-progress", "why": null}
 {"ts": "2026-12-09T19:08:29Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-129", "frm": "open", "to": "in-progress", "why": null}
 {"ts": "2026-12-09T19:08:30Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-115", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-09T19:10:12Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-115", "frm": "in-progress", "to": "blocked", "why": "The needs-intake and usage refusals T-115 requires make tests/test_plan_hold.py (T-113, outside scope, contract for T-142) fail: it runs 'yanf new task maintenance' without --intake 26 times under [maintenance]. Needs that file in scope with a named helper edit, or a changed requirement. Options in updates/T-115/progress.md"}
+{"ts": "2026-12-09T19:12:19Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-179", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-09T19:14:01Z", "actor": "Grant McNaught", "event": "review", "ref": "T-179", "result": "PASS"}
+{"ts": "2026-12-09T19:14:39Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-179", "pr": "https://github.com/gmcnaught/YANF/pull/201", "created": true}
+{"ts": "2026-12-09T19:14:40Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-179", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-09T19:15:23Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-129", "frm": "in-progress", "to": "in-verify", "why": null}
