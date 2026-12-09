@@ -95,6 +95,7 @@ Transitions are checked against the contract:
 | `yanf report digest [--since <when>]` | Project facts since a time, from the local files and the audit log: what needs a person, what moved, what is stale, new intake, epic progress. No network call, nothing written. See [The digest](#the-digest-yanf-report-digest) |
 | `yanf report post --body-file <path> [--date YYYY-MM-DD]` | Store a written digest, one per day: a comment on the pinned "YANF digest" issue (`github`) or `.yanf/reports/<date>.md` (`markdown`). The text is checked for size and credentials before anything is sent. See [Posting the digest](#posting-the-digest-yanf-report-post) |
 | `yanf tune [--days N] [--min-reports N] [--candidates]` | List the project's Claude Code rules (`.claude/rules/**/*.md`) and flag stale ones (`paths-gone`, `quiet`). No network call, nothing written; exit 0 with or without flagged rows. See [Stale rules](#stale-rules-yanf-tune) |
+| `yanf tune --task T-NNN` | List the rules whose `paths` match the task's files, for a reviewer's brief. Nothing written. See [A task's rules](#a-tasks-rules-yanf-tune---task) |
 | `yanf log [--limit N]` | Recent audit log entries |
 
 ## A lifecycle by hand
@@ -375,6 +376,48 @@ changes the exit code:
 Without `--json` the rows are printed as one table, flagged rows first, with
 `remove: git rm <file>` under each flagged row. With no rule file it prints
 `No rules in .claude/rules/.`
+
+## A task's rules (`yanf tune --task`)
+
+`yanf tune --task T-NNN [--json]` lists the rules whose `paths` match the
+task's files. It exists because Claude Code loads a path rule only when an
+agent reads or edits a matching file: a reviewer that reads a change through
+`git diff` and `git show` gets none ([rules-loading.md](rules-loading.md)).
+The verify skill puts this list in each reviewer's brief. A build agent edits
+the files, so its rules load without it.
+
+It reads the rule files, the task file and git, and writes nothing. Git does
+the matching, with the pathspecs described under
+[Stale rules](#stale-rules-yanf-tune):
+
+1. The task's files are the tracked files its `scope` globs list, plus the
+   files its branch changed against the base branch (committed changes) when
+   its worktree exists. Both are listed in the worktree when it exists, so a
+   file the branch added counts; otherwise in the project root.
+2. A rule is listed when its `paths` match at least one of those files that
+   is tracked there.
+3. Every rule with `paths` is listed when the task's scope is empty, when
+   step 1 gives no file (a task that only creates files and has committed
+   none), when this is not a git project, or when git can't list the task's
+   files. A rule with a pattern YANF couldn't hand to git in full, or that
+   git refuses, is listed too. The last three cases add a warning.
+
+Rules without `paths` are left out: Claude Code loads them in every session.
+The rule files are read from the project root, not from the worktree, so a
+rule the task's branch adds is not listed. A file the branch deleted matches
+no rule.
+
+`data` is `{task, rules, warnings}`; each entry of `rules` is `{file, paths}`,
+sorted by `file`. Without `--json`:
+
+```
+Project rules for T-098 (read each one before you start):
+- .claude/rules/docs-with-cli.md (paths: plugins/yanf/lib/yanf/cli.py, docs/cli.md)
+```
+
+and nothing when no rule applies. A ref that is not a task exits 1
+(`bad-type`). `--task` with `--days`, `--min-reports` or `--candidates` exits
+2 (`usage`).
 
 ## Trackers
 
