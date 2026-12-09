@@ -520,6 +520,41 @@ class GenerateTest(unittest.TestCase):
                 agentfile.parse(fm("name: a", line))
             self.assertEqual(cm.exception.code, "bad-base")
 
+    def test_a_disallowed_mcp_server_or_wildcard_covers_its_tools(self):
+        cases = {
+            "mcp__gh": (["mcp__gh__create_issue"], ["mcp__ghx__create_issue", "mcp__other__gh", "Read"]),
+            "mcp__gh__*": (["mcp__gh__create_issue"], ["mcp__ghx__create_issue", "mcp__gh", "Read"]),
+            "mcp__gh__create_issue": (["mcp__gh__create_issue"], ["mcp__gh__list_issues", "mcp__gh"]),
+            "mcp__*": (["mcp__gh__create_issue", "mcp__x"], ["Read", "mcp"]),
+            "*": (["Read", "mcp__gh__x"], []),
+            "Web*": (["WebFetch", "WebSearch", "Web"], ["Read", "MyWeb"]),
+            "mcp__*__delete_*(x)": (["mcp__gh__delete_repo"], ["mcp__gh__create_repo"]),
+            "Bash.": ([], ["Bashx", "Bash"]),
+        }
+        for entry, (refused, accepted) in cases.items():
+            for with_tools in (False, True):
+                lines = ["name: a", f"disallowedTools: Edit, {entry}"]
+                if with_tools:
+                    lines.append("tools: " + ", ".join(refused + accepted + ["Grep"]))
+                base = fm(*lines)
+                for name in refused:
+                    with self.subTest(entry=entry, refused=name, with_tools=with_tools):
+                        with self.assertRaises(ValueError):
+                            self.generate(base, tools=["Grep", name])
+                for name in accepted:
+                    with self.subTest(entry=entry, accepted=name, with_tools=with_tools):
+                        self.assertEqual(agentfile.parse(self.generate(base, tools=[name])).tools, [name])
+
+    def test_the_text_read_back_is_checked_too(self):
+        # With the first check out of the way, the generated text is still refused.
+        base = fm("name: a", "disallowedTools: mcp__gh")
+        for tools in (["mcp__gh__create_issue"], ["Read\ndisallowedTools: x"], ["true"]):
+            with self.subTest(tools=tools), mock.patch.object(agentfile, "_checked_values"):
+                with self.assertRaises(ValueError):
+                    self.generate(base, tools=tools)
+        with mock.patch.object(agentfile, "_checked_values"):
+            self.assertEqual(agentfile.parse(self.generate(base, tools=["Read"])).tools, ["Read"])
+
     def test_an_empty_tools_line_accepts_no_tool(self):
         # YAML reads `tools:` as null, which Claude Code may treat as every tool; parse says [].
         with self.assertRaises(ValueError):

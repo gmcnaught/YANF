@@ -365,9 +365,23 @@ def _sha(text):
 
 
 def _disallowed(tools, disallowed):
-    """The names in `tools` that `disallowed` lists, as a name (`Bash`) or with a pattern (`Bash(rm *)`)."""
-    refused = {entry.split("(", 1)[0].strip(" ") for entry in disallowed}
-    return [name for name in tools if name in refused]
+    """The names in `tools` that an entry of `disallowed` covers.
+
+    An entry covers its own name, with or without a pattern (`Bash`, `Bash(rm *)`); every name
+    its `*` matches (`mcp__gh__*`); and, for an MCP server (`mcp__gh`), every tool of that
+    server (`mcp__gh__create_issue`), as Claude Code's permission rules do.
+    """
+    entries = [entry.split("(", 1)[0].strip(" ") for entry in disallowed]
+
+    def covered(name):
+        for entry in entries:
+            if name == entry or (entry.startswith("mcp__") and name.startswith(entry + "__")):
+                return True
+            if "*" in entry and re.fullmatch(".*".join(re.escape(part) for part in entry.split("*")), name):
+                return True
+        return False
+
+    return [name for name in tools if covered(name)]
 
 
 def _checked_values(base, slot, ref, tools, model, effort, add_skills, charter, overlay_sha256):
