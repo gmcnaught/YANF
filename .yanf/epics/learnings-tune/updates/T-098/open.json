@@ -1,7 +1,0 @@
-{
-  "code": "host-error",
-  "message": "`gh stack submit --auto --open` exited 1: Checking stack state...\nPushing to origin...\n\u2717 failed to push: failed to run git: kex_exchange_identification: read: Operation timed out\nbanner exchange: Connection to 140.82.114.3 port 22: Operation timed out\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.. YANF created and edited no pull request and recorded nothing. Rerunning `yanf forge open T-098` is safe: the verified commit is already on origin, nothing new is pushed, and the run starts again at the stack check",
-  "at": "2026-12-09T13:56:09Z",
-  "branch": "yanf/learnings-tune/T-098",
-  "commit": "8bca25e5482bd5abc9e7b9001fda6994e9bace12fe439f7090d8cae8a288cfb6"
-}

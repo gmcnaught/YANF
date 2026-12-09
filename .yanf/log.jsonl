@@ -1243,3 +1243,15 @@
 {"ts": "2026-12-09T13:59:13Z", "actor": "Grant McNaught", "event": "review", "ref": "T-109", "result": "PASS"}
 {"ts": "2026-12-09T13:59:43Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-109", "pr": "https://github.com/gmcnaught/YANF/pull/175", "created": true}
 {"ts": "2026-12-09T13:59:44Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-109", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-09T14:16:04Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-076", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-09T14:16:05Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-090", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-09T14:16:07Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-116", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-09T14:16:08Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-100", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-09T14:16:09Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-101", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-09T14:26:45Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-108", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-09T14:26:47Z", "actor": "Grant McNaught", "event": "restack", "ref": "T-109", "parent": "T-108", "onto": "main", "result": "conflict", "files": ["plugins/yanf/lib/yanf/report.py"]}
+{"ts": "2026-12-09T14:26:54Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-109", "frm": "in-pr", "to": "in-progress", "why": "restack-conflict: merge origin/main (T-090's report.py) into the branch and resolve"}
+{"ts": "2026-12-09T14:27:15Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-098", "pr": "https://github.com/gmcnaught/YANF/pull/177", "created": true}
+{"ts": "2026-12-09T14:27:16Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-098", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-09T14:27:16Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-077", "frm": "in-verify", "to": "in-progress", "why": "base merged; merge origin/main and resolve components.py"}
+{"ts": "2026-12-09T14:27:16Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-094", "frm": "in-verify", "to": "in-progress", "why": "base merged; merge origin/main and resolve docs/cli.md"}
