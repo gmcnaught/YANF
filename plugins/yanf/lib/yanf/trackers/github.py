@@ -46,7 +46,7 @@ from urllib.parse import quote
 
 from .. import hostcli
 from .. import risk as risk_mod
-from ..errors import YanfFail
+from ..errors import YanfError, YanfFail
 from ..schemas import RISK_LEVELS
 from . import common
 
@@ -157,6 +157,16 @@ def _reason(r):
 def _raw_reason(r):
     """`_reason` for a `_gh_raw` call: the (redacted) stderr or the exit code, never stdout."""
     return (r.stderr.strip() or f"exit {r.code}")[:500]
+
+
+def _toml_type(value):
+    """What kind of TOML value this is, for an error that must not show the value itself."""
+    if isinstance(value, bool):
+        return "true or false"
+    if isinstance(value, int):
+        return "zero or a negative number"
+    names = {str: "a string", float: "a float", list: "an array", dict: "a table"}
+    return names.get(type(value), "a value of another type")
 
 
 def ignored_warnings(count):
@@ -587,22 +597,35 @@ class GitHubTracker:
         return f"repos/{remote.owner}/{remote.name}", host
 
     def _account_id(self, remote):
-        """The id of the account `gh` is authenticated as on the remote's host: one
-        `gh api user` call. A marker comment is ours only when its author has this id (a
-        login changes on a rename; the id doesn't).
+        """The id of the account that posts. A marker comment is ours only when its author
+        has this id (a login changes on a rename; the id doesn't).
 
-        `auth`, `unreachable` and `rate-limited` come from `hostcli`. Any other failure, or
-        a reply without an integer `id`, is `gh-failed`: a GitHub App installation token
-        (Actions' `GITHUB_TOKEN`) gets a 403 here and isn't supported. Callers run this
-        before any write, so a failure posts and creates nothing.
+        With `[tracker] account_id` set, that is the id and `gh` is not called. It is for a
+        token that can't read its own account: a GitHub App installation token (Actions'
+        `GITHUB_TOKEN`, which posts as `github-actions[bot]`) gets a 403 from `gh api user`.
+        A value that isn't a positive integer is YanfError `config` (exit 2), raised before
+        any `gh` call; the message names the setting and its type, never the value.
+
+        Unset, it is the account `gh` is authenticated as on the remote's host: one
+        `gh api user` call. `auth`, `unreachable` and `rate-limited` come from `hostcli`. Any
+        other failure, or a reply without an integer `id`, is `gh-failed`.
+
+        Callers run this before any write, so a failure posts and creates nothing.
         """
+        if "account_id" in self.settings:
+            configured = self.settings["account_id"]
+            if type(configured) is not int or configured < 1:  # a bool is an int in Python
+                raise YanfError("[tracker] account_id in yanf.toml must be a positive integer (the GitHub user id "
+                                f"of the account that posts), not {_toml_type(configured)}; nothing was posted",
+                                code="config")
+            return configured
         _, host = self._api(remote)
         r = self._gh_raw("api", "user", *host)
         if not r.ok:
             raise YanfFail("gh couldn't read the account it is authenticated as, so nothing was posted (yanf "
                            "edits only that account's own comments; a GitHub App installation token, such as "
-                           f"Actions' GITHUB_TOKEN, can't read it and isn't supported): {_raw_reason(r)}",
-                           code="gh-failed")
+                           "Actions' GITHUB_TOKEN, can't read it: set [tracker] account_id in yanf.toml to the "
+                           f"id of the account that posts): {_raw_reason(r)}", code="gh-failed")
         try:
             data = json.loads(r.stdout or "null")
         except ValueError:
