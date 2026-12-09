@@ -38,6 +38,13 @@
 - Open: `risk.impact_rules` (`risk.py`, not to be changed in this epic) still
   calls `.get` on each rule, so a rule that isn't a table raises there for
   commands that compute a floor. `yanf components` now reports it.
+- Observed: `yanf check --task T-077` at `777189f` ran three times: PASS
+  (95.9s, before the commits), FAIL (138.3s, over the 120s budget), PASS
+  (90.6s). The one failure was
+  `test_hostcli.NewFormatRedactionTest.test_long_adversarial_text_is_redacted_quickly`
+  (2.11s against its 2s limit) in a run that took 135s for the tests instead
+  of about 90s. That test doesn't touch the files changed here. Inferred, not
+  verified: the machine was loaded during that run.
 - Open: `Config.roles` and `Config.stage` still raise if `[roles]` or
   `[stage]` is not a table. `extensions` is only safe against what `extend`
   holds, as the task asks.
