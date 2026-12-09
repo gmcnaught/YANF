@@ -3,5 +3,5 @@
 # new status, so this also means it passed `yanf validate`'s content rules.
 type: regex
 target: { source: file, path: .yanf/prds/slugify.md }
-pattern: '^---\n(?:[a-z_]+:[^\n]*\n)*status: in-review\n'
+pattern: '^-{3}\n(?:[a-z_]+:[^\n]*\n)*status: in-review\n'
 ---

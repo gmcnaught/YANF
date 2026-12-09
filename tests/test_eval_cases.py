@@ -251,6 +251,15 @@ class GraderTest(unittest.TestCase):
                 else:
                     self.assertEqual((grader.get("min"), grader.get("max")), (None, None))
 
+    def test_no_grader_holds_three_hyphens_inside_its_frontmatter(self):
+        # `claude plugin eval` ends a grader's frontmatter at the first `---` after the opening
+        # line, wherever it is on a line (observed: a pattern starting `^---` failed to load with
+        # "Unexpected EOF"). The engine's parser, used above, only ends it at a line that is `---`.
+        for path in GRADERS.glob("*.md"):
+            text = path.read_text()
+            self.assertTrue(text.startswith("---\n") and text.endswith("\n---\n"), path.name)
+            self.assertNotIn("---", text[4:-4], path.name)
+
     def test_no_grader_names_a_profile_or_a_branch(self):
         for path in GRADERS.glob("*.md"):
             self.assertNotRegex(path.read_text(), r"(?i)profile|branch", path.name)
