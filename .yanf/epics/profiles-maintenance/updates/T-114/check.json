@@ -1,8 +1,8 @@
 {
   "suite": "default",
-  "ran_at": "2026-12-09T17:46:34Z",
+  "ran_at": "2026-12-09T17:51:32Z",
   "ok": true,
-  "total_seconds": 88.73,
+  "total_seconds": 85.59,
   "budget_seconds": 120,
   "over_budget": false,
   "checks": [
@@ -18,25 +18,25 @@
       "command": "python3 plugins/yanf/bin/yanf components",
       "ok": true,
       "exit_code": 0,
-      "seconds": 0.08
+      "seconds": 0.07
     },
     {
       "name": "test",
       "command": "python3 tests/parallel.py",
       "ok": true,
       "exit_code": 0,
-      "seconds": 86.96
+      "seconds": 84.06
     },
     {
       "name": "hygiene",
       "command": "if command -v pre-commit >/dev/null; then pre-commit run --all-files; elif command -v uvx >/dev/null; then uvx pre-commit@4.7.0 run --all-files; else echo 'error: pre-commit is not installed. Fix: pipx install pre-commit, or uv tool install pre-commit, then run yanf check again.'; exit 1; fi",
       "ok": true,
       "exit_code": 0,
-      "seconds": 1.34
+      "seconds": 1.11
     }
   ],
   "cwd": "/Users/gmcnaught/projects/YANF/.yanf/worktrees/T-114",
-  "head": "0b0e5cc52ceba67f14a206f44a4662b7ec583dc7eea7f4a82e2e26c3fcd65985",
+  "head": "69d8391c8a1952dbee135ac4b375a175d06f26242e364fb95fd756297a951792",
   "branch": "yanf/profiles-maintenance/T-114",
   "clean": true
 }
