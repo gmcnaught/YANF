@@ -17,6 +17,12 @@ DEFAULT_MATRIX = {
     "low": ["low", "low", "medium"],
 }
 
+# [[extend]]: the keys an entry may have, the most entries, and the prefix of the one
+# kind of `when` condition.
+EXTEND_KEYS = ("after", "role", "when")
+EXTEND_MAX = 20
+WHEN_PATHS = "paths:"
+
 # Credentials never come from yanf.toml (gh/glab auth or the MCP connector hold
 # them). Keys named like one are dropped from the tracker settings unread.
 CREDENTIAL_KEY = re.compile(r"token|passw(or)?d|secret|api[-_]?key|credential|private[-_]?key", re.I)
@@ -171,6 +177,101 @@ class Config:
         b = self.stage("build")
         out = [b["role"]] if b.get("role") else []
         return out + [r for r in b.get("roles", []) if r not in out]
+
+    def builds(self, slot):
+        """True when `slot` is a builder slot, or is bound to the same agent as one.
+
+        Such a slot can't review: the author never verifies its own work. False for a
+        value that isn't a string.
+        """
+        if not isinstance(slot, str):
+            return False
+        builders = [b for b in self.builder_slots if isinstance(b, str)]
+        if slot in builders:
+            return True
+        roles = self.roles
+        agent = roles.get(slot)
+        return agent is not None and any(roles.get(b) == agent for b in builders)
+
+    @property
+    def extensions(self):
+        """The top-level [[extend]] entries in file order: {n, after, role, when, problem}.
+
+        `n` counts from 1. `when` is a list of globs, empty for "always". `problem` is None
+        for a valid entry, else what is wrong with it. `after` is the stage name, or None
+        when it names no usable stage. Never raises, whatever `extend` holds: a value that
+        isn't an array of tables is one entry with a problem.
+        """
+        raw = self.raw.get("extend")
+        if raw is None:
+            return []
+        if not isinstance(raw, list):
+            return [{"n": 1, "after": None, "role": None, "when": [],
+                     "problem": "`extend` must be an array of tables: write each entry under [[extend]]"}]
+        over = (f"{len(raw)} [[extend]] entries; at most {EXTEND_MAX} are allowed"
+                if len(raw) > EXTEND_MAX else None)
+        out = []
+        for n, item in enumerate(raw, 1):
+            entry = self._extension(item)
+            problems = ([over] if over else []) + entry.pop("problems")
+            out.append({"n": n, **entry, "problem": "; ".join(problems) or None})
+        return out
+
+    def _extension(self, item):
+        """One [[extend]] entry: {after, role, when, problems}. Types are checked before lookups."""
+        if not isinstance(item, dict):
+            return {"after": None, "role": None, "when": [], "problems": ["an entry must be a table ([[extend]])"]}
+        problems = []
+        unknown = sorted(str(k) for k in item if k not in EXTEND_KEYS)
+        if unknown:
+            problems.append(f"unknown key {', '.join(unknown)} (an entry has `after`, `role` and `when`)")
+
+        role = item.get("role")
+        if "role" not in item:
+            problems.append("`role` is missing")
+        elif not isinstance(role, str) or not role:
+            problems.append("`role` must be the name of a slot in [roles]")
+            role = None
+        elif role not in self.roles:
+            problems.append(f"role slot '{role}' isn't bound in [roles]")
+        elif self.builds(role):
+            problems.append(f"role slot '{role}' builds tasks, or is bound to the same agent as a slot that does; "
+                            "the author never verifies its own work")
+
+        after = item.get("after")
+        if "after" not in item:
+            problems.append("`after` is missing")
+        elif not isinstance(after, str) or not after:
+            problems.append("`after` must be the name of a stage")
+            after = None
+        else:
+            # The base tables, not self.stages: an entry applies under every profile.
+            lifecycle, stage = self.raw.get("lifecycle"), self.raw.get("stage")
+            stages = lifecycle.get("stages") if isinstance(lifecycle, dict) else None
+            table = stage.get(after) if isinstance(stage, dict) else None
+            steps = table.get("steps") if isinstance(table, dict) else None
+            if not isinstance(stages, list) or after not in stages:
+                problems.append(f"`after` names '{after}', which isn't a stage in [lifecycle].stages")
+                after = None
+            elif not isinstance(steps, list) or not steps:
+                problems.append(f"`after` names '{after}', but [stage.{after}] has no `steps` to add to")
+                after = None
+
+        when = []
+        if "when" in item:
+            given = item["when"]
+            conditions = [given] if isinstance(given, str) else given
+            if not isinstance(conditions, list) or not conditions:
+                problems.append("`when` must be \"paths:<glob>\" or a list of such strings")
+            else:
+                for c in conditions:
+                    glob = c.removeprefix(WHEN_PATHS).strip() if isinstance(c, str) else ""
+                    if not isinstance(c, str) or not c.startswith(WHEN_PATHS) or not glob:
+                        problems.append(f"`when` has {c!r}; each condition is \"paths:<glob>\"")
+                        when = []
+                        break
+                    when.append(glob)
+        return {"after": after, "role": role, "when": when, "problems": problems}
 
     @property
     def feedback(self):
