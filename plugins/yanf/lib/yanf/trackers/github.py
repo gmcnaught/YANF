@@ -39,14 +39,16 @@ none. That issue is not a YANF artifact: it carries no `yanf-ref` label, so
 `sync` never reads or changes it.
 """
 
+import hmac
 import json
+import os
 import re
 from typing import NamedTuple
 from urllib.parse import quote
 
 from .. import hostcli
 from .. import risk as risk_mod
-from ..errors import YanfFail
+from ..errors import YanfError, YanfFail
 from ..schemas import RISK_LEVELS
 from . import common
 
@@ -159,6 +161,73 @@ def _raw_reason(r):
     return (r.stderr.strip() or f"exit {r.code}")[:500]
 
 
+def _toml_type(value):
+    """What kind of TOML value this is, for an error that must not show the value itself."""
+    if isinstance(value, bool):
+        return "true or false"
+    if isinstance(value, int):
+        return "zero or a negative number"
+    names = {str: "a string", float: "a float", list: "an array", dict: "a table"}
+    return names.get(type(value), "a value of another type")
+
+
+# The user id of `github-actions[bot]` on github.com, the account Actions' GITHUB_TOKEN posts
+# as. Source: `gh api users/github-actions%5Bbot%5D` (GET https://api.github.com/users/github-actions%5Bbot%5D),
+# read 2026-12-09: `{"id": 41898282, "login": "github-actions[bot]", "type": "Bot"}`. An id
+# doesn't change. It is github.com's: a GitHub Enterprise Server host numbers its own accounts.
+GITHUB_ACTIONS_BOT_ID = 41898282
+# What the API answers a GitHub App installation token that asks for `/user` (with HTTP 403).
+INSTALLATION_REFUSAL = "Resource not accessible by integration"
+
+
+def _installation_token_refusal(r):
+    """True when a failed `gh api user` (a `_gh_raw` reply) failed the way it does for a
+    GitHub App installation token: HTTP 403 with GitHub's message for one. Compared only."""
+    text = f"{r.stderr}\n{r.stdout}"
+    return "HTTP 403" in text and INSTALLATION_REFUSAL in text
+
+
+def _gh_uses_the_workflow_token():
+    """True when this is a GitHub Actions run and the token `gh` will use on github.com is
+    the workflow's own `GITHUB_TOKEN`, the one that posts as `github-actions[bot]`.
+
+    Every GitHub App's installation token gets the same 403 from `/user`, so the refusal
+    alone doesn't say whose token it is. `gh` takes its token for github.com from `GH_TOKEN`,
+    then `GITHUB_TOKEN` (an empty one counts as unset), then its stored credentials. So:
+    `GITHUB_ACTIONS` must be `true`, `GITHUB_TOKEN` must be set, and the first of the two
+    that is set must equal it. A token from gh's stored credentials is not the workflow's.
+
+    The values are compared here (`hmac.compare_digest`) and go nowhere else: never into a
+    result, an error, the log or stderr.
+    """
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return False
+    workflow = os.environ.get("GITHUB_TOKEN") or ""
+    used = os.environ.get("GH_TOKEN") or workflow
+    return bool(workflow) and hmac.compare_digest(used.encode(), workflow.encode())
+
+
+def _reply_author(r):
+    """The `user.id` in the reply to adding a comment (an int), or None when it carries none."""
+    try:
+        user = json.loads(r.stdout or "null").get("user")
+    except (ValueError, AttributeError):
+        return None
+    author = user.get("id") if isinstance(user, dict) else None
+    return author if type(author) is int else None  # a bool is an int in Python
+
+
+def posted_as_warnings(account_id, author):
+    """The `warnings` line when a comment yanf just added came back with an author other
+    than `account_id` (`author` is `_reply_author`'s; None, no author in the reply or an
+    edit, warns of nothing)."""
+    if author is None or author == account_id:
+        return []
+    return [f"the comment was written as account {author}, not {account_id}, the account yanf takes as its own: "
+            "a later run won't find this comment and will add another (check [tracker] account_id in yanf.toml "
+            "and the token gh uses)"]
+
+
 def ignored_warnings(count):
     """The `warnings` lines for `count` marker comments written by other accounts: the count
     only, never their text or authors."""
@@ -186,7 +255,8 @@ class GitHubTracker:
 
         Only `_comments` and `_account_id` call this. What they read from stdout is compared,
         never shown: nothing from it goes into a result, an error, the log or stderr, except
-        a comment's id (an int) and its URL (through `hostcli.redact`). Error text is built
+        a comment's id (an int), its URL (through `hostcli.redact`) and the account's id (an
+        int, in the error for an `account_id` that doesn't match it). Error text is built
         with `_raw_reason`, from the redacted stderr.
         """
         return hostcli.run_for_parse(["gh", *args], cwd=self.repo.root)
@@ -563,12 +633,14 @@ class GitHubTracker:
         number = self._issue_number(art)  # before any call: `not-synced` runs nothing
         remote = self.remote()
         if key is None:
-            action, url, ignored = "created", self._add_comment(remote, number, body_md), 0
+            action, (url, _), warnings = "created", self._add_comment(remote, number, body_md), []
         else:
             account = self._account_id(remote)
-            action, url, ignored = self._upsert_marked(remote, number, NOTE_MARKER.format(key=key), body_md, account)
+            action, url, ignored, author = self._upsert_marked(remote, number, NOTE_MARKER.format(key=key), body_md,
+                                                               account)
+            warnings = ignored_warnings(ignored) + posted_as_warnings(account, author)
         return {"ref": art.ref, "tracker": self.name, "tracker_ref": str(number), "action": action, "url": url,
-                "warnings": ignored_warnings(ignored)}
+                "warnings": warnings}
 
     def _issue_number(self, art):
         key = art.meta.get("tracker_ref")
@@ -587,22 +659,67 @@ class GitHubTracker:
         return f"repos/{remote.owner}/{remote.name}", host
 
     def _account_id(self, remote):
-        """The id of the account `gh` is authenticated as on the remote's host: one
-        `gh api user` call. A marker comment is ours only when its author has this id (a
-        login changes on a rename; the id doesn't).
+        """The id of the account that posts. A marker comment is ours only when its author
+        has this id (a login changes on a rename; the id doesn't).
 
-        `auth`, `unreachable` and `rate-limited` come from `hostcli`. Any other failure, or
-        a reply without an integer `id`, is `gh-failed`: a GitHub App installation token
-        (Actions' `GITHUB_TOKEN`) gets a 403 here and isn't supported. Callers run this
-        before any write, so a failure posts and creates nothing.
+        It is the account `gh` is authenticated as on the remote's host: one `gh api user`
+        call, made whether or not `[tracker] account_id` is set. `auth`, `unreachable` and
+        `rate-limited` come from `hostcli`. Any other failure, or a reply without an integer
+        `id`, is `gh-failed`.
+
+        `[tracker] account_id` never widens whose comments are edited past what the token's
+        own account allows (a repository admin's token may edit anyone's comment, so the
+        setting alone can't be trusted):
+        - A value that isn't a positive integer is YanfError `config` (exit 2), raised before
+          any `gh` call; the message names the setting and its type, never the value.
+        - When the call succeeds (a person's token), a set `account_id` must equal the id it
+          returned. A mismatch is YanfError `config` naming both ids; the configured value is
+          never used in its place.
+        - When the call fails the way it does for a GitHub App installation token (Actions'
+          `GITHUB_TOKEN`: `_installation_token_refusal`), `account_id` is taken on trust only
+          if it is `GITHUB_ACTIONS_BOT_ID`, the host is github.com, and the token is the
+          workflow's own (`_gh_uses_the_workflow_token`: any App's token fails the same way).
+          Anything else is YanfError `config`.
+        - When the call fails any other way, `gh-failed`, set or not.
+        After adding a comment the callers compare the reply's author with this id
+        (`posted_as_warnings`).
+
+        Callers run this before any write, so a failure posts and creates nothing.
         """
+        configured = None
+        if "account_id" in self.settings:
+            configured = self.settings["account_id"]
+            if type(configured) is not int or configured < 1:  # a bool is an int in Python
+                raise YanfError("[tracker] account_id in yanf.toml must be a positive integer (the GitHub user id "
+                                f"of the account that posts), not {_toml_type(configured)}; nothing was posted",
+                                code="config")
         _, host = self._api(remote)
         r = self._gh_raw("api", "user", *host)
         if not r.ok:
-            raise YanfFail("gh couldn't read the account it is authenticated as, so nothing was posted (yanf "
-                           "edits only that account's own comments; a GitHub App installation token, such as "
-                           f"Actions' GITHUB_TOKEN, can't read it and isn't supported): {_raw_reason(r)}",
-                           code="gh-failed")
+            if configured is None:
+                raise YanfFail("gh couldn't read the account it is authenticated as, so nothing was posted (yanf "
+                               "edits only that account's own comments; a GitHub App installation token, such as "
+                               "Actions' GITHUB_TOKEN, can't read it: for that token set [tracker] account_id in "
+                               f"yanf.toml to {GITHUB_ACTIONS_BOT_ID}, the id of github-actions[bot]): "
+                               f"{_raw_reason(r)}", code="gh-failed")
+            if not _installation_token_refusal(r):
+                raise YanfFail("gh couldn't read the account it is authenticated as, so [tracker] account_id "
+                               f"couldn't be checked against it and nothing was posted: {_raw_reason(r)}",
+                               code="gh-failed")
+            if remote.host != "github.com" or configured != GITHUB_ACTIONS_BOT_ID:
+                raise YanfError(f"[tracker] account_id in yanf.toml is {configured}, and gh's token is an "
+                                "installation token, which can't read its own account. yanf takes account_id on "
+                                f"trust only when it is {GITHUB_ACTIONS_BOT_ID}, the id of github-actions[bot] on "
+                                "github.com (the account Actions' GITHUB_TOKEN posts as); nothing was posted",
+                                code="config")
+            if not _gh_uses_the_workflow_token():
+                raise YanfError(f"[tracker] account_id in yanf.toml is {GITHUB_ACTIONS_BOT_ID}, the id of "
+                                "github-actions[bot], and gh's token is an installation token, but not the "
+                                "workflow's own: yanf takes that id on trust only in a GitHub Actions run "
+                                "(GITHUB_ACTIONS is true) where the token gh uses (GH_TOKEN, then GITHUB_TOKEN) "
+                                "is the workflow's GITHUB_TOKEN. Another GitHub App's token posts as another "
+                                "account; nothing was posted", code="config")
+            return configured
         try:
             data = json.loads(r.stdout or "null")
         except ValueError:
@@ -611,6 +728,11 @@ class GitHubTracker:
         if type(account) is not int:  # a bool is an int in Python
             raise YanfFail("gh didn't return the id of the account it is authenticated as, so nothing was posted",
                            code="gh-failed")
+        if configured is not None and configured != account:
+            raise YanfError(f"[tracker] account_id in yanf.toml is {configured}, but gh is authenticated as account "
+                            f"{account}; yanf edits only the comments of the account whose token it holds, so "
+                            "nothing was posted (remove account_id, or run with that account's token)",
+                            code="config")
         return account
 
     def _missing_issue(self, r, remote, number):
@@ -657,7 +779,8 @@ class GitHubTracker:
         return url if isinstance(url, str) and url else None
 
     def _add_comment(self, remote, number, text):
-        """Add a comment; return its URL (None if gh's reply didn't carry one).
+        """Add a comment; return `(its URL, its author's id)`, each None if gh's reply
+        didn't carry it.
 
         The text goes as `-f` (raw): `-F` would read a file when it starts with `@`.
         """
@@ -666,10 +789,13 @@ class GitHubTracker:
         if not r.ok:
             self._missing_issue(r, remote, number)
             raise YanfFail(f"gh couldn't comment on issue #{number}: {_reason(r)}", code="gh-failed")
-        return self._comment_url(r)
+        return self._comment_url(r), _reply_author(r)
 
     def _upsert_marked(self, remote, number, marker, body, account_id):
-        """Keep one comment per marker on issue `number`: `(action, url, ignored)`.
+        """Keep one comment per marker on issue `number`: `(action, url, ignored, author)`,
+        `author` being the `user.id` in a create's reply (None if it carried none, and None
+        for an edit: GitHub's reply to an edit names the comment's first author, whoever
+        edited it, so it says nothing about the account that wrote).
 
         The comment is `marker`, a newline, then `body`. A comment is ours when its first
         line (stripped) is the marker and its author's `user.id` is the int `account_id`
@@ -697,13 +823,14 @@ class GitHubTracker:
             elif ours is None and type(c.get("id")) is int:
                 ours = c
         if ours is None:
-            return "created", self._add_comment(remote, number, text), ignored
+            url, author = self._add_comment(remote, number, text)
+            return "created", url, ignored, author
         r = self._gh("api", f"{api}/issues/comments/{ours['id']}", *host, "--method", "PATCH", "-f", f"body={text}")
         if not r.ok:
             raise YanfFail(f"gh couldn't edit the comment on issue #{number}: {_reason(r)}", code="gh-failed")
         listed = ours.get("html_url")
         listed = hostcli.redact(listed) if isinstance(listed, str) and listed else None
-        return "updated", self._comment_url(r) or listed, ignored
+        return "updated", self._comment_url(r) or listed, ignored, None
 
     # -- the digest issue ----------------------------------------------------------------
 
@@ -731,8 +858,9 @@ class GitHubTracker:
                 others = ", ".join(f"#{n}" for n in numbers[1:])
                 warnings.append(f"{len(numbers)} open issues are labelled `{DIGEST_LABEL}`; using #{number}, the "
                                 f"lowest (close or unlabel {others})")
-        action, url, ignored = self._upsert_marked(remote, number, DIGEST_MARKER.format(date=date), body_md, account)
-        warnings += ignored_warnings(ignored)
+        action, url, ignored, author = self._upsert_marked(remote, number, DIGEST_MARKER.format(date=date), body_md,
+                                                           account)
+        warnings += ignored_warnings(ignored) + posted_as_warnings(account, author)
         return {"tracker": self.name, "date": date, "action": action, "issue": number, "url": url,
                 "issue_created": created, "warnings": warnings}
 
