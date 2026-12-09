@@ -1210,3 +1210,6 @@
 {"ts": "2026-12-09T13:11:09Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-116", "frm": "in-verify", "to": "in-pr", "why": null}
 {"ts": "2026-12-09T13:11:28Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-077", "frm": "in-progress", "to": "in-verify", "why": null}
 {"ts": "2026-12-09T13:12:50Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-100", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-09T13:14:19Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-108", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-09T13:14:19Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/pm-schedule", "frm": "open", "to": "in-progress", "why": "rollup from T-108"}
+{"ts": "2026-12-09T13:14:19Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-094", "frm": "open", "to": "in-progress", "why": null}

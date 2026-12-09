@@ -2,9 +2,9 @@
 name: pm-schedule
 title: "PM loop on a schedule: enforced command allowlist and an unattended daily digest"
 prd: pm-schedule
-status: open
+status: in-progress
 created: 2026-12-08T20:33:11Z
-updated: 2026-12-09T04:51:34Z
+updated: 2026-12-09T13:14:19Z
 tracker_ref: "79"
 ---
 
