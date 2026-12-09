@@ -15,8 +15,8 @@ from pathlib import Path
 from .errors import YanfFail
 
 
-def _git(cwd, *args, check=True):
-    p = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=120)
+def _git(cwd, *args, check=True, text=True):
+    p = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=text, timeout=120)
     if check and p.returncode != 0:
         raise YanfFail(f"git {' '.join(args)} failed: {(p.stderr or p.stdout).strip()}", code="git")
     return p
@@ -126,6 +126,34 @@ def branch_tip(root, branch):
     if not _SHA.fullmatch(sha):
         raise YanfFail(f"git rev-parse {ref} gave {sha!r}, not a commit sha", code="git")
     return sha
+
+
+def branch_files(config, task, base):
+    """The files the task's branch changed since it left `base`, read from the control checkout.
+
+    A list of paths, empty when nothing changed; a rename lists both paths. None only
+    when the task has no branch or the branch doesn't exist (branch_tip's `no-branch`).
+    Raises YanfFail `git` for anything else: a base that isn't a plain branch name or
+    doesn't exist, or git failing, missing or timing out.
+    """
+    try:
+        sha = branch_tip(config.root, task.meta.get("branch"))
+    except YanfFail as e:
+        if e.code == "no-branch":
+            return None
+        raise
+    if not valid_branch_name(base):
+        raise YanfFail(f"{base!r} is not a valid base branch name", code="git")
+    spec = f"{base}...{sha}"
+    try:
+        # Bytes, not text: a file name need not be valid UTF-8.
+        p = _git(config.root, "diff", "--name-only", "-z", "--no-renames", spec, "--", check=False, text=False)
+    except _GIT_UNAVAILABLE as e:
+        raise YanfFail(f"git diff {spec} failed: {e}", code="git") from e
+    if p.returncode != 0:
+        err = (p.stderr or p.stdout or b"").decode("utf-8", "replace").strip()
+        raise YanfFail(f"git diff {spec} failed: {err}", code="git")
+    return [name.decode("utf-8", "surrogateescape") for name in (p.stdout or b"").split(b"\0") if name]
 
 
 def is_clean_strict(path):
