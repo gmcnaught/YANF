@@ -18,8 +18,9 @@ The verify schema's optional list `steps` names the review steps a PASS declares
 
 RISK_LEVELS = ["low", "medium", "high"]
 
-# Status values that can only be entered through `yanf gate approve`.
-GATED = {"prd": {"approved"}}
+# Status values `yanf advance` refuses: a person sets them, through `yanf gate approve` for
+# a PRD. Every status a proposal can move to is here, so `yanf advance` never changes one.
+GATED = {"prd": {"approved"}, "proposal": {"accepted", "rejected"}}
 
 SCHEMAS = {
     "intake": {
@@ -117,6 +118,27 @@ SCHEMAS = {
         "sections": ["Summary", "Findings"],
         "review_sections": [],
     },
+    # A change an agent proposes and a person decides (prd/pm-proposals R1). Both decisions
+    # are final and both are in GATED. `validate` has the rules a table can't say: the id's
+    # form, at least one target, a Rationale with content, `decided_by` once decided.
+    "proposal": {
+        "prefix": "P",
+        "required": ["id", "title", "kind", "status", "targets", "key", "created", "updated"],
+        "enums": {
+            # A plain list: a new kind is one entry here.
+            "kind": ["reprioritize", "split", "close", "scope", "revert"],
+            "status": ["open", "accepted", "rejected"],
+            "close_to": ["discarded", "rejected", "duplicate"],
+        },
+        "lists": ["targets", "applied"],
+        "transitions": {
+            "open": ["accepted", "rejected"],
+            "accepted": [],
+            "rejected": [],
+        },
+        "sections": ["Rationale", "Evidence"],
+        "review_sections": [],
+    },
 }
 
 # Task statuses that satisfy a dependency. "in-pr" counts so dependent work can
@@ -195,6 +217,17 @@ TEMPLATES = {
 
 ## Findings
 {findings}
+""",
+    "proposal": """
+# {title}
+
+## Rationale
+
+{rationale}
+
+## Evidence
+
+{evidence}
 """,
 }
 

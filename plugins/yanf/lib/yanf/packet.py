@@ -5,7 +5,7 @@ with a short packet: what's being decided, the evidence, and where to look.
 Packets are built from artifacts only; no model is involved.
 
   PRD in review           → PRD approval packet
-  high-risk task, open    → plan approval packet
+  task awaiting plan approval, open or in verify → plan approval packet
   task verified / in-pr   → pull request body (with the reviewer's guide)
 """
 
@@ -22,12 +22,13 @@ def build(repo, ref):
     if art.type == "prd":
         return "prd-approval", _prd(repo, art)
     if art.type == "task":
+        # A task that awaits plan approval (risk.awaits_approval) gets the plan packet, in `open`
+        # and in `in-verify`, also when a PASS report exists: that approval comes first.
+        if art.status in ("open", "in-verify") and risk_mod.awaits_approval(repo.config, art):
+            return "plan-approval", _plan(repo, art)
         report = repo.verify_for(art.ref)
         if art.status in ("in-verify", "in-pr", "done") and report is not None and report.meta.get("result") == "PASS":
             return "pull-request", pr_body(repo, art)
-        if (risk_mod.task_tier(repo.config, art) == "high" and art.status == "open"
-                and not art.meta.get("plan_approved_by")):
-            return "plan-approval", _plan(repo, art)
         raise YanfFail(f"{art.ref} has nothing to decide yet (status '{art.status}')", code="no-packet", ref=art.ref)
     raise YanfFail(f"no packet for {art.type} artifacts", code="no-packet", ref=art.ref)
 
@@ -77,6 +78,19 @@ def _prd(repo, prd):
     return "\n".join(lines) + "\n"
 
 
+def _plan_decision(repo, task):
+    """What the person decides: fits the reason (high risk, or above what maintenance takes without
+    asking) and the moment (not built yet, or built and waiting to be opened)."""
+    subject = risk_mod.approval_subject(repo.config, task)
+    note = risk_mod.unlogged_approval(repo.config, task)
+    if task.status == "in-verify":
+        return (f"This task is now {subject}. It is built; it needs your approval before its pull request "
+                f"is opened.{note}")
+    if subject == "high risk":
+        return f"High-risk work needs your approval of the plan before anything is built.{note}"
+    return f"This task is {subject}. It needs your approval of the plan before anything is built.{note}"
+
+
 def _plan(repo, task):
     epic = repo.find(f"epic/{task.meta.get('epic')}")
     m = task.meta
@@ -88,9 +102,9 @@ def _plan(repo, task):
         f"Why: {m.get('risk_why') or '_(no rationale recorded)_'}",
         "",
         "## Decide",
-        "High-risk work needs your approval of the plan before anything is built.",
+        _plan_decision(repo, task),
         "",
-        "## What will be built",
+        "## What was built" if task.status == "in-verify" else "## What will be built",
         _section(task, "Description"),
         "",
         "## Acceptance criteria",

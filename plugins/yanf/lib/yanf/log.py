@@ -25,6 +25,30 @@ def read(config, limit=None):
     return entries[-limit:] if limit else entries
 
 
+def last_approval(config, ref):
+    """The last `gate-approve` event recorded for `ref`, or None.
+
+    Skips every line that isn't such an event: one that isn't JSON, isn't an object, or can't
+    be read. A missing or unreadable log has no event.
+    """
+    path = config.state_dir / "log.jsonl"
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    found = None
+    for ln in text.splitlines():
+        if "gate-approve" not in ln:  # most lines are other events: don't parse them
+            continue
+        try:
+            entry = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and entry.get("event") == "gate-approve" and entry.get("ref") == ref:
+            found = entry
+    return found
+
+
 def read_tolerant(config):
     """Like read, but skips lines that aren't a JSON object. Returns (entries, lines skipped)."""
     path = config.state_dir / "log.jsonl"

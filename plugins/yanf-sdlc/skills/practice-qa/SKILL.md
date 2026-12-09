@@ -28,7 +28,17 @@ Then the failure behavior from the PRD: is each failure case exercised?
 
 ## Report
 
-Return findings in the review format (`[severity] where — what`). Don't record
-a verdict; the reviewer step records one, using your findings. An unproven
-criterion with no unit test either is **[medium]**. A contradicted one is
-**[high]**.
+Return findings in the review format, one line each:
+
+```
+[<severity>] [<category>] <path>[:<line>] — <what>
+[<severity>] [<category>] <what>
+```
+
+The severities, the categories and the path rule are in
+`yanf-sdlc:practice-review`. Don't record a verdict; the reviewer step records
+one, using your findings.
+
+A criterion that is not proven or contradicted is category `criteria`:
+- not proven, with no unit test either: `[medium] [criteria] …`
+- contradicted: `[high] [criteria] …`

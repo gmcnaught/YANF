@@ -2,9 +2,9 @@
 name: role-proposals
 title: "Role proposals: the PM loop proposes a role or overlay from a cluster of findings"
 prd: role-proposals
-status: open
+status: in-progress
 created: 2026-12-08T21:31:03Z
-updated: 2026-12-09T03:37:01Z
+updated: 2026-12-09T18:32:15Z
 tracker_ref: "109"
 ---
 
