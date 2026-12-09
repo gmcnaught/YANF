@@ -2,9 +2,9 @@
 name: variants-contracts
 title: "Contracts: edge tests that outlive rewrites, required at medium risk and above"
 prd: variants-contracts
-status: open
+status: in-progress
 created: 2026-12-08T21:10:40Z
-updated: 2026-12-08T21:10:40Z
+updated: 2026-12-09T18:49:53Z
 tracker_ref: "120"
 ---
 

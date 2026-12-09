@@ -1439,3 +1439,14 @@
 {"ts": "2026-12-09T18:46:34Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-082", "pr": "https://github.com/gmcnaught/YANF/pull/195", "created": true}
 {"ts": "2026-12-09T18:46:34Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-082", "frm": "in-verify", "to": "in-pr", "why": null}
 {"ts": "2026-12-09T18:46:49Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-156", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-09T18:49:53Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-154", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-09T18:49:53Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/variants-contracts", "frm": "open", "to": "in-progress", "why": "rollup from T-154"}
+{"ts": "2026-12-09T18:49:54Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-078", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-09T18:50:55Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-177", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-09T18:51:21Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-156", "frm": "in-verify", "to": "in-progress", "why": "Harness review: verify/SKILL.md:68 retry must keep severity and meaning, and cover a hook refusal (reword, never drop)"}
+{"ts": "2026-12-09T18:53:55Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-156", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-09T18:55:24Z", "actor": "Grant McNaught", "event": "review", "ref": "T-156", "result": "PASS"}
+{"ts": "2026-12-09T18:55:53Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-156", "pr": "https://github.com/gmcnaught/YANF/pull/196", "created": true}
+{"ts": "2026-12-09T18:55:53Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-156", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-09T18:55:58Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-154", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-09T18:58:16Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-078", "frm": "in-progress", "to": "in-verify", "why": null}
