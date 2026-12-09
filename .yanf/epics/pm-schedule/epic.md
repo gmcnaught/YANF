@@ -89,7 +89,7 @@ reviewer sees.
 
 | Name | Meaning |
 |---|---|
-| `GitHubTracker._account_id(remote)` (T-108) | `[tracker] account_id` when set, else one `gh api user` call |
+| `GitHubTracker._account_id(remote)` (T-108) | one `gh api user` call; `[tracker] account_id`, when set, must match it, or with an installation token be `github-actions[bot]`'s id (amended 2026-12-09) |
 | `tracker.last_digest()` (T-109) | When the newest digest was posted: an aware UTC datetime, or `None` |
 | The `--allowedTools` list in `pm-pass.yml` and the constant in `tests/test_pm_workflow.py` (T-107) | The commands a scheduled pass may run |
 

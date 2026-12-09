@@ -1228,3 +1228,10 @@
 {"ts": "2026-12-09T13:25:41Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-108", "frm": "in-progress", "to": "in-verify", "why": "built; hostcli.py unchanged by decision"}
 {"ts": "2026-12-09T13:26:15Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-101", "pr": "https://github.com/gmcnaught/YANF/pull/173", "created": true}
 {"ts": "2026-12-09T13:26:16Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-101", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-09T13:29:40Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-108", "frm": "in-verify", "to": "in-progress", "why": "harness review [high]: account_id is trusted without checking it against the token, so a wrong value lets the pass edit another account's marker comment"}
+{"ts": "2026-12-09T13:37:06Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-108", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-09T13:39:02Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-108", "frm": "in-verify", "to": "in-progress", "why": "harness re-review: narrow the bot-id acceptance to the workflow's own GITHUB_TOKEN; warn on create only"}
+{"ts": "2026-12-09T13:42:36Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-108", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-09T13:44:34Z", "actor": "Grant McNaught", "event": "review", "ref": "T-108", "result": "PASS"}
+{"ts": "2026-12-09T13:45:05Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-108", "pr": "https://github.com/gmcnaught/YANF/pull/174", "created": true}
+{"ts": "2026-12-09T13:45:05Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-108", "frm": "in-verify", "to": "in-pr", "why": null}
