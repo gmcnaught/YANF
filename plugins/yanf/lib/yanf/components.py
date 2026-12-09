@@ -19,6 +19,8 @@ KNOWN_SCRIPTS = {
 }
 # Planned commands: bindings to them are reported, not rejected.
 PLANNED_SCRIPTS = {"proposal": "M4", "pm": "M4"}
+# The stages run once per task. An [[extend]] entry on any other stage is never run.
+PER_TASK_STAGES = ("build", "verify", "ship")
 
 
 def _resolve(root, ref, kind):
@@ -128,10 +130,45 @@ def report(config):
         if name not in stages:
             issues.append({"stage": name, "severity": "warning",
                            "message": f"[stage.{name}] is configured but not in [lifecycle].stages"})
-    for i, rule in enumerate(config.raw.get("risk", {}).get("impact_rule", []) or [], 1):
-        if rule.get("reviewer"):
-            c = check_role("risk", rule["reviewer"], f"impact rule {i} reviewer")
-            rows.append({"stage": f"risk rule {i}", "components": [c]})
+    def invalid(stage, row, slot, message):
+        """A row for a reviewer that can't be used, and the error that says why."""
+        issues.append({"stage": stage, "severity": "error", "message": message})
+        rows.append({"stage": row, "components": [
+            {"role": slot, "agent": roles.get(slot) if isinstance(slot, str) else None,
+             "status": "error", "detail": message}]})
+
+    rules = config.raw.get("risk", {}).get("impact_rule", []) or []
+    if not isinstance(rules, list):  # risk.impact_rules ignores it, so no floor applies
+        invalid("risk", "risk rule 1", None, "impact_rule must be an array of tables ([[risk.impact_rule]])")
+        rules = []
+    for i, rule in enumerate(rules, 1):
+        where = f"impact rule {i} reviewer"
+        if not isinstance(rule, dict):
+            invalid("risk", f"risk rule {i}", None, f"impact rule {i} must be a table ([[risk.impact_rule]])")
+        elif not rule.get("reviewer"):
+            continue
+        elif not isinstance(rule["reviewer"], str):
+            invalid("risk", f"risk rule {i}", None, f"{where}: must be the name of a slot in [roles]")
+        elif config.builds(rule["reviewer"]):
+            used_slots.add(rule["reviewer"])
+            invalid("risk", f"risk rule {i}", rule["reviewer"],
+                    f"{where}: role slot '{rule['reviewer']}' builds tasks, or is bound to the same agent as "
+                    "a slot that does; the author never verifies its own work")
+        else:
+            rows.append({"stage": f"risk rule {i}", "components": [check_role("risk", rule["reviewer"], where)]})
+
+    for e in config.extensions:
+        name = f"extend {e['n']}"
+        if isinstance(e["role"], str):
+            used_slots.add(e["role"])
+        if e["problem"]:
+            invalid(name, name, e["role"], e["problem"])
+            continue
+        rows.append({"stage": name, "components": [check_role(name, e["role"], "role")]})
+        if e["after"] not in PER_TASK_STAGES:
+            issues.append({"stage": name, "severity": "warning",
+                           "message": f"after = \"{e['after']}\" has no effect: only "
+                                      f"{', '.join(PER_TASK_STAGES)} run per task"})
     unused = sorted(set(roles) - used_slots)
     return {"tracker": config.tracker, "forge": config.forge, "stages": rows, "roles": roles,
             "unused_roles": unused, "issues": issues}

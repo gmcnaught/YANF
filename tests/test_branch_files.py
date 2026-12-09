@@ -132,7 +132,13 @@ class BranchFilesTest(ProjectTest):
         with mock.patch("yanf.worktree.subprocess.run", run):
             self.files()
         diff = [argv for argv in seen if "diff" in argv]
-        self.assertEqual(diff, [["git", "diff", "--name-only", "-z", "--no-renames", f"main...{tip}", "--"]])
+        self.assertEqual(diff, [["git", "diff", "--name-only", "-z", "--no-renames",
+                                 f"refs/heads/main...{tip}", "--"]])
+
+    def test_a_tag_named_like_the_base_does_not_win(self):
+        # The tag `main` points at the task's tip. Read as the base, it would give no changed files.
+        self.git("tag", "main", "task")
+        self.assertEqual(sorted(self.files()), sorted(CHANGED))
 
 
 if __name__ == "__main__":
