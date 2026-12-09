@@ -1,65 +1,42 @@
 {
   "suite": "default",
-  "ran_at": "2026-12-09T13:20:42Z",
-  "ok": false,
-  "total_seconds": 130.59,
+  "ran_at": "2026-12-09T13:25:41Z",
+  "ok": true,
+  "total_seconds": 81.8,
   "budget_seconds": 120,
-  "over_budget": true,
+  "over_budget": false,
   "checks": [
     {
       "name": "validate",
       "command": "python3 plugins/yanf/bin/yanf validate",
       "ok": true,
       "exit_code": 0,
-      "seconds": 0.84
+      "seconds": 0.34
     },
     {
       "name": "components",
       "command": "python3 plugins/yanf/bin/yanf components",
       "ok": true,
       "exit_code": 0,
-      "seconds": 0.15
+      "seconds": 0.07
     },
     {
       "name": "test",
       "command": "python3 tests/parallel.py",
-      "ok": false,
-      "exit_code": 1,
-      "seconds": 126.09,
-      "summary": [
-        "FAIL: test_every_test_module_imports_helpers (test_subprocess_guard.EveryModuleGuardedTest.test_every_test_module_imports_helpers) (module='test_sync_fresh_clone.py')",
-        "Traceback (most recent call last):",
-        "self.assertIn(\"helpers\", imported)",
-        "AssertionError: 'helpers' not found in {'fake_github'}",
-        "FAILED (failures=1)"
-      ],
-      "tail": [
-        "======================================================================",
-        "FAIL: test_every_test_module_imports_helpers (test_subprocess_guard.EveryModuleGuardedTest.test_every_test_module_imports_helpers) (module='test_sync_fresh_clone.py')",
-        "----------------------------------------------------------------------",
-        "Traceback (most recent call last):",
-        "  File \"/Users/gmcnaught/projects/YANF/.yanf/worktrees/T-108/tests/test_subprocess_guard.py\", line 395, in test_every_test_module_imports_helpers",
-        "    self.assertIn(\"helpers\", imported)",
-        "    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^",
-        "AssertionError: 'helpers' not found in {'fake_github'}",
-        "",
-        "----------------------------------------------------------------------",
-        "Ran 1200 tests in 125.898s",
-        "",
-        "FAILED (failures=1)",
-        "parallel: 1200 tests in 45 modules, 8 workers"
-      ]
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 80.25
     },
     {
       "name": "hygiene",
       "command": "if command -v pre-commit >/dev/null; then pre-commit run --all-files; elif command -v uvx >/dev/null; then uvx pre-commit@4.7.0 run --all-files; else echo 'error: pre-commit is not installed. Fix: pipx install pre-commit, or uv tool install pre-commit, then run yanf check again.'; exit 1; fi",
       "ok": true,
       "exit_code": 0,
-      "seconds": 3.51
+      "seconds": 1.13
     }
   ],
   "cwd": "/Users/gmcnaught/projects/YANF/.yanf/worktrees/T-108",
-  "head": "11394d16d455e097b0ab4716ce5d2c88d428e37301c755beb7db8ce316e29a46",
+  "head": "8739219fd64b8d111a42366d87c1576a00974c6040e5059d75ed08030a80bd00",
   "branch": "yanf/pm-schedule/T-108",
   "clean": true
 }

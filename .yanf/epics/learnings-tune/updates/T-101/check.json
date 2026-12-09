@@ -1,10 +1,10 @@
 {
   "suite": "default",
-  "ran_at": "2026-12-09T13:19:54Z",
+  "ran_at": "2026-12-09T13:23:35Z",
   "ok": true,
-  "total_seconds": 128.31,
+  "total_seconds": 87.21,
   "budget_seconds": 120,
-  "over_budget": true,
+  "over_budget": false,
   "checks": [
     {
       "name": "validate",
@@ -25,14 +25,14 @@
       "command": "python3 tests/parallel.py",
       "ok": true,
       "exit_code": 0,
-      "seconds": 126.42
+      "seconds": 85.51
     },
     {
       "name": "hygiene",
       "command": "if command -v pre-commit >/dev/null; then pre-commit run --all-files; elif command -v uvx >/dev/null; then uvx pre-commit@4.7.0 run --all-files; else echo 'error: pre-commit is not installed. Fix: pipx install pre-commit, or uv tool install pre-commit, then run yanf check again.'; exit 1; fi",
       "ok": true,
       "exit_code": 0,
-      "seconds": 1.42
+      "seconds": 1.22
     }
   ],
   "cwd": "/Users/gmcnaught/projects/YANF/.yanf/worktrees/T-101",

@@ -62,3 +62,38 @@
 - Open: frontmatter with CRLF line ends is read by `frontmatter.py` as "no
   frontmatter", so such a rule is listed with `paths: null` and no warning.
   It is never flagged. Changing `frontmatter.py` is outside this task's scope.
+
+## 2026-12-09, after T-100's finding
+- Why: T-100's probe (`docs/rules-loading.md` on `yanf/learnings-tune/T-100`,
+  cases 8 and 9) observed Claude Code 2.1.340 matching `paths: src/**`
+  against `pkg/src/b.py` as well as `src/a.py`, and `src/*.py` only at the
+  root. `rules.pathspecs` anchored `src/**` at the root, so it listed fewer
+  files than Claude Code matches (a rule on a nested `src/` would have been
+  flagged `paths-gone`). The team lead asked for the two to agree.
+- Did: moved T-101 back to `in-progress`; `rules.pathspecs` now ignores a
+  trailing `/**` when deciding whether a pattern has a `/`. `src/**` becomes
+  `:(glob)**/src/**`; `src/auth/**`, `src/*.py` and `**/src/**` are
+  unchanged; `/src/**` stays anchored. Commit 2 on the task branch.
+- Did: tests for the nested match (`PathspecTest
+  .test_a_directory_pattern_matches_that_directory_at_any_depth`, git doing
+  the matching, and `.test_a_rule_on_a_nested_directory_is_not_paths_gone`
+  through `yanf tune`); translation table extended. 34 tests in
+  `tests/test_tune.py`. `docs/cli.md` table and matcher paragraph updated.
+- Decided: this departs from the task's and the epic's wording ("a pattern
+  with no `/` gets `**/` in front": `src/**` has a `/`). The acceptance
+  criterion "`src/**` → the three `src/` files" still passes unchanged (that
+  repository has no nested `src/`). The epic's interface table and T-101's
+  text weren't edited (not an implementer's files); a planner may want to
+  update them.
+- Inferred, not probed: a leading `/` anchors (`/src/**`), and a directory
+  pattern with another `/` (`src/auth/**`) is anchored. T-100 infers the same
+  rule (gitignore-style). `docs/cli.md` says which parts are observed.
+- Not done: T-100 also infers that the stripped `src` could match a *file*
+  named `src` at any depth. Not observed, so no pathspec was added for it.
+- Open: `docs/cli.md` links to `rules-loading.md`, which is on T-100's
+  branch and not on this one; the link resolves once T-100 merges.
+- Check: `yanf check --task T-101` PASS on the final commit in 87 s. Two
+  earlier runs of the same commit passed in 128 s and 122 s, over the 120 s
+  budget, while two other tasks' test suites ran on the machine (load
+  average 32, Observed with `uptime` and `ps`); `tests/test_tune.py` takes
+  about 3 s on its own.
