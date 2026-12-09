@@ -18,7 +18,7 @@ planned epic and depends on none of them.
 |---|---|---|---|
 | T-165 | Values and option names; faster config loading | R1 | at merge |
 | T-166 | Edit and shell-write rules; the approval command's spellings; the version in each reason | R3, hook half of R2 and R10 | at install of A |
-| T-167 | Hooks find the project; the length limit | R5 | at install of A |
+| T-167 | Hooks find the project; the length limit; Monitor | R5, the Monitor amendment | at install of A |
 | T-168 | Approvals need their event; the `blocked` hold | R2, R4 | at merge |
 | T-169 | Check evidence | R10 | at merge |
 | T-170 | Documentation, version 0.5.0: **release A** | R8, R9 | at install of A |
@@ -76,6 +76,12 @@ T-086, T-089, T-105, T-106, T-121, T-162.
   apply to a command run from another YANF project.
 - *A wrong type in `yanf.toml`* is treated like a file that can't be loaded (T-167). In
   both cases rules that need no configuration still deny, and the rest asks: Q6 says ask.
+- *Monitor counts as Bash* (T-167): amended by the owner on 2026-12-08. "Add Monitor to the
+  matcher" is done as a second entry in `hooks.json`, because naming it in today's entry
+  would change what that entry receives. Claude Code's documentation says that, from
+  2.1.314, today's entry already gets Monitor's commands; the second covers older versions.
+  In pm-schedule's T-106, the code for Monitor becomes nil. Its entry for all other tools
+  stays, and its matcher also takes in Monitor: its architect should leave that out.
 - *A length limit on Bash commands* (T-167) is new: a long one can outlast the hook.
 - *The approval command's other readable spellings* are denied from release A (T-166), not
   B: until then each would write a genuine log event, and R2 wouldn't help. R6's other
@@ -106,7 +112,6 @@ T-086, T-089, T-105, T-106, T-121, T-162.
   at `in-pr`.
 
 Not closed by this epic:
-- *The Monitor tool* runs shell commands that no hook sees (next section).
 - *Chat approvals:* the main conversation can record one with an invented quote; and a
   nested session with nobody present probably counts as a main conversation (inferred).
 - *Script files and interpreters* that the hook can't read, or that import the engine
@@ -126,13 +131,6 @@ person: once release A is installed, agents can neither edit it nor write it fro
 shell. Whether GitHub honors `merge=union` is unknown. A merge that duplicates or
 reorders lines can void a good approval, never make a bad one good; a person re-records.
 
-### For the owner to decide: the Monitor tool
-*Observed by a reviewer:* the hook ignores Monitor, which runs shell commands, so none of
-the Bash rules apply to it. The PRD says `hooks/hooks.json` isn't changed, so nothing here
-fixes it. *Recommended:* amend the PRD so that release A adds Monitor to the matcher and
-applies the Bash rules to its command. T-167 would take it, with `hooks/hooks.json` added
-to its scope. If not, T-106 (pm-schedule) plans the same for later.
-
 ## Raised by T-112
 T-165 and T-172 touch `cli.py` below high impact. T-112 is held behind this epic, so it
 raises neither unless the owner lands it first.
@@ -146,14 +144,13 @@ raises neither unless the owner lands it first.
   `tests/test_e2e_fixture.py` keep passing.
 - No id in `tests/baseline/test_ids.txt` is removed; no new or higher entry in
   `SUBPROCESS_ALLOWANCE`.
-- Not changed: `schemas.py`, `risk.py`, `hooks/hooks.json`, `yanf.toml`, the template,
-  any agent file, `CLAUDE.md`.
+- Not changed: `schemas.py`, `risk.py`, `yanf.toml`, the template, any agent file,
+  `CLAUDE.md`; and today's entries in `hooks/hooks.json`, to which T-167 adds one.
 - `yanf hook` exits 0, fails open on internal errors, and its push check fails closed.
 - `yanf check` within 120 seconds. Tests and experiments use temporary projects only.
 
 ## Owner's steps
-1. **T-165 needs no approval** and can be built now. Decide about the Monitor tool (above)
-   before approving T-167.
+1. **T-165 needs no approval** and can be built now.
 2. **Approve T-166 and T-167**, then **T-168 only once both have merged**, then T-169.
    `harness-engineer` reviews each in verify.
 3. After T-168 merges, the conductor adds `.yanf/.gitattributes` (`log.jsonl
@@ -166,7 +163,10 @@ raises neither unless the owner lands it first.
    release A has no tested rollback.
 5. **Release A:** merge T-170; CI tags it. Run `claude plugin marketplace update yanf`,
    `claude plugin update yanf@yanf`, `claude plugin update yanf-sdlc@yanf`; restart
-   sessions; do the PRD's check for release A. **T-171 to T-173 may not start before
+   sessions; do the PRD's check for release A. **Also check Monitor**, in the same scratch
+   project: asked to run the approval command with the Monitor tool, the agent is denied,
+   and the reason shows release A's version; an ordinary Monitor command runs. **T-171 to
+   T-173 may not start before
    this:** withhold T-171's approval until then.
 6. **Release B:** the same with T-173 and the PRD's check for release B. **No task of
    the 13 other epics starts before this**, and T-097, T-114, T-122 and T-152 aren't

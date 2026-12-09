@@ -1104,3 +1104,4 @@
 {"ts": "2026-12-09T00:56:16Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-174", "frm": "in-pr", "to": "done", "why": null}
 {"ts": "2026-12-09T00:56:26Z", "actor": "Grant McNaught", "event": "tracker-sync", "tracker": "github", "updated": [{"ref": "T-174", "tracker_ref": "164", "changes": ["body", "labels"]}], "closed": [{"ref": "T-174", "tracker_ref": "164"}]}
 {"ts": "2026-12-09T00:59:44Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-166", "by": "Grant McNaught", "via": "chat", "quote": "161 merged, plan approved for T-166"}
+{"ts": "2026-12-09T00:59:55Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-166", "frm": "open", "to": "in-progress", "why": null}
