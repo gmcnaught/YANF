@@ -77,12 +77,27 @@ Offer each of these, and make none without a yes:
        rev: v8.30.1
        hooks:
          - id: gitleaks
+         - id: gitleaks
+           alias: gitleaks-dir
+           name: Detect hardcoded secrets (every file)
+           entry: gitleaks dir --redact --no-banner --verbose .
+           stages: [manual]
    ```
 
    Leave out `no-commit-to-branch`: `yanf commit` commits lifecycle state on
    the base branch. Add `hygiene = "pre-commit run --all-files"` under
-   `[feedback]`, and say that CI should run the same command on every pull
-   request (`yanf readiness` reports whether it does). If the person makes
+   `[feedback]`, and say that CI should run two steps on every pull request
+   (`yanf readiness` reports whether it runs pre-commit):
+
+   ```
+   pre-commit run --all-files
+   pre-commit run --all-files --hook-stage manual gitleaks-dir
+   ```
+
+   The second is the secret scan of committed files: the first runs gitleaks
+   on staged changes only, so on a fresh checkout it scans nothing. It reads
+   every file in the directory, files git ignores included, so it belongs in
+   CI, not in `[feedback]`. If the person makes
    CI checks required on their host, they should pick the check names shown
    on a pull request (a matrix job reports as `test (3.11)`, not `test`): a
    required name that never reports blocks every merge. Don't run

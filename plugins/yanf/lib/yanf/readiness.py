@@ -18,6 +18,10 @@ SKIP_DIRS = {".git", "node_modules", "vendor", "dist", "build", ".venv", "venv",
              ".tox", ".mypy_cache", ".pytest_cache", "third_party"}
 KEEP_HIDDEN = {".github", ".gitlab", ".claude"}
 LARGE_FILE_LINES = 1000
+# gitleaks under `pre-commit run --all-files` reads staged changes only; the second command scans
+# committed files (the manual-stage `gitleaks-dir` hook /yanf:init offers).
+_HYGIENE_IN_CI = ("run `pre-commit run --all-files` in CI on every pull request, and scan committed files for "
+                  "secrets there too (`pre-commit run --all-files --hook-stage manual gitleaks-dir`)")
 
 
 def _files(root):
@@ -135,8 +139,8 @@ def assess(config):
                          {"fail": "no .pre-commit-config.yaml", "warn": "a pre-commit config that CI doesn't run",
                           "pass": f"run by {', '.join(sorted(in_ci))}"}[st],
                          {"fail": "add a .pre-commit-config.yaml (file checks and a secret scanner; /yanf:init "
-                                  "offers one) and run `pre-commit run --all-files` in CI",
-                          "warn": "run `pre-commit run --all-files` in CI on every pull request",
+                                  f"offers one) and {_HYGIENE_IN_CI}",
+                          "warn": _HYGIENE_IN_CI,
                           "pass": None}[st]))
 
     # 9. Large files

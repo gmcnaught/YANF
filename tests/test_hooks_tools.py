@@ -212,6 +212,19 @@ class WiringTest(unittest.TestCase):
         self.assertEqual(re.findall(r"^\s+rev: (\S+)", text, re.M), ["v6.0.0", "v8.30.1"])
         self.assertNotIn("no-commit-to-branch", ids)
 
+    def test_the_config_init_offers_is_in_step_with_this_one(self):
+        # /yanf:init shows other projects this config without the local `yanf validate` hook,
+        # and both CI commands: the second is the only scan of committed files for secrets.
+        skill = (ROOT / "plugins" / "yanf" / "skills" / "init" / "SKILL.md").read_text()
+        offered = re.search(r"```yaml\n(.*?)```", skill, re.S).group(1)
+
+        def lines(text):
+            return [ln.split("  #")[0].strip() for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+
+        self.assertEqual(lines(offered), lines(CONFIG.read_text().split("  - repo: local")[0]))
+        self.assertIn("alias: gitleaks-dir", offered)
+        self.assertIn(f"   {RUN_ALL}\n   {RUN_SCAN}\n", skill)
+
     def feedback_command(self):
         return tomllib.loads((ROOT / "yanf.toml").read_text())["feedback"]["hygiene"]
 

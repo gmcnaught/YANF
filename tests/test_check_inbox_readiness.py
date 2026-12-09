@@ -114,6 +114,7 @@ class ReadinessTest(TemplateTest):
         t = self.tmp
         self.assertEqual((hygiene()["status"], hygiene()["detail"]), ("fail", "no .pre-commit-config.yaml"))
         self.assertIn("pre-commit run --all-files", hygiene()["fix"])
+        self.assertIn("--hook-stage manual gitleaks-dir", hygiene()["fix"])  # the scan of committed files
         (t / ".pre-commit-config.yaml").write_text("repos: []\n")
         (t / ".github" / "workflows").mkdir(parents=True)
         (t / ".github" / "workflows" / "ci.yml").write_text("on: push\n")
