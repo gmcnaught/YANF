@@ -1361,3 +1361,20 @@
 {"ts": "2026-12-09T18:09:00Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-102", "frm": "in-verify", "to": "in-pr", "why": null}
 {"ts": "2026-12-09T18:09:17Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-107", "frm": "in-progress", "to": "in-verify", "why": null}
 {"ts": "2026-12-09T18:10:06Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-113", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-09T18:13:42Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-128", "by": "Grant McNaught", "via": "chat", "quote": "approve T-128 T-134 T-176 T-177 T-063 T-078 T-082 T-111 T-154 T-156"}
+{"ts": "2026-12-09T18:13:44Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-134", "by": "Grant McNaught", "via": "chat", "quote": "approve T-128 T-134 T-176 T-177 T-063 T-078 T-082 T-111 T-154 T-156"}
+{"ts": "2026-12-09T18:13:46Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-176", "by": "Grant McNaught", "via": "chat", "quote": "approve T-128 T-134 T-176 T-177 T-063 T-078 T-082 T-111 T-154 T-156"}
+{"ts": "2026-12-09T18:13:48Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-177", "by": "Grant McNaught", "via": "chat", "quote": "approve T-128 T-134 T-176 T-177 T-063 T-078 T-082 T-111 T-154 T-156"}
+{"ts": "2026-12-09T18:13:50Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-063", "by": "Grant McNaught", "via": "chat", "quote": "approve T-128 T-134 T-176 T-177 T-063 T-078 T-082 T-111 T-154 T-156"}
+{"ts": "2026-12-09T18:13:53Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-078", "by": "Grant McNaught", "via": "chat", "quote": "approve T-128 T-134 T-176 T-177 T-063 T-078 T-082 T-111 T-154 T-156"}
+{"ts": "2026-12-09T18:13:55Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-082", "by": "Grant McNaught", "via": "chat", "quote": "approve T-128 T-134 T-176 T-177 T-063 T-078 T-082 T-111 T-154 T-156"}
+{"ts": "2026-12-09T18:13:58Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-111", "by": "Grant McNaught", "via": "chat", "quote": "approve T-128 T-134 T-176 T-177 T-063 T-078 T-082 T-111 T-154 T-156"}
+{"ts": "2026-12-09T18:14:00Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-154", "by": "Grant McNaught", "via": "chat", "quote": "approve T-128 T-134 T-176 T-177 T-063 T-078 T-082 T-111 T-154 T-156"}
+{"ts": "2026-12-09T18:14:02Z", "actor": "Grant McNaught", "event": "gate-approve", "ref": "T-156", "by": "Grant McNaught", "via": "chat", "quote": "approve T-128 T-134 T-176 T-177 T-063 T-078 T-082 T-111 T-154 T-156"}
+{"ts": "2026-12-09T18:14:07Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-128", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-09T18:14:07Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/fixture-compare", "frm": "open", "to": "in-progress", "why": "rollup from T-128"}
+{"ts": "2026-12-09T18:14:08Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-111", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-09T18:14:10Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-082", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-09T18:14:10Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/role-overlays", "frm": "open", "to": "in-progress", "why": "rollup from T-082"}
+{"ts": "2026-12-09T18:14:19Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-063", "frm": "open", "to": "in-progress", "why": null}
+{"ts": "2026-12-09T18:14:19Z", "actor": "Grant McNaught", "event": "advance", "ref": "epic/pm-proposals", "frm": "open", "to": "in-progress", "why": "rollup from T-063"}

@@ -2,9 +2,9 @@
 name: role-overlays
 title: "Role overlays: adapt a default role without forking it"
 prd: role-overlays
-status: open
+status: in-progress
 created: 2026-12-08T20:06:31Z
-updated: 2026-12-08T20:06:31Z
+updated: 2026-12-09T18:14:10Z
 tracker_ref: "102"
 ---
 
