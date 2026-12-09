@@ -47,6 +47,20 @@ class LoadTest(unittest.TestCase):
         self.assertIn("UTF-8", message)
         self.assertIn(f"offset {data.index(0xff)}", message)
 
+    def test_a_leading_utf8_bom_is_accepted(self):
+        self.write(b'\xef\xbb\xbftracker = "github"\n[gates]\n')
+        self.assertEqual(Config.load(self.tmp).tracker, "github")
+        self.write(b"\xef\xbb\xbf")
+        self.assertEqual(Config.load(self.tmp).raw, {})
+
+    def test_a_bom_doesnt_excuse_what_follows_it(self):
+        data = b'\xef\xbb\xbftracker = "markdown"\n# \xff\n'
+        self.assertIn(f"offset {data.index(0xff)}", self.bad(data))
+        self.assertIn("gates must be a table", self.bad(b"\xef\xbb\xbfgates = 3\n"))
+        self.assertIn("is not valid TOML", self.bad(b"\xef\xbb\xbf[gates\n"))
+        self.assertIn("is not valid TOML", self.bad(b'x = 1\n\xef\xbb\xbfy = 2\n'))  # only a leading one
+        self.assertIn("UTF-8", self.bad(b"\xff\xfet\x00"))  # a UTF-16 BOM
+
     def test_a_syntax_error_keeps_its_message(self):
         message = self.bad("[gates\n")
         self.assertIn(f"{CONFIG_NAME} is not valid TOML: ", message)

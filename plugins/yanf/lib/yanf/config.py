@@ -1,5 +1,6 @@
 """Locate the project and load yanf.toml."""
 
+import codecs
 import copy
 import datetime
 import os
@@ -196,12 +197,16 @@ class Config:
         path = Path(root) / CONFIG_NAME
         try:
             with open(path, "rb") as f:
-                raw = tomllib.load(f)
+                data = f.read()
+            # A leading UTF-8 byte order mark is accepted: some editors write one, and
+            # tomllib rejects it.
+            bom = len(codecs.BOM_UTF8) if data.startswith(codecs.BOM_UTF8) else 0
+            raw = tomllib.loads(data[bom:].decode("utf-8"))
         except tomllib.TOMLDecodeError as e:
             raise YanfError(f"{CONFIG_NAME} is not valid TOML: {e}", code="bad-config") from e
         except UnicodeDecodeError as e:
             raise YanfError(
-                f"{CONFIG_NAME} is not UTF-8 text: the byte at offset {e.start} can't be decoded ({e.reason})",
+                f"{CONFIG_NAME} is not UTF-8 text: the byte at offset {bom + e.start} can't be decoded ({e.reason})",
                 code="bad-config",
             ) from e
         _check_top_level(raw)
