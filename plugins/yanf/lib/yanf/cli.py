@@ -793,10 +793,10 @@ def cmd_report(args):
     repo = _repo(args)
     if args.action == "digest":
         if args.body_file is not None or args.date is not None:
-            raise YanfError("yanf report digest takes --since only", code="usage")
-        return report_mod.digest(repo, args.since)
-    if args.since is not None:
-        raise YanfError("yanf report post takes no --since", code="usage")
+            raise YanfError("yanf report digest takes --since and --main only", code="usage")
+        return report_mod.digest(repo, args.since, main=args.main)
+    if args.since is not None or args.main:
+        raise YanfError("yanf report post takes no --since or --main", code="usage")
     if args.body_file is None:
         raise YanfError("usage: yanf report post --body-file <path|-> [--date YYYY-MM-DD]", code="usage")
     report_mod.digest_date(args.date)  # a bad date is refused before standard input is read
@@ -982,6 +982,8 @@ def build_parser():
     s = sub.add_parser("report", parents=[common], help="PM loop material: the digest's facts; post a written digest")
     s.add_argument("action", choices=["digest", "post"])
     s.add_argument("--since", help="digest: an ISO time (no zone means UTC) or <N>d / <N>h (default 1d)")
+    s.add_argument("--main", action="store_true",
+                   help="digest: also read CI at the tip of the base branch from the code host (main_health)")
     s.add_argument("--body-file", dest="body_file",
                    help="post: the file holding the digest text, in the temp directory; - reads standard input")
     s.add_argument("--date", help="post: the digest's date, YYYY-MM-DD (default: today)")
