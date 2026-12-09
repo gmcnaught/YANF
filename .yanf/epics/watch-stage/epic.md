@@ -2,9 +2,9 @@
 name: watch-stage
 title: "Watch stage: follow a merged task's CI on main and report main's health"
 prd: watch-stage
-status: open
+status: in-progress
 created: 2026-12-08T20:14:44Z
-updated: 2026-12-08T20:14:44Z
+updated: 2026-12-09T05:04:15Z
 tracker_ref: "140"
 ---
 

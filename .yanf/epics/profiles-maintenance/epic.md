@@ -2,9 +2,9 @@
 name: profiles-maintenance
 title: "Maintenance profile: approved low-risk bugs go to a pull request without a prompt"
 prd: profiles-maintenance
-status: open
+status: in-progress
 created: 2026-12-08T20:41:43Z
-updated: 2026-12-08T20:41:43Z
+updated: 2026-12-09T05:06:31Z
 tracker_ref: "94"
 ---
 
