@@ -95,7 +95,15 @@ write); not retried.
   ("Merging is for people. …"). Not retried. `gh pr merge N -R … --squash`
   stays unchecked locally.
 
+- `yanf check --task T-114` on commit 0b0e5cc, two runs: FAIL in 125 s (the
+  same `test_hostcli` timing test, 2.19 s against 2 s), then PASS in 89 s
+  with nothing changed.
+
 ### Open
+- `test_hostcli.NewFormatRedactionTest.
+  test_long_adversarial_text_is_redacted_quickly` failed in 2 of 5 runs here
+  on its 2 s wall-clock limit while other builds ran. Outside this task's
+  scope; worth an intake item.
 - The owner's check (items 1 to 12) after merge; T-118 waits on it.
 - Whether `gh pr merge N --squash` needs a local syntax check despite the
   deny rule (see the table).

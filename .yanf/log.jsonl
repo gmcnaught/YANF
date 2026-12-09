@@ -1329,3 +1329,8 @@
 {"ts": "2026-12-09T17:39:54Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-114", "frm": "in-progress", "to": "in-verify", "why": null}
 {"ts": "2026-12-09T17:42:05Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-114", "frm": "in-verify", "to": "in-progress", "why": "Harness review: three medium findings in docs/maintenance-probe.md (draft not confirmed before step l, step g commit may land in the checkout, gh -R for the cloud remote)"}
 {"ts": "2026-12-09T17:44:47Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-102", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-09T17:45:37Z", "actor": "Grant McNaught", "event": "review", "ref": "T-071", "result": "PASS"}
+{"ts": "2026-12-09T17:45:48Z", "actor": "Grant McNaught", "event": "review", "ref": "T-102", "result": "PASS"}
+{"ts": "2026-12-09T17:46:08Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-071", "pr": "https://github.com/gmcnaught/YANF/pull/181", "created": true}
+{"ts": "2026-12-09T17:46:09Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-071", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-09T17:46:38Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-114", "frm": "in-progress", "to": "in-verify", "why": null}
