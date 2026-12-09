@@ -1,0 +1,42 @@
+{
+  "suite": "default",
+  "ran_at": "2026-12-09T13:53:47Z",
+  "ok": true,
+  "total_seconds": 87.19,
+  "budget_seconds": 120,
+  "over_budget": false,
+  "checks": [
+    {
+      "name": "validate",
+      "command": "python3 plugins/yanf/bin/yanf validate",
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 0.36
+    },
+    {
+      "name": "components",
+      "command": "python3 plugins/yanf/bin/yanf components",
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 0.08
+    },
+    {
+      "name": "test",
+      "command": "python3 tests/parallel.py",
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 85.55
+    },
+    {
+      "name": "hygiene",
+      "command": "if command -v pre-commit >/dev/null; then pre-commit run --all-files; elif command -v uvx >/dev/null; then uvx pre-commit@4.7.0 run --all-files; else echo 'error: pre-commit is not installed. Fix: pipx install pre-commit, or uv tool install pre-commit, then run yanf check again.'; exit 1; fi",
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 1.19
+    }
+  ],
+  "cwd": "/Users/gmcnaught/projects/YANF/.yanf/worktrees/T-098",
+  "head": "8bca25e5482bd5abc9e7b9001fda6994e9bace12fe439f7090d8cae8a288cfb6",
+  "branch": "yanf/learnings-tune/T-098",
+  "clean": true
+}
