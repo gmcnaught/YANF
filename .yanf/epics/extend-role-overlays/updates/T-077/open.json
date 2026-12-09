@@ -1,0 +1,7 @@
+{
+  "code": "needs-person",
+  "message": "`gh stack` recorded yanf/extend-role-overlays/T-077 without an error, and `gh stack view --json` still says it is in no stack; `gh stack submit --auto --open` did not run. Rerunning `yanf forge open T-077` is safe: the verified commit is already on origin, nothing new is pushed, and the run starts again at the stack check",
+  "at": "2026-12-09T13:18:40Z",
+  "branch": "yanf/extend-role-overlays/T-077",
+  "commit": "777189fb79de509c77d1ca69107967f92b22a28b23a4dd0a5a19b2a633727e67"
+}
