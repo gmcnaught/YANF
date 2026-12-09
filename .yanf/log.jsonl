@@ -1101,3 +1101,5 @@
 {"ts": "2026-12-09T00:32:35Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-174", "frm": "in-verify", "to": "in-pr", "why": null}
 {"ts": "2026-12-09T00:34:49Z", "actor": "Grant McNaught", "event": "tracker-record", "ref": "T-174", "tracker_ref": "164"}
 {"ts": "2026-12-09T00:34:54Z", "actor": "Grant McNaught", "event": "tracker-sync", "tracker": "github", "created": [{"ref": "T-174", "tracker_ref": "164", "linked": "sub-issue"}], "updated": [{"ref": "T-165", "tracker_ref": "152", "changes": ["body", "labels"]}], "closed": [{"ref": "T-165", "tracker_ref": "152"}]}
+{"ts": "2026-12-09T00:56:16Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-174", "frm": "in-pr", "to": "done", "why": null}
+{"ts": "2026-12-09T00:56:26Z", "actor": "Grant McNaught", "event": "tracker-sync", "tracker": "github", "updated": [{"ref": "T-174", "tracker_ref": "164", "changes": ["body", "labels"]}], "closed": [{"ref": "T-174", "tracker_ref": "164"}]}
