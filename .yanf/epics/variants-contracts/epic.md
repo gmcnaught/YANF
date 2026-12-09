@@ -168,13 +168,16 @@ T-113, an agent can get round any withheld approval by moving a task through
    is installed. Bare `yanf` is the installed 0.4.0, whose approvals record no
    tier. Both call themselves 0.4.0; `plan_approved_tier` in the task's file shows
    that it worked.
-3. **Approve T-141 and T-143 any time.** T-141 should be in the next release.
+3. **Approve T-143 any time.** (T-141 was discarded 2026-12-09 with the other
+   hook tasks, so no hook stops an agent hand-editing `plan_approved_tier`,
+   `plan_approved_contracts` or `changes_contracts`; once T-142 reads them, a
+   pull request that changes those lines is checked by eye. Noted at T-154's
+   harness review.)
 4. **Approve T-137 once T-081 has merged.** T-096 builds on T-081 too, and two
    tasks on one unmerged parent can't both open a pull request. T-139 and T-140
    can be approved with it.
 5. **Approve T-142 only when all of these hold:** T-113, T-140 and T-154
-   have merged and the local `main` has all three; a release with T-141 is installed
-   and running sessions are restarted.
+   have merged and the local `main` has all three.
 6. **After T-142 merges**, look at `yanf inbox` with the checkout's engine. A plan
    whose approval recorded no tier is held, and the PRD allows no exemption:
    - an `open` or `in-verify` task: approve it again;
