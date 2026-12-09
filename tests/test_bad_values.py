@@ -22,7 +22,7 @@ FIELD = "approved" + "_by: Mallory"  # text that looks like an approval field
 BREAKS = {"line feed": "\n", "carriage return": "\r", "the pair": "\r\n"}
 #: Each break followed by the field text, and one break at the very end of the value.
 BAD = {**{name: f"Fine{brk}{FIELD}" for name, brk in BREAKS.items()}, "break at the end": "Fine\n"}
-OTHER_REFUSED = {"tab": "a\tb", "U+0085": "a\u0085b", "U+2028": "a b", "U+2029": "a b",
+OTHER_REFUSED = {"tab": "a\tb", "U+0085": "a\u0085b", "U+2028": "a\u2028b", "U+2029": "a\u2029b",
                  "NUL": "a\x00b", "U+007F": "a\x7fb", "U+001F": "a\x1fb"}
 
 #: R1's table: (row, the name the message gives, argv for a value). The first argv item may be
@@ -195,6 +195,63 @@ class ValueTest(Fixture):
         self.ok("role", "new", "helper", "--description", "Helps with reviews.")
         agent = (self.tmp / ".claude/agents/helper.md").read_text()
         self.assertIn("description: Helps with reviews.\n", agent)
+
+
+class NameTest(Fixture):
+    """A name is the whole text: `$` in a pattern also matches before a final line feed."""
+
+    ENDS = {"line feed": "\n", "carriage return": "\r", "the pair": "\r\n", "two line feeds": "\n\n"}
+
+    def test_a_name_with_a_line_break_at_the_end_is_refused(self):
+        before = snapshot(self.tmp)
+        toml = (self.tmp / "yanf.toml").read_bytes()
+        rows = {
+            "role new": lambda n: ["role", "new", n],
+            "role new, with a description": lambda n: ["role", "new", n, "--description", "Helps."],
+            "new prd": lambda n: ["new", "prd", n],
+            "new epic": lambda n: ["new", "epic", n, "--prd", "login"],
+        }
+        for label, argv in rows.items():
+            for kind, end in self.ENDS.items():
+                for name in ("helper" + end, "helper" + end + 'x = "y"', end + "helper"):
+                    code, printed, res = self.run_row(argv(name))
+                    self.assertEqual(code, 2, f"{label} / {kind}: {printed}")
+                    self.assertEqual([e["code"] for e in res["errors"]], ["bad-name"], f"{label} / {kind}")
+                    self.assertEqual(snapshot(self.tmp), before, f"{label} / {kind}: the project changed")
+        self.assertEqual((self.tmp / "yanf.toml").read_bytes(), toml)
+        self.assertFalse((self.tmp / ".claude").exists())
+        config_mod.Config.load(self.tmp)  # still loads
+        # The name without the break is taken.
+        self.ok("role", "new", "helper")
+        self.assertIn("helper", config_mod.Config.load(self.tmp).roles)
+
+    def test_validate_reports_a_file_name_with_a_line_break_at_the_end(self):
+        good = self.tmp / ".yanf/prds/second.md"
+        for kind, end in (("line feed", "\n"), ("carriage return", "\r")):
+            bad = good.with_name("second" + end + ".md")
+            bad.write_bytes(good.read_bytes())
+            code, res = self.y("validate")
+            codes = [i["code"] for i in res["data"]["issues"] if i["ref"] == "prd/second" + end]
+            self.assertEqual(code, 1, kind)
+            self.assertIn("bad-name", codes, kind)
+            bad.unlink()
+        self.ok("validate")
+
+    def test_ids_and_refs_are_the_whole_text(self):
+        from yanf import artifacts, util
+        for end in self.ENDS.values():
+            for name in ("helper" + end, "a-b2" + end):
+                with self.assertRaises(Exception, msg=repr(name)) as raised:
+                    util.check_name(name)
+                self.assertEqual((raised.exception.code, raised.exception.exit_code), ("bad-name", 2))
+            self.assertIsNone(util.NAME_RE.fullmatch("helper" + end))
+            self.assertIsNone(artifacts._ID.fullmatch("T-001" + end))
+        self.assertEqual(util.check_name("a-b2"), "a-b2")
+        # A file whose name ends in a line feed doesn't count as an id.
+        stray = self.tmp / ".yanf/intake/I-900\n.md"
+        self.ok("new", "intake", "First")
+        stray.write_bytes((self.tmp / ".yanf/intake/I-001.md").read_bytes())
+        self.assertEqual(self.ok("new", "intake", "Second")["ref"], "I-002")
 
 
 #: A full, valid command for each option the PRD names, with the option shortened.

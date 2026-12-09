@@ -12,7 +12,7 @@ NAME_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 # Characters no frontmatter value may hold: a line break in one starts a new line, so the value
 # could add a field. U+0000 to U+001F (line feed, carriage return and tab among them), U+007F,
 # U+0085, U+2028 and U+2029.
-REFUSED_CHARS = re.compile("[\x00-\x1f\x7f\x85  ]")
+REFUSED_CHARS = re.compile("[\x00-\x1f\x7f\x85\u2028\u2029]")
 
 
 def has_refused(value):
@@ -95,7 +95,7 @@ def _actor():
 
 
 def check_name(name, what="name"):
-    if not NAME_RE.match(name or ""):
+    if not NAME_RE.fullmatch(name or ""):  # fullmatch: `$` alone also matches before a final line feed
         raise YanfError(
             f"{what} must be kebab-case: lowercase letters, digits and hyphens, starting with a letter (got {name!r})",
             code="bad-name",

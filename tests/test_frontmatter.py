@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 
 import helpers  # noqa: F401  (sets sys.path)
 from helpers import ProjectTest
@@ -42,7 +43,7 @@ class FrontmatterTest(unittest.TestCase):
             frontmatter.parse("---\nname: x\n")
 
 
-REFUSED = [chr(c) for c in range(0x20)] + ["\x7f", "\u0085", " ", " "]
+REFUSED = [chr(c) for c in range(0x20)] + ["\x7f", "\u0085", "\u2028", "\u2029"]
 FIELD = "approved" + "_by: Mallory"
 
 
@@ -63,7 +64,7 @@ class RefusedCharacterTest(unittest.TestCase):
                     self.assertNotIn(value, e.message)
 
     def test_dump_takes_what_is_not_refused(self):
-        meta = {"title": "Café — a b c ​ d", "scope": ["a b", "é"], "n": 3, "none": None,
+        meta = {"title": "Café — a b\u00a0c \u200b d", "scope": ["a b", "é"], "n": 3, "none": None,
                 "flag": False, "empty": []}
         self.assertEqual(frontmatter.parse(frontmatter.dump(meta, "body\n"))[0], meta)
         # The body isn't a value: it keeps its lines and tabs.
@@ -91,7 +92,7 @@ class SaveTest(ProjectTest):
         self.assertEqual(sorted(str(p) for p in self.tmp.rglob("*")), listing, label)
 
     def test_save_of_a_refused_character_leaves_the_file_unchanged(self):
-        for ch in ("\n", "\r", "\r\n", "\t", "\u0085", " "):
+        for ch in ("\n", "\r", "\r\n", "\t", "\u0085", "\u2028"):
             art = self.artifact()
             art.meta["title"] = f"Idea{ch}{FIELD}"
             self.assert_save_refused(art, repr(ch))
@@ -119,6 +120,48 @@ class SaveTest(ProjectTest):
             repo.create("task", "T-001", path, {"id": "T-001", "title": "x\n" + FIELD}, "body\n")
         self.assertEqual(raised.exception.code, "bad-value")
         self.assertFalse(path.parent.exists())
+
+    def test_save_of_text_that_is_not_utf8_leaves_the_file_unchanged(self):
+        lone = "\udc80"  # what a byte that isn't UTF-8 becomes on a command line
+        cases = {
+            "a value": lambda a: a.meta.update(title="Idea " + lone),
+            "a list entry": lambda a: a.meta.update(tags=["one", lone]),
+            "a key": lambda a: a.meta.update({"k" + lone: "x"}),
+            "the body": lambda a: setattr(a, "body", a.body + lone + "\n"),
+        }
+        for label, change in cases.items():
+            art = self.artifact()
+            change(art)
+            self.assert_save_refused(art, label)
+        repo = Repo(Config.load(self.tmp))
+        path = self.tmp / ".yanf/epics/never/T-001.md"
+        for meta, body in (({"id": "T-001", "title": "x" + lone}, "body\n"), ({"id": "T-001"}, lone + "\n")):
+            with self.assertRaises(YanfError) as raised:
+                repo.create("task", "T-001", path, meta, body)
+            self.assertEqual((raised.exception.code, raised.exception.exit_code), ("bad-value", 2))
+            self.assertFalse(path.parent.exists())
+
+    def test_commands_refuse_text_that_is_not_utf8_and_change_nothing(self):
+        lone = "\udc80"
+        listing = {str(p): (p.read_bytes() if p.is_file() else None) for p in self.tmp.rglob("*")}
+        rows = [
+            ("new", "intake", "Idea " + lone),
+            ("new", "intake", "Idea", "--description", "text " + lone),
+            ("new", "prd", "login", "--title", "Login " + lone),
+            ("role", "new", "helper", "--description", "Helps " + lone),
+        ]
+        for argv in rows:
+            self.fails(*argv, code=2, error="bad-value")
+            self.assertEqual({str(p): (p.read_bytes() if p.is_file() else None) for p in self.tmp.rglob("*")},
+                             listing, argv[:3])
+        Config.load(self.tmp)
+
+    def test_refused_characters_are_written_as_escapes_in_the_source(self):
+        import yanf.util as util
+        source = Path(util.__file__).read_text(encoding="utf-8")
+        for ch in ("\u0085", "\u2028", "\u2029"):
+            self.assertNotIn(ch, source)
+            self.assertTrue(util.has_refused("a" + ch + "b"))
 
     def test_save_still_writes_values_that_read_back(self):
         art = self.artifact()
@@ -156,7 +199,7 @@ class ValidateOnDiskTest(ProjectTest):
             self.assertEqual(self.ok("show", "I-001")["meta"]["title"], "Idea", label)
 
     def test_other_refused_characters_in_a_value_are_reported(self):
-        for ch in ("\t", "\u0085", " ", "\x00", "\x7f"):
+        for ch in ("\t", "\u0085", "\u2028", "\x00", "\x7f"):
             self.path.write_bytes(self.clean.replace(b"title: Idea\n", f"title: \"Id{ch}ea\"\n".encode()))
             issues, code = self.bad_values()
             self.assertEqual((code, len(issues)), (1, 1), repr(ch))

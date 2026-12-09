@@ -58,7 +58,7 @@ def validate_artifact(art, repo):
         name = art.ref.split("/", 1)[1]
         if m.get("name") and m["name"] != name:
             out.append(issue(ref, "id-mismatch", f"name {m['name']!r} doesn't match file name {name!r}"))
-        if not NAME_RE.match(name):
+        if not NAME_RE.fullmatch(name):
             out.append(issue(ref, "bad-name", "name must be kebab-case"))
 
     # Sections present.

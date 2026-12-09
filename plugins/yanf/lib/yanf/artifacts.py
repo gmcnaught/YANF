@@ -52,8 +52,14 @@ class Artifact:
         if back is None or not _same(back, self.meta):
             raise YanfError(f"{self.ref}: its frontmatter wouldn't read back as written, so nothing was saved"
                             + _differing(back, self.meta), code="bad-value", ref=self.ref)
+        try:
+            data = text.encode("utf-8")
+        except UnicodeEncodeError:
+            # Encoded before anything is made on disk: opening the file to write would empty it.
+            raise YanfError(f"{self.ref}: its text isn't valid UTF-8, so nothing was saved",
+                            code="bad-value", ref=self.ref) from None
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(text, encoding="utf-8")
+        self.path.write_bytes(data)
 
     def sections(self):
         """Map of '## Heading' -> content with comments and empty bullets removed."""
@@ -177,7 +183,7 @@ class Repo:
         prefix = SCHEMAS[type_]["prefix"]
         nums = [0]
         for a in self.all(type_):
-            m = _ID.match(a.ref)
+            m = _ID.fullmatch(a.ref)
             if m and m.group(1) == prefix:
                 nums.append(int(m.group(2)))
         return f"{prefix}-{max(nums) + 1:03d}"
@@ -208,7 +214,7 @@ class Repo:
 def normalize_ref(ref):
     """Accept a few spellings: prd:x, prds/x, t-1 → T-001."""
     ref = ref.strip()
-    m = re.match(r"^([a-zA-Z])-(\d+)$", ref)
+    m = re.fullmatch(r"([a-zA-Z])-(\d+)", ref)
     if m:
         return f"{m.group(1).upper()}-{int(m.group(2)):03d}"
     for kind in ("prd", "epic", "verify"):

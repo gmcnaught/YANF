@@ -115,7 +115,7 @@ def _scalar(raw):
         return False
     if low in ("null", "~", ""):
         return None
-    if _INT.match(raw):
+    if _INT.fullmatch(raw):
         return int(raw)
     return raw
 
@@ -162,6 +162,6 @@ def _fmt(v):
     if isinstance(v, int):
         return str(v)
     s = str(v)
-    if _NEEDS_QUOTES.search(s) or s.lower() in ("true", "false", "yes", "no", "null", "~") or _INT.match(s) or "," in s:
+    if _NEEDS_QUOTES.search(s) or s.lower() in ("true", "false", "yes", "no", "null", "~") or _INT.fullmatch(s) or "," in s:
         return '"' + s.replace('"', '\\"') + '"'
     return s
