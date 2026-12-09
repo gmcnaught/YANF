@@ -132,8 +132,10 @@ def _split_patterns(text):
 def pathspecs(pattern, limit=PATHSPEC_BUDGET):
     """(git pathspecs, warnings) for one of a rule's `paths` patterns.
 
-    A leading `/` anchors to the root and is removed; otherwise a pattern with no `/` gets `**/`
-    in front (it matches at any depth). One level of brace groups is expanded, at most `limit`
+    A leading `/` anchors to the root and is removed; otherwise a pattern with no `/`, not
+    counting a trailing `/**`, gets `**/` in front: `*.md` and `src/**` match at any depth, as
+    Claude Code matches them (docs/rules-loading.md), and `src/*.py` only at the root.
+    One level of brace groups is expanded, at most `limit`
     pathspecs. A nested brace group, or an empty pattern, gives a warning `unsupported-pattern`
     and no pathspec. Everything else is left for git to read.
     """
@@ -152,8 +154,12 @@ def _expand(pattern):
     text = pattern.strip()
     if text.startswith("/"):
         text = text[1:]
-    elif text and "/" not in text:
-        text = "**/" + text
+    else:
+        head = text
+        while head.endswith("/**"):  # `src/**` is read as `src`: that directory at any depth
+            head = head[:-3]
+        if head and "/" not in head:
+            text = "**/" + text
     if not text:
         return None, f"unsupported-pattern: empty pattern {pattern!r}"
     parts = _brace_parts(text)

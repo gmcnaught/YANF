@@ -337,9 +337,10 @@ written. The translation of a rule's pattern:
 
 | Pattern | Pathspecs |
 |---|---|
-| `src/**` | `:(glob)src/**` |
 | `*.md` (no `/`: any depth) | `:(glob)**/*.md` |
-| `/*.md` (leading `/`: the root, removed) | `:(glob)*.md` |
+| `src/**` (no `/` besides the trailing `/**`: a `src` directory at any depth) | `:(glob)**/src/**` |
+| `src/auth/**`, `src/*.py` (another `/`: from the root) | `:(glob)src/auth/**`, `:(glob)src/*.py` |
+| `/*.md`, `/src/**` (leading `/`: the root, removed) | `:(glob)*.md`, `:(glob)src/**` |
 | `src/*.{ts,tsx}` (one level of brace groups) | `:(glob)src/*.ts`, `:(glob)src/*.tsx` |
 | `src/{a,{b,c}}.ts` (a nested brace group) | none; warning `unsupported-pattern` |
 
@@ -347,8 +348,12 @@ A rule gets at most 1,000 pathspecs; those past that are dropped with a
 warning (`too-many-pathspecs`). A `{` that is never closed and a group
 without a comma are passed to git as written.
 
-Git's matcher stands in for Claude Code's, which YANF can't call. They agree
-on `**`, `*`, `?` and anchoring as translated above. They may differ on
+Git's matcher stands in for Claude Code's, which YANF can't call. The
+translation follows what a probe of Claude Code 2.1.340 observed
+([rules-loading.md](rules-loading.md)): `src/**` matched `pkg/src/b.py` as
+well as `src/a.py`, and `src/*.py` matched only at the root. A leading `/`
+and a pattern like `src/auth/**` were not probed; reading them as anchored
+is inferred. They may differ on
 `[...]` classes, on dotfiles, on nested brace groups and on brace ranges
 (`{1..3}`), so check a flag on a rule that uses those before acting on it.
 

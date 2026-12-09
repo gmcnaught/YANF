@@ -221,8 +221,45 @@ class PathspecTest(TuneCase):
                 self.assertEqual([w for w in warnings if "unsupported-pattern" in w] != [], warned, warnings)
                 self.assertEqual(warnings != [], warned)
 
+    def test_a_directory_pattern_matches_that_directory_at_any_depth(self):
+        """As Claude Code 2.1.340 does (T-100, docs/rules-loading.md, cases 8 and 9)."""
+        self.repo()
+        files = ("src/a.py", "pkg/src/b.py", "pkg/src/deep/c.py", "pkg/other.py")
+        for f in files:
+            self.write(f)
+        self.git("add", "--", *files)
+        config = Config.load(self.tmp)
+        for pattern, want in (
+            ("src/**", {"src/a.py", "pkg/src/b.py", "pkg/src/deep/c.py"}),
+            ("**/src/**", {"src/a.py", "pkg/src/b.py", "pkg/src/deep/c.py"}),
+            ("src/*.py", {"src/a.py"}),
+            ("/src/**", {"src/a.py"}),
+            ("pkg/src/**", {"pkg/src/b.py", "pkg/src/deep/c.py"}),
+            ("{src,pkg}/**", set(files)),
+        ):
+            with self.subTest(pattern=pattern):
+                specs, warnings = rules.pathspecs(pattern)
+                self.assertEqual((rules.tracked(config, specs), warnings), (want, []))
+
+    def test_a_rule_on_a_nested_directory_is_not_paths_gone(self):
+        self.repo()
+        self.write("pkg/src/b.py")
+        self.rule("src.md", '["src/**"]')
+        self.commit()
+        self.task("T-001", ["pkg/**"])
+        self.report("T-001", "2026-06-01T00:00:00Z", findings=["- [low] pkg/src/b.py:3 — a thing"])
+        row = self.ok("tune", "--days", "0", "--min-reports", "0")["rows"][0]
+        self.assertEqual((row["flags"], row["reports_in_area"], row["findings_in_area"]), ([], 1, 1))
+
     def test_translation(self):
         for pattern, want in (
+            ("src/**", [":(glob)**/src/**"]),
+            ("src/**/**", [":(glob)**/src/**/**"]),
+            ("/src/**", [":(glob)src/**"]),
+            ("src/auth/**", [":(glob)src/auth/**"]),
+            ("**/src/**", [":(glob)**/src/**"]),
+            ("src/*.py", [":(glob)src/*.py"]),
+            ("**", [":(glob)**/**"]),
             ("*.md", [":(glob)**/*.md"]),
             ("/*.md", [":(glob)*.md"]),
             ("/docs/*.md", [":(glob)docs/*.md"]),
