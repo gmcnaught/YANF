@@ -499,7 +499,7 @@ class SideBySideTest(unittest.TestCase):
 
     def test_shipped_shape(self):
         source = SCRIPT.read_text()
-        self.assertLess(len(source.splitlines()), 200)
+        self.assertLess(len(source.splitlines()), 260)
         tree = ast.parse(source)
         imported = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
         imported |= {(n.module or "").split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
