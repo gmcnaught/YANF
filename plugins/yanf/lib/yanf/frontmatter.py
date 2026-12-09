@@ -18,7 +18,8 @@ Anything outside this subset is a parse error rather than a silent guess.
 
 import re
 
-from .errors import YanfFail
+from .errors import YanfError, YanfFail
+from .util import has_refused
 
 _KEY = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):(?:\s+(.*)|\s*)$")
 _INT = re.compile(r"^-?\d+$")
@@ -114,15 +115,23 @@ def _scalar(raw):
         return False
     if low in ("null", "~", ""):
         return None
-    if _INT.match(raw):
+    if _INT.fullmatch(raw):
         return int(raw)
     return raw
 
 
 def dump(meta, body):
-    """Serialize meta and body back to a document. Key order is preserved."""
+    """Serialize meta and body back to a document. Key order is preserved.
+
+    A scalar or list entry that holds a refused character (util.REFUSED_CHARS) raises
+    `bad-value` (exit 2), naming the field and not the value: a line break in a value would
+    start a new frontmatter line.
+    """
     out = ["---"]
     for key, val in meta.items():
+        if has_refused(key) or any(has_refused(v) for v in (val if isinstance(val, list) else [val])):
+            raise YanfError(f"'{shown(key)}' holds a line break or another control character; "
+                            "give it on one line", code="bad-value")
         if isinstance(val, list):
             out.append(f"{key}: [{', '.join(_fmt(v) for v in val)}]")
         elif val is None:
@@ -138,6 +147,11 @@ def dump(meta, body):
     return text
 
 
+def shown(key):
+    """A field name for a message: refused characters replaced, and cut short."""
+    return "".join("?" if has_refused(c) else c for c in str(key))[:60]
+
+
 def _fmt(v):
     if v is True:
         return "true"
@@ -148,6 +162,6 @@ def _fmt(v):
     if isinstance(v, int):
         return str(v)
     s = str(v)
-    if _NEEDS_QUOTES.search(s) or s.lower() in ("true", "false", "yes", "no", "null", "~") or _INT.match(s) or "," in s:
+    if _NEEDS_QUOTES.search(s) or s.lower() in ("true", "false", "yes", "no", "null", "~") or _INT.fullmatch(s) or "," in s:
         return '"' + s.replace('"', '\\"') + '"'
     return s

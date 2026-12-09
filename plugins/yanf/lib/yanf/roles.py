@@ -3,8 +3,8 @@
 import re
 
 from . import log
-from .errors import YanfFail
-from .util import check_name
+from .errors import YanfError, YanfFail
+from .util import check_name, check_value
 
 AGENT_TEMPLATE = """---
 name: {slot}
@@ -41,6 +41,7 @@ description: Working knowledge for the {slot} role in this project. Use when act
 
 
 def new(config, slot, description=None):
+    check_value(description, "--description")  # it goes to the agent file's frontmatter
     check_name(slot, "role slot")
     root = config.root
     agent = root / ".claude" / "agents" / f"{slot}.md"
@@ -53,10 +54,15 @@ def new(config, slot, description=None):
             raise YanfFail(f"{p.relative_to(root)} already exists", code="exists")
     title = slot.replace("-", " ").title()
     desc = description or f"{title} for this project. Use for work in the {slot} role."
+    try:  # encoded before anything is made on disk
+        agent_data = AGENT_TEMPLATE.format(slot=slot, title=title, description=desc).encode("utf-8")
+        skill_data = SKILL_TEMPLATE.format(slot=slot, title=title).encode("utf-8")
+    except UnicodeEncodeError:
+        raise YanfError("--description isn't valid UTF-8 text", code="bad-value") from None
     agent.parent.mkdir(parents=True, exist_ok=True)
     skill.parent.mkdir(parents=True, exist_ok=True)
-    agent.write_text(AGENT_TEMPLATE.format(slot=slot, title=title, description=desc), encoding="utf-8")
-    skill.write_text(SKILL_TEMPLATE.format(slot=slot, title=title), encoding="utf-8")
+    agent.write_bytes(agent_data)
+    skill.write_bytes(skill_data)
 
     text = cfg_path.read_text(encoding="utf-8")
     line = f'{slot} = "local:{slot}"'

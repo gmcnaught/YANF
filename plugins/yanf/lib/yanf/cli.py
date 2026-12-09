@@ -26,7 +26,7 @@ from .errors import YanfError, YanfFail
 from .output import Result, error_result, table
 from .schemas import TEMPLATES
 from .trackers import common as tracker_common, get_tracker
-from .util import actor, as_list, check_name, now_iso
+from .util import actor, as_list, check_name, check_value, now_iso
 from .validate import validate_artifact, validate_repo
 
 # ---------------------------------------------------------------------------
@@ -84,7 +84,19 @@ def cmd_init(args):
 # new
 
 
+# Values `yanf new` writes to frontmatter, by kind: (attribute, the name a refusal gives it).
+# Checked on the text as given, before as_list or normalize_ref strips it.
+_NEW_VALUES = {
+    "intake": (("title", "the title"), ("source", "--source")),
+    "prd": (("title", "--title"), ("intake", "--intake")),
+    "epic": (("title", "--title"),),
+    "task": (("title", "the title"), ("risk_why", "--risk-why"), ("scope", "--scope")),
+}
+
+
 def cmd_new(args):
+    for attr, what in _NEW_VALUES.get(args.kind, ()):
+        check_value(getattr(args, attr, None), what)
     repo = _repo(args)
     now = now_iso()
     kind = args.kind
@@ -265,6 +277,8 @@ def cmd_next(args):
 
 
 def cmd_advance(args):
+    if args.status == "blocked":  # the one move that writes the reason to the file (blocked_reason)
+        check_value(args.why, "--why")
     repo = _repo(args)
     art, side = lifecycle.advance(repo, normalize_ref(args.ref), args.status, args.why,
                                   allow_unchecked=args.allow_unchecked)
@@ -275,6 +289,11 @@ def cmd_advance(args):
 
 
 def cmd_gate(args):
+    if args.action == "approve":
+        check_value(args.as_, "--as")
+        check_value(args.quote, "--quote")
+        if not args.as_:
+            actor(check=True)  # the approval's name, when --as doesn't give one
     repo = _repo(args)
     ref = normalize_ref(args.ref)
     if args.action == "check":
@@ -445,6 +464,7 @@ def cmd_readiness(args):
 
 
 def cmd_review(args):
+    reviewer = actor(check=True)  # first of all: it is the report's `reviewer`
     repo = _repo(args)
     task = repo.get(normalize_ref(args.task))
     if task.type != "task":
@@ -505,7 +525,7 @@ def cmd_review(args):
     if path.exists():
         raise YanfFail(f"{task.ref} already has a verify report for this build", code="exists", ref=task.ref)
     findings = "\n".join(f"- {f}" for f in (args.finding or [])) or "None."
-    meta = {"task": task.ref, "result": verdict, "created": now_iso(), "reviewer": actor(),
+    meta = {"task": task.ref, "result": verdict, "created": now_iso(), "reviewer": reviewer,
             "check_evidence": _rel(repo, evidence) if evidence.is_file() else None,
             "checks_passed": check_ok, "unchecked": bool(args.allow_unchecked and not bound),
             "commit": commit}
@@ -558,6 +578,8 @@ def cmd_commit(args):
 
 
 def cmd_risk(args):
+    if args.action == "set":
+        check_value(args.why, "--why")
     repo = _repo(args)
     task = repo.get(normalize_ref(args.task))
     if task.type != "task":
@@ -613,6 +635,8 @@ def cmd_hook(args):
 
 
 def cmd_tracker(args):
+    if args.action == "record":
+        check_value(args.key, "the key")  # before record strips it
     repo = _repo(args)
     tr = get_tracker(repo)
     if args.action == "comment":
@@ -801,12 +825,25 @@ COMMANDS = {
 }
 
 
+class Parser(argparse.ArgumentParser):
+    """A parser that takes each option under its full name only.
+
+    argparse would accept any unambiguous prefix (`--allow` for `--allow-unchecked`), so one
+    option would have many spellings. Subparsers are made with their parent's class, so every
+    parser in the tree refuses a shortened name: exit 2, argparse's own usage error.
+    """
+
+    def __init__(self, *args, **kwargs):
+        kwargs["allow_abbrev"] = False
+        super().__init__(*args, **kwargs)
+
+
 def build_parser():
-    common = argparse.ArgumentParser(add_help=False)
+    common = Parser(add_help=False)
     common.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="print one JSON object")
     common.add_argument("--root", default=argparse.SUPPRESS, help="project directory (default: search upward)")
 
-    p = argparse.ArgumentParser(prog="yanf", parents=[common], description="YANF engine")
+    p = Parser(prog="yanf", parents=[common], description="YANF engine")
     p.add_argument("--version", action="version", version=f"yanf {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
 
