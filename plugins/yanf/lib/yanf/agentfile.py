@@ -13,7 +13,7 @@ import hashlib
 import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .errors import YanfFail
@@ -52,7 +52,17 @@ _GENERATED_KEYS = ("name", "tools", "model", "effort", "skills")
 
 @dataclass(frozen=True)
 class AgentFile:
-    """What `parse` read. `tools` is None when the file has no `tools` line."""
+    """What `parse` read.
+
+    `tools` is None when the file has no `tools` line: the agent has every tool. It is `[]` for
+    an empty `tools:` line. That is the narrow reading, used so that no overlay tool fits within
+    it; YAML reads the line as null, and Claude Code may then give the agent every tool. Don't
+    report such a base as having no tools.
+
+    `disallowed_tools` is the `disallowedTools` list, `[]` without one. Which of `tools` and
+    `disallowedTools` wins in Claude Code is not known here, so `generate` writes no tool that
+    the base disallows.
+    """
 
     tools: list | None
     skills: list
@@ -60,6 +70,7 @@ class AgentFile:
     effort: str | None
     body: str
     keys: list
+    disallowed_tools: list = field(default_factory=list)
 
 
 class _Entry:
@@ -290,6 +301,7 @@ def _read(text):
         effort=_scalar(lines, by_key["effort"]) if "effort" in by_key else None,
         body=body,
         keys=[e.key for e in entries],
+        disallowed_tools=_names(lines, by_key["disallowedTools"]) if "disallowedTools" in by_key else [],
     )
     return agent, lines, entries
 
@@ -352,6 +364,12 @@ def _sha(text):
 # ---------------------------------------------------------------------------- generate
 
 
+def _disallowed(tools, disallowed):
+    """The names in `tools` that `disallowed` lists, as a name (`Bash`) or with a pattern (`Bash(rm *)`)."""
+    refused = {entry.split("(", 1)[0].strip(" ") for entry in disallowed}
+    return [name for name in tools if name in refused]
+
+
 def _checked_values(base, slot, ref, tools, model, effort, add_skills, charter, overlay_sha256):
     """Refuse (ValueError: the caller's mistake) any value that could add a line or widen the base."""
     if not isinstance(slot, str) or not NAME_RE.fullmatch(slot):
@@ -366,6 +384,11 @@ def _checked_values(base, slot, ref, tools, model, effort, add_skills, charter, 
                 raise ValueError(f"not a plain tool name: {name!r}")
         if base.tools is not None and any(name not in base.tools for name in tools):
             raise ValueError(f"tools {list(tools)!r} are not all in the base's {base.tools!r}")
+        if _disallowed(tools, base.disallowed_tools):
+            raise ValueError(
+                f"tools {_disallowed(tools, base.disallowed_tools)!r} are in the base's disallowedTools "
+                f"{base.disallowed_tools!r}"
+            )
     for what, value in (("model", model), ("effort", effort)):
         if value is not None and (not isinstance(value, str) or not _VALUE_RE.fullmatch(value)):
             raise ValueError(f"not a plain {what}: {value!r}")
@@ -377,7 +400,7 @@ def _checked_values(base, slot, ref, tools, model, effort, add_skills, charter, 
                 raise ValueError(f"not a skill name: {name!r}")
     if charter is not None and not isinstance(charter, str):
         raise ValueError("charter must be text")
-    if overlay_sha256 is not None and (not isinstance(overlay_sha256, str) or not _HEX_RE.fullmatch(overlay_sha256)):
+    if not isinstance(overlay_sha256, str) or not _HEX_RE.fullmatch(overlay_sha256):
         raise ValueError(f"overlay_sha256 must be 64 lowercase hex digits, got {overlay_sha256!r}")
 
 
@@ -395,15 +418,17 @@ def _write_skill(name):
     return f'"{name}"'
 
 
-def generate(base_text, slot, base, *, tools=None, model=None, effort=None, add_skills=None, charter=None,
-             overlay_sha256=None):
+def generate(base_text, slot, base, *, overlay_sha256, tools=None, model=None, effort=None, add_skills=None,
+             charter=None):
     """The text of the generated agent `yanf-<slot>`, from the base's text and the overlay's values.
 
     The base's frontmatter with `name` replaced, `tools`, `model` and `effort` replaced where
     given, and `skills` extended by `add_skills`; then the marker line; then the base's body;
     then the charter section. Every other frontmatter line is kept byte for byte. A value that
-    is None changes nothing; no `overlay_sha256` is written as the hash of nothing. The same
-    inputs give the same bytes.
+    is None changes nothing; `overlay_sha256` is required. The same inputs give the same bytes.
+
+    `tools` must be within the base's `tools` when it has that line (an empty line accepts
+    nothing), and must name no tool in the base's `disallowedTools`.
 
     Raises YanfFail `bad-base` for a base `parse` refuses, and ValueError for a value that the
     overlay's checks should already have refused (it could add a line, or widen the base).
@@ -447,7 +472,7 @@ def generate(base_text, slot, base, *, tools=None, model=None, effort=None, add_
     values = {
         "base": base,
         "base_sha256": _sha(text),
-        "overlay_sha256": overlay_sha256 or hashlib.sha256(b"").hexdigest(),
+        "overlay_sha256": overlay_sha256,
         "content_sha256": _sha(head + body),
     }
     result = head + MARKER_PREFIX + "".join(f" {k}={v}" for k, v in values.items()) + " -->\n" + body
@@ -459,6 +484,8 @@ def generate(base_text, slot, base, *, tools=None, model=None, effort=None, add_
         raise ValueError(f"the generated agent doesn't read back ({e.message})") from None
     if (
         {"tools": back.tools, "model": back.model, "effort": back.effort, "skills": back.skills} != expected
+        or back.disallowed_tools != agent.disallowed_tools
+        or (tools is not None and _disallowed(back.tools, back.disallowed_tools))
         or marker(result) != values
         or content_sha256(result) != values["content_sha256"]
     ):

@@ -361,6 +361,7 @@ class ParseTest(unittest.TestCase):
 
 class GenerateTest(unittest.TestCase):
     def generate(self, base=EXAMPLE_BASE, slot="reviewer", ref="yanf-sdlc:principal-reviewer", **values):
+        values.setdefault("overlay_sha256", H)
         return agentfile.generate(base, slot, ref, **values)
 
     def without_marker(self, text):
@@ -488,8 +489,41 @@ class GenerateTest(unittest.TestCase):
         self.assertEqual(m["overlay_sha256"], H)
         self.assertNotEqual(agentfile.content_sha256(out + "x"), m["content_sha256"])
 
-    def test_no_overlay_hash_is_the_hash_of_nothing(self):
-        self.assertEqual(agentfile.marker(self.generate())["overlay_sha256"], hashlib.sha256(b"").hexdigest())
+    def test_the_overlay_hash_is_required(self):
+        with self.assertRaises(TypeError):
+            agentfile.generate(EXAMPLE_BASE, "reviewer", "yanf-sdlc:principal-reviewer")
+        with self.assertRaises(ValueError):
+            self.generate(overlay_sha256=None)
+
+    def test_a_tool_the_base_disallows_is_refused(self):
+        # Whether `tools` or `disallowedTools` wins in Claude Code is not known here.
+        bases = {
+            "no tools line": fm("name: a", "disallowedTools: Bash, Write(./src/**)"),
+            "a tools line": fm("name: a", "tools: Bash, Read, Write, Grep", "disallowedTools: [Bash, 'Write(./src/**)']"),
+            "a block list": fm("name: a", "disallowedTools:", "  - Bash", "  - Write(./src/**)"),
+        }
+        for name, base in bases.items():
+            with self.subTest(name):
+                self.assertEqual(agentfile.parse(base).disallowed_tools, ["Bash", "Write(./src/**)"])
+                for tools in (["Bash", "Read"], ["Bash"], ["Read", "Write"]):
+                    with self.assertRaises(ValueError):
+                        self.generate(base, tools=tools)
+                out = self.generate(base, tools=["Read", "Grep"])
+                self.assertEqual(agentfile.parse(out).tools, ["Read", "Grep"])
+                self.assertEqual(agentfile.parse(out).disallowed_tools, ["Bash", "Write(./src/**)"])
+                # Without an overlay `tools`, the base's own lines are copied as they are.
+                self.assertEqual(agentfile.parse(self.generate(base)).tools, agentfile.parse(base).tools)
+        self.assertEqual(agentfile.parse(EXAMPLE_BASE).disallowed_tools, [])
+        self.assertEqual(agentfile.parse(fm("name: a", "disallowedTools:")).disallowed_tools, [])
+        for line in ("disallowedTools: Bash # why", "disallowedTools: >-", "disallowedTools: &a Bash"):
+            with self.subTest(line=line), self.assertRaises(YanfFail) as cm:
+                agentfile.parse(fm("name: a", line))
+            self.assertEqual(cm.exception.code, "bad-base")
+
+    def test_an_empty_tools_line_accepts_no_tool(self):
+        # YAML reads `tools:` as null, which Claude Code may treat as every tool; parse says [].
+        with self.assertRaises(ValueError):
+            self.generate(fm("name: a", "tools:"), tools=["Read"])
 
     def test_a_bad_base_is_refused(self):
         with self.assertRaises(YanfFail) as cm:
