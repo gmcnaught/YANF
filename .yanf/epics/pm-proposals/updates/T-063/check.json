@@ -1,74 +1,42 @@
 {
   "suite": "default",
-  "ran_at": "2026-12-09T18:28:01Z",
-  "ok": false,
-  "total_seconds": 158.7,
+  "ran_at": "2026-12-09T18:31:49Z",
+  "ok": true,
+  "total_seconds": 86.23,
   "budget_seconds": 120,
-  "over_budget": true,
+  "over_budget": false,
   "checks": [
     {
       "name": "validate",
       "command": "python3 plugins/yanf/bin/yanf validate",
       "ok": true,
       "exit_code": 0,
-      "seconds": 2.72
+      "seconds": 0.36
     },
     {
       "name": "components",
       "command": "python3 plugins/yanf/bin/yanf components",
       "ok": true,
       "exit_code": 0,
-      "seconds": 0.16
+      "seconds": 0.07
     },
     {
       "name": "test",
       "command": "python3 tests/parallel.py",
-      "ok": false,
-      "exit_code": 1,
-      "seconds": 154.66,
-      "summary": [
-        "FAIL: test_long_adversarial_text_is_redacted_quickly (test_hostcli.NewFormatRedactionTest.test_long_adversarial_text_is_redacted_quickly) [quoted query values]",
-        "Traceback (most recent call last):",
-        "self.assertLess(time.perf_counter() - start, 2, name)",
-        "AssertionError: 2.601195332943462 not less than 2 : quoted query values",
-        "ERROR: test_a_nested_registration_whose_directory_is_gone (test_worktree_remove.RemovedTest.test_a_nested_registration_whose_directory_is_gone)",
-        "Traceback (most recent call last):",
-        "FileNotFoundError: [Errno 2] No such file or directory: '/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-p1bu435y/project/.git/objects/pack/.tmp-57848-pack-70f842d11b17efe9530ca325c8dee54d444dbe58.pack'",
-        "FAILED (failures=1, errors=1)"
-      ],
-      "tail": [
-        "    ~~~~~~~~~~~~~~~~~^^^^^^^",
-        "  File \"/Users/gmcnaught/projects/YANF/.yanf/worktrees/T-063/tests/helpers.py\", line 142, in use_template",
-        "    self._copy_template(path)",
-        "    ~~~~~~~~~~~~~~~~~~~^^^^^^",
-        "  File \"/Users/gmcnaught/projects/YANF/.yanf/worktrees/T-063/tests/helpers.py\", line 163, in _copy_template",
-        "    _repoint(path, moves)",
-        "    ~~~~~~~~^^^^^^^^^^^^^",
-        "  File \"/Users/gmcnaught/projects/YANF/.yanf/worktrees/T-063/tests/helpers.py\", line 380, in _repoint",
-        "    for rel in _carriers(template):",
-        "               ~~~~~~~~~^^^^^^^^^^",
-        "  File \"/Users/gmcnaught/projects/YANF/.yanf/worktrees/T-063/tests/helpers.py\", line 362, in _carriers",
-        "    with open(p, \"rb\") as f:",
-        "         ~~~~^^^^^^^^^",
-        "FileNotFoundError: [Errno 2] No such file or directory: '/private/var/folders/sc/v2bl8sw55sb01fk2k4rhjd2c0000gn/T/yanf-test-tpl-p1bu435y/project/.git/objects/pack/.tmp-57848-pack-70f842d11b17efe9530ca325c8dee54d444dbe58.pack'",
-        "",
-        "----------------------------------------------------------------------",
-        "Ran 1451 tests in 154.399s",
-        "",
-        "FAILED (failures=1, errors=1)",
-        "parallel: 1451 tests in 56 modules, 8 workers"
-      ]
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 84.44
     },
     {
       "name": "hygiene",
       "command": "if command -v pre-commit >/dev/null; then pre-commit run --all-files; elif command -v uvx >/dev/null; then uvx pre-commit@4.7.0 run --all-files; else echo 'error: pre-commit is not installed. Fix: pipx install pre-commit, or uv tool install pre-commit, then run yanf check again.'; exit 1; fi",
       "ok": true,
       "exit_code": 0,
-      "seconds": 1.17
+      "seconds": 1.35
     }
   ],
   "cwd": "/Users/gmcnaught/projects/YANF/.yanf/worktrees/T-063",
-  "head": "48a03d63b4fe19809ee2e2bc8720420dbcec447c8cf3ea754a128e4c9cc05129",
+  "head": "eae0a766dcd5019b5c3a631914db1a00f968e665cf27e63d3d8579d8aab8d260",
   "branch": "yanf/pm-proposals/T-063",
-  "clean": false
+  "clean": true
 }

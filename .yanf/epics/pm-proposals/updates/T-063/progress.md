@@ -29,3 +29,5 @@
   the 120 s budget): the wall-clock test `test_long_adversarial_text_is_redacted_quickly`
   (2.6 s vs 2 s) and one error in `test_worktree_remove`, which passes alone (29 tests).
   Rerunning when load drops.
+- Check: rerun at load average 11, same commit `eae0a76`: PASS in 86.23 s (validate,
+  components, test 84.44 s, hygiene). Both earlier failures were load-related.
