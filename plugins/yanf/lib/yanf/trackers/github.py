@@ -39,7 +39,9 @@ none. That issue is not a YANF artifact: it carries no `yanf-ref` label, so
 `sync` never reads or changes it.
 """
 
+import hmac
 import json
+import os
 import re
 from typing import NamedTuple
 from urllib.parse import quote
@@ -185,8 +187,28 @@ def _installation_token_refusal(r):
     return "HTTP 403" in text and INSTALLATION_REFUSAL in text
 
 
+def _gh_uses_the_workflow_token():
+    """True when this is a GitHub Actions run and the token `gh` will use on github.com is
+    the workflow's own `GITHUB_TOKEN`, the one that posts as `github-actions[bot]`.
+
+    Every GitHub App's installation token gets the same 403 from `/user`, so the refusal
+    alone doesn't say whose token it is. `gh` takes its token for github.com from `GH_TOKEN`,
+    then `GITHUB_TOKEN` (an empty one counts as unset), then its stored credentials. So:
+    `GITHUB_ACTIONS` must be `true`, `GITHUB_TOKEN` must be set, and the first of the two
+    that is set must equal it. A token from gh's stored credentials is not the workflow's.
+
+    The values are compared here (`hmac.compare_digest`) and go nowhere else: never into a
+    result, an error, the log or stderr.
+    """
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return False
+    workflow = os.environ.get("GITHUB_TOKEN") or ""
+    used = os.environ.get("GH_TOKEN") or workflow
+    return bool(workflow) and hmac.compare_digest(used.encode(), workflow.encode())
+
+
 def _reply_author(r):
-    """The `user.id` in a comment write's reply (an int), or None when it carries none."""
+    """The `user.id` in the reply to adding a comment (an int), or None when it carries none."""
     try:
         user = json.loads(r.stdout or "null").get("user")
     except (ValueError, AttributeError):
@@ -196,9 +218,9 @@ def _reply_author(r):
 
 
 def posted_as_warnings(account_id, author):
-    """The `warnings` line when a comment yanf just wrote came back with an author other
-    than `account_id` (`author` is `_reply_author`'s; None, no author in the reply, warns
-    of nothing)."""
+    """The `warnings` line when a comment yanf just added came back with an author other
+    than `account_id` (`author` is `_reply_author`'s; None, no author in the reply or an
+    edit, warns of nothing)."""
     if author is None or author == account_id:
         return []
     return [f"the comment was written as account {author}, not {account_id}, the account yanf takes as its own: "
@@ -655,10 +677,12 @@ class GitHubTracker:
           never used in its place.
         - When the call fails the way it does for a GitHub App installation token (Actions'
           `GITHUB_TOKEN`: `_installation_token_refusal`), `account_id` is taken on trust only
-          if it is `GITHUB_ACTIONS_BOT_ID` and the host is github.com. Any other value, or any
-          other host, is YanfError `config`.
+          if it is `GITHUB_ACTIONS_BOT_ID`, the host is github.com, and the token is the
+          workflow's own (`_gh_uses_the_workflow_token`: any App's token fails the same way).
+          Anything else is YanfError `config`.
         - When the call fails any other way, `gh-failed`, set or not.
-        After a write the callers compare the reply's author with this id (`posted_as_warnings`).
+        After adding a comment the callers compare the reply's author with this id
+        (`posted_as_warnings`).
 
         Callers run this before any write, so a failure posts and creates nothing.
         """
@@ -688,6 +712,13 @@ class GitHubTracker:
                                 f"trust only when it is {GITHUB_ACTIONS_BOT_ID}, the id of github-actions[bot] on "
                                 "github.com (the account Actions' GITHUB_TOKEN posts as); nothing was posted",
                                 code="config")
+            if not _gh_uses_the_workflow_token():
+                raise YanfError(f"[tracker] account_id in yanf.toml is {GITHUB_ACTIONS_BOT_ID}, the id of "
+                                "github-actions[bot], and gh's token is an installation token, but not the "
+                                "workflow's own: yanf takes that id on trust only in a GitHub Actions run "
+                                "(GITHUB_ACTIONS is true) where the token gh uses (GH_TOKEN, then GITHUB_TOKEN) "
+                                "is the workflow's GITHUB_TOKEN. Another GitHub App's token posts as another "
+                                "account; nothing was posted", code="config")
             return configured
         try:
             data = json.loads(r.stdout or "null")
@@ -762,7 +793,9 @@ class GitHubTracker:
 
     def _upsert_marked(self, remote, number, marker, body, account_id):
         """Keep one comment per marker on issue `number`: `(action, url, ignored, author)`,
-        `author` being the `user.id` in the write's reply (None if it carried none).
+        `author` being the `user.id` in a create's reply (None if it carried none, and None
+        for an edit: GitHub's reply to an edit names the comment's first author, whoever
+        edited it, so it says nothing about the account that wrote).
 
         The comment is `marker`, a newline, then `body`. A comment is ours when its first
         line (stripped) is the marker and its author's `user.id` is the int `account_id`
@@ -797,7 +830,7 @@ class GitHubTracker:
             raise YanfFail(f"gh couldn't edit the comment on issue #{number}: {_reason(r)}", code="gh-failed")
         listed = ours.get("html_url")
         listed = hostcli.redact(listed) if isinstance(listed, str) and listed else None
-        return "updated", self._comment_url(r) or listed, ignored, _reply_author(r)
+        return "updated", self._comment_url(r) or listed, ignored, None
 
     # -- the digest issue ----------------------------------------------------------------
 

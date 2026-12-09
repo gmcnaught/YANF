@@ -6,11 +6,14 @@ taken on trust past what the token allows (a repository admin's token may edit a
 
 - a person's token (`gh api user` answers): `account_id` must equal the id it answered, or the
   command exits 2 `config` naming both, and nothing is written;
-- an installation token: `account_id` must be the id of `github-actions[bot]` on github.com, or
-  the command exits 2 `config`, and nothing is written;
+- an installation token: `account_id` must be the id of `github-actions[bot]` on github.com, and
+  the token must be the workflow's own (`GITHUB_ACTIONS` is `true` and the token `gh` uses,
+  `GH_TOKEN` then `GITHUB_TOKEN`, equals `GITHUB_TOKEN`: any GitHub App's token gets the same
+  403), or the command exits 2 `config`, and nothing is written;
 - any other failure of `gh api user`: `gh-failed`, as when it is unset;
 - a value that isn't a positive integer: exit 2 `config` with no `gh` call at all.
-After a write, a reply whose `user.id` isn't the id in use adds a warning.
+After a create, a reply whose `user.id` isn't the id in use adds a warning. An edit's reply
+names the comment's first author whoever edited it, so it is not compared.
 
 The cases run against the FakeGitHub double: no network, and nothing read from the machine's git
 identity (the ids are the double's). The bases are the comment and post cases of
@@ -19,6 +22,8 @@ not collected a second time.
 """
 
 import json
+import os
+import secrets
 from unittest import mock
 
 import helpers  # noqa: F401  (every test module imports it: it installs the subprocess guard)
@@ -37,6 +42,23 @@ IGNORED = "ignored {} comment(s) by other accounts carrying this marker"
 HOST = ["--hostname", "ghe.example.com"]
 DENIED = "yanf gate approve prd/login"  # a Bash command the hook denies whatever yanf.toml's tracker says
 ACCOUNT_CALL = ["api", "user"]
+# Stand-ins for tokens, made at run time and shaped like no real one: the workflow's own
+# (`GITHUB_TOKEN` in Actions) and another GitHub App's installation token.
+WORKFLOW_TOKEN = "workflow-" + secrets.token_hex(8)
+OTHER_APP_TOKEN = "other-app-" + secrets.token_hex(8)
+
+# name -> `environment`'s arguments: an installation token that isn't the workflow's own.
+# Each gets the same 403 from `gh api user` as the workflow's token does.
+NOT_THE_WORKFLOWS = {
+    "another App's token in GH_TOKEN, which gh uses first": {"gh_token": OTHER_APP_TOKEN},
+    "another App's token in GH_TOKEN and no GITHUB_TOKEN": {"gh_token": OTHER_APP_TOKEN, "github_token": None},
+    "no token in the environment (gh's stored one)": {"github_token": None},
+    "empty tokens": {"github_token": "", "gh_token": ""},
+    "outside Actions": {"actions": None},
+    "outside Actions, GH_TOKEN the same": {"actions": None, "gh_token": WORKFLOW_TOKEN},
+    "GITHUB_ACTIONS false": {"actions": "false"},
+    "GITHUB_ACTIONS another word": {"actions": "1"},
+}
 
 # name -> the TOML value: none is a positive integer
 BAD_VALUES = {
@@ -61,14 +83,31 @@ class AccountIdMixin:
     command, return `(exit code, parsed JSON)`) and `serve(extra=())` (script the next run's
     reads, and forget the calls made so far)."""
 
-    def configure(self, value=None, token="installation"):
+    def environment(self, actions=None, github_token=None, gh_token=None):
+        """Set the three variables that say whose token `gh` uses, for the rest of the test
+        (None: unset). The machine's own values, a CI runner's included, never reach a case."""
+        patcher = mock.patch.dict(os.environ)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for name, value in (("GITHUB_ACTIONS", actions), ("GITHUB_TOKEN", github_token), ("GH_TOKEN", gh_token)):
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+    def configure(self, value=None, token="installation", **env):
         """Set `account_id` and the token `gh` holds: `"person"` (`gh api user` answers the
-        double's account, OWNER) or `"installation"` (it gets the 403; what the double then
-        adds is written by BOT, as the workflow's token would)."""
+        double's account, OWNER; not in Actions, no token in the environment) or
+        `"installation"` (it gets the 403; what the double then adds is written by BOT, as
+        the workflow's token would). An installation token is the workflow's own unless
+        `env` says otherwise (`environment`'s arguments): in Actions, `GITHUB_TOKEN` set,
+        no `GH_TOKEN`."""
         self.set_tracker(table(value))
         if token == "person":
+            self.environment(**env)
             self.gh.serve_account(id=OWNER)
         else:
+            self.environment(**{"actions": "true", "github_token": WORKFLOW_TOKEN, **env})
             self.gh.fail_account(FORBIDDEN)
             self.gh.account_id = BOT
 
@@ -178,6 +217,36 @@ class AccountIdMixin:
                 self.assertEqual(self.bodies(self.N), [])
                 self.assertEqual(rp.state(self.tmp), before)
 
+    def test_an_installation_token_that_is_not_the_workflows_is_refused_even_with_the_bots_id(self):
+        for name, env in NOT_THE_WORKFLOWS.items():
+            with self.subTest(name):
+                self.configure(BOT, **env)
+                # the bot's marker comment: what another App's token would have had the pass edit
+                self.serve(extra=[{"id": 901, "body": self.sent("the bot's"), "author_id": BOT}])
+                before = rp.state(self.tmp)
+                got, res = self.run_keyed("new")
+                self.assertEqual((got, [e["code"] for e in res["errors"]]), (2, ["config"]), res)
+                self.assertEqual((res["ok"], res["data"]), (False, None))
+                self.assertEqual(self.calls(), [ACCOUNT_CALL])
+                self.assertIn("GITHUB_TOKEN", res["errors"][0]["message"])
+                for token in (WORKFLOW_TOKEN, OTHER_APP_TOKEN):
+                    self.assertNotIn(token, json.dumps(res))
+                self.assertEqual(self.bodies(self.N), [])
+                self.assertEqual(rp.state(self.tmp), before)
+
+    def test_the_workflows_token_named_in_gh_token_too_is_accepted(self):
+        self.configure(BOT, gh_token=WORKFLOW_TOKEN)
+        self.serve(extra=[{"id": 901, "body": self.sent("old"), "author_id": BOT}])
+        data = self.done("new")
+        self.assertEqual(self.writes_made(), [self.edit(901, self.sent("new"))])
+        self.assertEqual((data["action"], data["warnings"]), ("updated", []))
+
+    def test_a_persons_token_in_actions_is_checked_as_a_persons(self):
+        # `gh api user` answered, so the environment isn't what decides
+        self.configure(OWNER, token="person", actions="true", github_token=WORKFLOW_TOKEN, gh_token=OTHER_APP_TOKEN)
+        self.serve(extra=[{"id": 901, "body": self.sent("old"), "author_id": OWNER}])
+        self.assertEqual(self.done("new")["action"], "updated")
+
     def test_an_installation_token_on_another_host_is_refused_even_with_the_bots_id(self):
         self.configure(BOT)  # github.com's id: another host numbers its own accounts
         remote = github.Remote("ghe.example.com", "o", "r")
@@ -210,14 +279,14 @@ class AccountIdMixin:
         self.assertEqual(len(data["warnings"]), 1, data["warnings"])
         self.assertIn(f"written as account {OWNER}, not {BOT},", data["warnings"][0])
 
-    def test_an_edited_comment_by_another_account_than_the_one_in_use_is_warned_of(self):
+    def test_an_edit_warns_of_nothing_its_reply_names_the_comments_first_author(self):
+        # GitHub's reply to an edit carries the comment's original author, whoever edited it:
+        # here the account in use, since only its own comments are edited
         self.configure(OWNER, token="person")
         self.serve(extra=[{"id": 901, "body": self.sent("old"), "author_id": OWNER}])
-        self.script_reply("issues/comments/901", OTHER)
+        self.script_reply("issues/comments/901", OWNER)
         data = self.done("new")
-        self.assertEqual(data["action"], "updated")
-        self.assertEqual(len(data["warnings"]), 1, data["warnings"])
-        self.assertIn(f"written as account {OTHER}, not {OWNER},", data["warnings"][0])
+        self.assertEqual((data["action"], data["warnings"]), ("updated", []))
 
     def test_a_reply_by_the_account_in_use_warns_of_nothing(self):
         self.configure(BOT)
@@ -389,10 +458,13 @@ class PostAccountIdTest(AccountIdMixin, rp.DigestCase):
         self.assertEqual(self.gh.pins(), [])
 
     def test_a_refused_id_creates_no_digest_issue_label_or_pin(self):
-        for name, value, token in (("the owner's id, an installation token", OWNER, "installation"),
-                                   ("the bot's id, a person's token", BOT, "person")):
+        for name, value, token, env in (
+                ("the owner's id, an installation token", OWNER, "installation", {}),
+                ("the bot's id, a person's token", BOT, "person", {}),
+                ("the bot's id, another App's token", BOT, "installation", {"gh_token": OTHER_APP_TOKEN}),
+                ("the bot's id, outside Actions", BOT, "installation", {"actions": None})):
             with self.subTest(name):
-                self.configure(value, token=token)
+                self.configure(value, token=token, **env)
                 self.gh.serve_digest_issues(open=[], closed=[])
                 self.mark()
                 self.refused(2, "config")
