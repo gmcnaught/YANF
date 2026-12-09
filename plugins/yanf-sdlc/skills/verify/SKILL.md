@@ -34,7 +34,15 @@ worktree path, the base branch and this brief:
 > Verify T-NNN as the <slot> step. Read the task, the check evidence and the
 > diff (`git -C <worktree> diff <base>...HEAD`). Judge it against every
 > acceptance criterion; say which ones the evidence proves and which it
-> doesn't. Rank findings [high]/[medium]/[low] with file:line.
+> doesn't. Return each finding as one line, most severe first:
+> `[<severity>] [<category>] <path>[:<line>] — <text>`, or
+> `[<severity>] [<category>] <text>` when it is about no one file. Severity is
+> high, medium, low or info. Category is criteria, correctness, security,
+> scope, contracts, risk, fit, tests, docs or other, or one the project adds
+> in `[review] categories`. The path is relative to the repository root, not
+> to the worktree. The dash is an em dash with a space on each side.
+
+The severities and categories are defined in `yanf-sdlc:practice-review`.
 
 Before the first dispatch, run `yanf tune --task T-NNN`. It lists the
 project's rule files (`.claude/rules/`) that match the task's files. When it
@@ -48,13 +56,18 @@ a reviewer that reads the change through `git diff` gets none without this.
 If the command fails, dispatch without the list and report its error code in
 the result.
 
-- **Earlier steps** (e.g. `qa`) return findings as text. They don't record.
+- **Earlier steps** (e.g. `qa`, a specialist reviewer) return findings as
+  text, in that format. They don't record.
 - **The last step** (by default `reviewer`) gets the earlier findings in its
-  brief and records the one verdict, with a review guide for the person who
-  reviews the pull request:
+  brief and records the one verdict, with one `--finding` per finding and a
+  review guide for the person who reviews the pull request:
   ```
-  yanf review record T-NNN --verdict PASS|FAIL --summary "…" --finding "…" --guide "…"
+  yanf review record T-NNN --verdict PASS|FAIL --summary "…" \
+    --finding "[high] [correctness] src/x.py:42 — …" --guide "…"
   ```
+  If it exits 2 `usage` about a finding, the error names which one (first,
+  second…) and the allowed values. Correct that line and record again. Never
+  drop a finding to get the command through.
 - When two steps resolve to the same agent (the default `qa` and `reviewer`),
   dispatch it once with both briefs: QA first, then review.
 
