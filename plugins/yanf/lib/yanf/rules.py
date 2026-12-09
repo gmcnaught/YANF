@@ -1,4 +1,5 @@
 """Project rules (`.claude/rules/**/*.md`) and `yanf tune`, the report that flags stale ones.
+`yanf tune --task` lists the rules that match a task's files, for a reviewer's brief.
 
 A rule is a Markdown file Claude Code loads by itself; an optional `paths:` frontmatter field
 scopes it to matching files. This module only reads: the rule files, the verify reports under
@@ -19,7 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import frontmatter, worktree
+from . import frontmatter, risk, worktree
 from .errors import YanfFail
 from .output import Result, table
 from .util import REFUSED_CHARS, age_days, as_list, now_iso, parse_iso
@@ -424,6 +425,83 @@ def tune(config, days=DAYS, min_reports=MIN_REPORTS, candidates=False):
     empty = "No rules in .claude/rules/." if not found else "No flagged rules."
     return Result(data={"rows": rows, "warnings": warnings, "days": days, "min_reports": min_reports},
                   render=lambda r: _render(r, empty))
+
+
+# -- yanf tune --task -----------------------------------------------------------------
+
+
+def _task_dir(config, task):
+    """Where a task's files are listed: its worktree when it exists, else the root."""
+    wt = config.worktree_for(task.ref)
+    return wt if wt.is_dir() else Path(config.root)
+
+
+def _scope(task):
+    return [str(g) for g in as_list(task.meta.get("scope")) if str(g).strip()]
+
+
+def task_files(config, task):
+    """The files a task touches, from git: the tracked files its `scope` globs list as pathspecs,
+    plus the files its branch changed when its worktree exists. Both come from the worktree when
+    it exists (so files the branch added count), else from the root. YanfFail `git` when git
+    can't list either.
+    """
+    cwd = _task_dir(config, task)
+    files = tracked(config, [":(glob)" + g for g in _scope(task)], cwd=cwd)
+    if cwd != Path(config.root):
+        changed = risk.changed_files(config, task, config.base_branch)
+        if changed is None:
+            raise YanfFail("git couldn't list the files its branch changed", code="git")
+        files |= set(changed)
+    return files
+
+
+def task_rules(config, task):
+    """The `yanf tune --task` Result: the rules with `paths` that match one of the task's files.
+
+    Git matches: a rule applies when the tracked files its pathspecs list, in the directory the
+    task's files were listed in, share a file with them. Every rule with `paths` is listed when
+    that can't be decided (an empty scope, no file at all, not a git project, a git failure, a
+    pattern git wasn't given in full): leaving a rule out is the costly mistake. Rules without
+    `paths` are left out; Claude Code loads those in every session. Writes nothing.
+    """
+    found, warnings = load(config)
+    candidates = [r for r in found if r.paths]
+    files, why_all = None, None
+    if not candidates:
+        pass
+    elif not worktree.is_git_project(config):
+        why_all = "not a git project"
+    elif _scope(task):
+        try:
+            files = task_files(config, task)
+        except YanfFail as e:
+            why_all = f"the task's files can't be listed ({e.message})"
+    if why_all:
+        warnings.append(f"{why_all}: every rule with paths is listed")
+    cwd = _task_dir(config, task)
+    listed = []
+    for rule in candidates:
+        if files:
+            specs, problems = rule_pathspecs(rule)
+            try:
+                applies = bool(problems) or bool(tracked(config, specs, cwd=cwd) & files)
+            except YanfFail as e:
+                applies, problems = True, [e.message]
+            warnings += [f"{rule.file}: {p}; listed without matching" for p in problems]
+            if not applies:
+                continue
+        listed.append({"file": rule.file, "paths": rule.paths})
+    return Result(data={"task": task.ref, "rules": listed, "warnings": warnings}, render=_render_task)
+
+
+def _render_task(result):
+    data = result.data
+    out = []
+    if data["rules"]:
+        out.append(f"Project rules for {data['task']} (read each one before you start):")
+        out += [f"- {_shown(r['file'])} (paths: {_shown(', '.join(r['paths']))})" for r in data["rules"]]
+    return "\n".join(out + [f"  ! {_shown(w)}" for w in data["warnings"]])
 
 
 def _shown(value):

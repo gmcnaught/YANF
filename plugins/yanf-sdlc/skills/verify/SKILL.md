@@ -36,6 +36,18 @@ worktree path, the base branch and this brief:
 > acceptance criterion; say which ones the evidence proves and which it
 > doesn't. Rank findings [high]/[medium]/[low] with file:line.
 
+Before the first dispatch, run `yanf tune --task T-NNN`. It lists the
+project's rule files (`.claude/rules/`) that match the task's files. When it
+prints rules, add its output to each role step's brief, followed by:
+
+> Check the change against each of these rules; a finding that a rule was
+> broken names the rule file.
+
+Claude Code loads a rule only when an agent reads or edits a matching file, so
+a reviewer that reads the change through `git diff` gets none without this.
+If the command fails, dispatch without the list and report its error code in
+the result.
+
 - **Earlier steps** (e.g. `qa`) return findings as text. They don't record.
 - **The last step** (by default `reviewer`) gets the earlier findings in its
   brief and records the one verdict, with a review guide for the person who

@@ -813,6 +813,17 @@ def _count(value, option, default):
 
 
 def cmd_tune(args):
+    if args.task is not None:
+        if args.days is not None or args.min_reports is not None or args.candidates:
+            raise YanfError("yanf tune --task takes no --days, --min-reports or --candidates", code="usage")
+        ref = normalize_ref(args.task)
+        if not re.fullmatch(r"T-[0-9]+", ref):
+            raise YanfFail(f"{ref} is not a task", code="bad-type", ref=ref)
+        repo = _repo(args)
+        task = repo.get(ref)
+        if task.type != "task":
+            raise YanfFail(f"{task.ref} is not a task", code="bad-type", ref=task.ref)
+        return rules_mod.task_rules(repo.config, task)
     days = _count(args.days, "--days", rules_mod.DAYS)
     min_reports = _count(args.min_reports, "--min-reports", rules_mod.MIN_REPORTS)
     return rules_mod.tune(_repo(args).config, days, min_reports, args.candidates)
@@ -1006,6 +1017,7 @@ def build_parser():
     s.add_argument("--min-reports", dest="min_reports",
                    help="quiet: at least this many verify reports in the rule's area since (default 5)")
     s.add_argument("--candidates", action="store_true", help="only the flagged rules")
+    s.add_argument("--task", help="instead: list the rules whose paths match this task's files (T-NNN)")
 
     s = sub.add_parser("log", parents=[common], help="recent audit log entries")
     s.add_argument("--limit", type=int, default=20)
