@@ -17,7 +17,7 @@ habit is the easy path.
 | 7 | **Own what ships; review what matters** | Let an AI reviewer take the first pass; spend your review on design, effects on other systems and security boundaries | The reviewer role checks correctness, security and common bugs first. The pull request opens with a review guide pointing you at design and boundary decisions. A `watch` stage monitors after merge and opens a fix task if something breaks |
 | 8 | **Trust limits, not the agent** | Grant only the files, tools, network and credentials a task needs, so you don't have to watch | Each role declares its tools; a deny always wins. Scheduled sessions run on allowlists. Tasks are rated on impact × likelihood: high-risk work adds human approval before build and before release; high impact requires a way to limit damage (flag, staged rollout), high likelihood requires more verification |
 | 9 | **Use agents for more than code** | Drafting design docs, investigations, status, on-call notes, documentation: give context, let it draft, review | The PM loop produces standups, digests and grooming proposals. As building speeds up, approvals become the bottleneck, so gates come with short approval packets you can decide on quickly |
-| 10 | **Keep tuning the setup** | Treat instructions as never finished; when a new model arrives, remove workarounds it no longer needs | `yanf tune` lists rules and learnings with age and how often they fire, and flags candidates to remove. The fixture comparisons show whether a rule still helps. A `maintenance` profile lets scheduled agents fix bugs and clean up debt in the background |
+| 10 | **Keep tuning the setup** | Treat instructions as never finished; when a new model arrives, remove workarounds it no longer needs | `yanf tune` lists the project's rules (`.claude/rules/`) with each rule's age and the review findings in its area, and flags candidates to remove. `/yanf-sdlc:learn` turns repeated review findings into a rules pull request and proposes removing the flagged rules; you merge it or close it. The fixture comparisons show whether a rule still helps. A `maintenance` profile lets scheduled agents fix bugs and clean up debt in the background |
 
 ## Expectations
 
@@ -37,5 +37,8 @@ habit is the easy path.
    product-manager role. Ask for variants when a design is contested.
 3. **Hand off:** `/yanf:run` on approved work. Several tasks build in
    parallel.
-4. **Weekly:** `yanf readiness` and `yanf tune`; turn recurring review
-   comments into learnings; remove rules that no longer help.
+4. **Weekly:** `yanf readiness` and `yanf tune`, which lists `.claude/rules/`
+   with age and findings in each rule's area and flags candidates to remove.
+   Then `/yanf-sdlc:learn` in the main conversation: it turns repeated review
+   findings into a rules pull request and proposes removing the flagged
+   rules. Review that pull request like any other.
