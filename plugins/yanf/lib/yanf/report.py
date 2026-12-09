@@ -1,10 +1,13 @@
 """Material for the PM loop (design §9.1): `yanf report digest` and `yanf report post`.
 
 `digest` computes facts from the local files and the audit log: no model, no
-file written, and no network call except with `--since last-digest`, which
-asks the tracker adapter when the newest digest was posted (`last_digest`: on
-`github`, the reads `post` makes). It covers the log as checked out, so events
-not yet committed are seen only in the checkout that made them.
+file written, and no network call except with `--since last-digest` or
+`--main`. It covers the log as checked out, so events not yet committed are
+seen only in the checkout that made them. `--since last-digest` asks the
+tracker adapter when the newest digest was posted (`last_digest`: on `github`,
+the reads `post` makes). With `--main` it also reads CI at the tip of the base
+branch from the code host (`main_health`): reads only, and a read that fails
+is reported in the digest, not as an error.
 
 `post` stores a digest a person or agent wrote, one per date, through the
 tracker adapter's `post_digest`. The text is checked (`outgoing_body`) before
@@ -16,6 +19,7 @@ from datetime import date as date_cls, datetime, timedelta, timezone
 
 from . import inbox, log
 from .errors import YanfError
+from .forge import get_driver
 from .output import Result
 from .trackers import common as tracker_common, get_tracker
 from .util import age_days, now_iso
@@ -87,8 +91,25 @@ def window_start(repo, since, now):
     return min(posted, now), LAST_DIGEST, []
 
 
-def digest(repo, since=None):
-    """Project facts since `since` (the `--since` text; default 1d), as a Result."""
+def _main_health(config):
+    """CI at the tip of the base branch, read from the code host (`driver.commit_ci`: reads only,
+    no `auth status`). A read that fails is `unavailable` with the error's code, never an error
+    of the digest; the host's own text stays out."""
+    try:
+        branch = config.base_branch
+        return {"source": config.forge, "branch": branch, **get_driver(config).commit_ci(branch)}
+    except YanfError as e:  # YanfFail too
+        if e.code == "not-implemented":
+            return {"source": "not-implemented"}
+        return {"source": "unavailable", "error": e.code}
+
+
+def digest(repo, since=None, main=False):
+    """Project facts since `since` (the `--since` text; default 1d), as a Result.
+
+    `main`: also read CI at the tip of the base branch from the code host, into `main_health`.
+    Without it no host call is made for `main_health`, which is `{"source": "not-requested"}`
+    (`--since last-digest` may still call the tracker's host: see `window_start`)."""
     as_of = now_iso()
     now = _time(as_of) or datetime.now(timezone.utc)
     start, since_source, window_warnings = window_start(repo, since, now)
@@ -147,6 +168,11 @@ def digest(repo, since=None):
                    "age_days": age_days(i.meta.get("created"), as_of)}
                   for i in repo.all("intake") if i.status == "new"]
 
+    warnings = window_warnings + ([f"skipped {skipped} unreadable line(s) in .yanf/log.jsonl"] if skipped else [])
+    main_health = _main_health(repo.config) if main else {"source": "not-requested"}
+    if main_health["source"] == "unavailable":
+        warnings.append(f"main_health unavailable: {main_health['error']}")
+
     data = {
         "as_of": as_of,
         "since": start.strftime(_ISO),
@@ -159,9 +185,8 @@ def digest(repo, since=None):
         "stale": stale,
         "epics": epics,
         "intake_new": intake_new,
-        "main_health": {"source": "not-implemented"},
-        "warnings": window_warnings
-        + ([f"skipped {skipped} unreadable line(s) in .yanf/log.jsonl"] if skipped else []),
+        "main_health": main_health,
+        "warnings": warnings,
     }
     return Result(data=data, render=_render)
 
@@ -210,6 +235,14 @@ def _render(result):
                    + (f" · done since: {', '.join(e['done_since'])}" if e["done_since"] else "")
                    for e in d["epics"]]),
     ]
+    health = d["main_health"]
+    if health["source"] == "unavailable":
+        sections.append(("MAIN", [f"unavailable ({health['error']})"]))
+    elif health["source"] == "not-implemented":
+        sections.append(("MAIN", ["not implemented for GitLab"]))
+    elif health["source"] != "not-requested":
+        sections.append(("MAIN", [f"{health['branch']} {health['ci']} at {health['sha'][:12]}"]
+                         + [c["name"] + (f" {c['url']}" if c["url"] else "") for c in health["checks"]]))
     out = []
     for heading, lines in sections:
         out += [heading] + [f"  {ln}" for ln in lines or ["none"]] + [""]

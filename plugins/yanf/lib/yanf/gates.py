@@ -10,7 +10,12 @@ records it with `--via chat --as NAME --quote "<their words>"`. yanf can't
 verify a chat approval, so it is always recorded as one: the channel and the
 quote are stored on the artifact and in the log, and shown wherever the
 approval is.
+
+Unattended runs: when `YANF_UNATTENDED` is set to a non-empty value (the
+maintenance workflow sets it for its agent), `approve` refuses every ref.
 """
+
+import os
 
 from . import log
 from . import risk as risk_mod
@@ -63,7 +68,15 @@ def approve_hint(config, ref):
     return hint
 
 
+UNATTENDED_ENV = "YANF_UNATTENDED"
+
+
 def approve(repo, ref, as_=None, via="terminal", quote=None):
+    # First, before the ref is read: nobody is there to approve in an unattended run, so every
+    # ref and every --via is refused, with nothing written and nothing logged.
+    if os.environ.get(UNATTENDED_ENV):
+        raise YanfFail("approvals are refused in an unattended run; a person approves from their own session",
+                       code="unattended")
     art = repo.get(ref)
     if via not in VIAS:
         raise YanfFail(f"--via must be one of {', '.join(VIAS)}", code="bad-via", ref=art.ref)

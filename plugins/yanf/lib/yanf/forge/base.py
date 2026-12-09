@@ -16,6 +16,13 @@ returns `protection(...)`: the branch, three flags and a `source`. It only
 reads, and only the `yanf forge preflight` command calls it; nothing gates
 on the answer.
 
+`commit_ci(branch)` reads CI at the tip of a branch and returns `{"sha", "ci",
+"checks", "truncated"}`: the commit, one of CI_STATES, the failing checks (at
+most 20, each `{"name", "url"}`), and whether the host had more checks than
+were read (`ci` is then never `success`). It only reads, and only
+`yanf report digest --main` calls it; nothing gates on the answer. A driver
+that can't read it raises `not-implemented` without a host call.
+
 Each driver declares its native stack commands exactly: the argv, whether
 the command rewrites branches, whether it pushes, and a note saying what it
 does. `native_names` lists them; `native_<name>` holds each one, and
@@ -108,6 +115,8 @@ class Driver(Protocol):
     def run_native(self, command: NativeCommand) -> hostcli.Completed: ...
 
     def branch_protection(self, branch: str) -> dict: ...
+
+    def commit_ci(self, branch: str) -> dict: ...
 
 
 def protection(branch, source, flags=None):
