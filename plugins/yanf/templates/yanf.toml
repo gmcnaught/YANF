@@ -67,6 +67,15 @@ per   = "task"
 skill = "yanf-sdlc:open-pr"
 gate  = "human-merge"
 
+# Add a review step to a stage that has `steps`, for the tasks that change matching files.
+# It runs before the stage's last role step. Bind the slot in [roles] first
+# (`yanf role new security`); a slot that builds tasks can't review. `when` is
+# "paths:<glob>" or a list of them; leave it out to add the step for every task.
+# [[extend]]
+# after = "verify"
+# role  = "security"
+# when  = "paths:src/auth/**"
+
 # Feedback loop: every check a person would run, runnable by agents.
 # String values are checks in the default suite; [feedback.suites.<name>] adds suites.
 [feedback]
