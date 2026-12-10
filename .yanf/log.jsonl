@@ -1511,3 +1511,7 @@
 {"ts": "2026-12-10T02:04:52Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-112", "frm": "open", "to": "in-progress", "why": null}
 {"ts": "2026-12-10T02:09:15Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-115", "frm": "blocked", "to": "in-progress", "why": "Owner approved in chat: \"approve T-115 test_plan_hold edit\"; tests/test_plan_hold.py in scope for a setup-only edit"}
 {"ts": "2026-12-10T02:09:15Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-107", "frm": "in-verify", "to": "in-progress", "why": "Owner chose in chat: \"split T-107\"; rebuild as two jobs (see the task's owner decision)"}
+{"ts": "2026-12-10T02:10:40Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-112", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-10T02:14:46Z", "actor": "Grant McNaught", "event": "review", "ref": "T-112", "result": "PASS"}
+{"ts": "2026-12-10T02:15:21Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-112", "pr": "https://github.com/gmcnaught/YANF/pull/207", "created": true}
+{"ts": "2026-12-10T02:15:22Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-112", "frm": "in-verify", "to": "in-pr", "why": null}

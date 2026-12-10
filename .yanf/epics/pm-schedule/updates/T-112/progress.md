@@ -131,3 +131,27 @@
   | T-172 | discarded | high | low |
 
   All 20 are at high impact, so the edit goes ahead.
+- Did: wrote `tests/test_own_impact_rule.py` first and saw it fail (`cli.py`
+  and `hostcli.py` at medium, `.github/workflows/**` and `.claude/rules/**`
+  with no floor). It loads the checkout's own `yanf.toml` and calls
+  `risk.floor`.
+- Did: added the four paths. First rule (high): `hostcli.py`, `cli.py`,
+  `.github/workflows/**`. Second rule (medium): `.claude/rules/**`. Design
+  §11.1's copy of the first rule gains the same three, in the same order.
+  Commit `14fc3a6`.
+- Did: `yanf --root <worktree> validate --json` after the edit: 375 checked,
+  0 issues (acceptance criterion 2). No task planned since the list was made
+  falls below the floor.
+- Did: `yanf check --task T-112` at `14fc3a6`: validate, components, test and
+  hygiene all pass, 99.6 s, worktree clean.
+- Decided: the test also covers `.github/workflows/**` and `.claude/rules/**`,
+  the exact-path floor that `in-pr` uses, and that design §11.1's toml block
+  equals `yanf.toml`'s first rule (so the two can't drift without a test
+  failing). The criterion asked only for `cli.py`, `hostcli.py` and
+  `report.py`; the rest costs nothing and covers the other two added paths.
+- Decided: left §11.1's prose sentence above the block ("gates, hooks,
+  permission settings, risk logic and role tool lists") as it is. The task
+  asks for the paths only.
+- Open: CI's `test` job on the pull request (acceptance criterion 5) can only
+  be seen once ship opens the PR. `.claude/rules/` does not exist yet in this
+  repository; the rule applies when prd/learnings-tune adds it.
