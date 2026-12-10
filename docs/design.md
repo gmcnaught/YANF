@@ -1151,8 +1151,10 @@ logic and role tool lists:
 paths = ["plugins/yanf/hooks/**", "plugins/yanf/lib/yanf/hooks.py",
          "plugins/yanf/lib/yanf/gates.py", "plugins/yanf/lib/yanf/risk.py",
          "plugins/yanf/lib/yanf/schemas.py", "plugins/yanf/lib/yanf/lifecycle.py",
+         "plugins/yanf/lib/yanf/hostcli.py", "plugins/yanf/lib/yanf/cli.py",
          "plugins/*/agents/**", ".claude/agents/**", ".claude/settings*.json",
-         "plugins/yanf/templates/yanf.toml", "yanf.toml", "CLAUDE.md"]
+         "plugins/yanf/templates/yanf.toml", "yanf.toml", "CLAUDE.md",
+         ".github/workflows/**"]
 min      = "high"
 why      = "changes what agents are allowed to do"
 reviewer = "harness-engineer"
