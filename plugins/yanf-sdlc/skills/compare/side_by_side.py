@@ -20,12 +20,16 @@ RUNS, IGNORED_ARM = ("arms", "with"), "without"  # cases[].arms.with[] holds the
 RUN_GRADERS, G_NAME, G_PASSED, G_SCORED = "graders", "name", "passed", "scored"
 DEFINITION = ("type", "weight", "config")  # cases[].graders[]: what makes two graders the same
 MODELS = {"model": "model", "judge model": "judgeModel"}  # top level or under `suite`, if recorded
-# The type of every field the script reads: {…} an object, […] a list of. Other fields are never looked at.
+# The type of every field the script reads: {…} an object, […] a list of, `object` any type. A `name` is required.
+# Other fields are never looked at.
 NUM, MODEL, MISSING = (int, float), dict.fromkeys(MODELS.values(), str), object()
 GRADERS = [{G_NAME: str, "weight": NUM}]
-NAMES = {dict: "an object", list: "a list", str: "a string", NUM: "a finite number below 1e100 in size"}
-SHAPE = {"costUsd": NUM, "durationSeconds": NUM, "claudeVersion": str, "partialReason": str, **MODEL, "suite": MODEL,
-         "cases": [{"graders": GRADERS, "aggregates": {"score": NUM}, RUNS[0]: {RUNS[1]: [{RUN_GRADERS: GRADERS}]}}]}
+NAMES = {dict: "an object", list: "a list", str: "a string", bool: "true or false",
+         NUM: "a finite number below 1e100 in size"}
+RUN = {RUN_GRADERS: GRADERS, "error": object, "aborted": bool, "skippedPaidGraders": bool}
+SHAPE = {"costUsd": NUM, "durationSeconds": NUM, "claudeVersion": str, "partial": bool, "partialReason": str, **MODEL,
+         "suite": MODEL, "cases": [{"name": str, "graders": GRADERS, "aggregates": {"score": NUM},
+                                    RUNS[0]: {RUNS[1]: [RUN]}}]}
 
 
 class Refuse(Exception):
@@ -36,15 +40,25 @@ def usage(message):
     raise OSError(message)  # exit 2, as for a file that can't be read
 
 
+def lone(text):
+    """A string json.loads accepts and no encoder prints: half of a surrogate pair (the escape \\ud800)."""
+    return isinstance(text, str) and any("\ud800" <= ch <= "\udfff" for ch in text)
+
+
 def check(path, where, value, shape, absent_ok=True):
     """Refuse (naming it) a field of SHAPE that is present with the wrong type. NaN and Infinity aren't numbers."""
-    kind = shape if shape in (str, NUM) else type(shape)
+    kind = shape if shape in (str, bool, NUM, object) else type(shape)
     if value is None and absent_ok:
         return
-    if not isinstance(value, kind) or isinstance(value, bool) or (kind is NUM and not abs(value) < 1e100):
+    if value is None:
+        raise Refuse(f"{path}: `{where}` is missing or null")
+    if not isinstance(value, kind) or (isinstance(value, bool) and kind in (str, NUM)) or (
+            kind is NUM and not abs(value) < 1e100):
         raise Refuse(f"{path}: `{where}` is not {NAMES[kind]}")
+    if lone(value):
+        raise Refuse(f"{path}: `{where}` has a lone surrogate (half a character), which can't be printed")
     for key, inner in shape.items() if kind is dict else ():
-        check(path, f"{where}.{key}".lstrip("."), value.get(key), inner)
+        check(path, f"{where}.{key}".lstrip("."), value.get(key), inner, absent_ok=key != G_NAME)
     for n, item in enumerate(value if kind is list else ()):
         check(path, f"{where}[{n}]", item, shape[0], absent_ok=False)
 
@@ -56,7 +70,7 @@ def unique(path, what, names):
 
 def load(path):
     try:
-        doc = json.loads(Path(path).read_text())
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
     except ValueError as e:
         raise Refuse(f"{path}: not JSON ({e})") from None
     cases, version = (doc.get("cases"), doc.get("schemaVersion")) if isinstance(doc, dict) else (None, None)
@@ -67,7 +81,9 @@ def load(path):
     unique(path, "case", [c["name"] for c in cases])
     check(path, "", doc, SHAPE)
     for case in cases:
-        unique(path, f"case {case['name']!r}: grader", [g.get(G_NAME) for g in case.get("graders") or []])
+        unique(path, f"case {case['name']!r}: grader", [g[G_NAME] for g in case.get("graders") or []])
+        for n, run in enumerate(runs(case), 1):  # two results for one grader in a run could contradict each other
+            unique(path, f"case {case['name']!r} run {n}: grader", [g[G_NAME] for g in run.get(RUN_GRADERS) or []])
     return doc
 
 
@@ -122,7 +138,8 @@ def flags(doc):
         for n, run in enumerate(runs(case), 1):
             for kind in RUN_FLAGS:
                 if run.get(kind):
-                    detail = " ".join(str(run[kind]).split())[:200] if kind == "error" else None
+                    text = kind == "error" and isinstance(run[kind], str)  # another type is marked, not printed
+                    detail = " ".join(run[kind].split())[:200] if text else None
                     out.append({"case": case["name"], "run": n, "kind": kind, "detail": detail})
     return out
 
@@ -208,8 +225,14 @@ def main(argv=None):
         parser.add_argument(f"--label-{key}", required=True, help=f"side {key}'s name in the report")
     parser.add_argument("--json", action="store_true", help="print the report's data as JSON")
     try:
-        args = parser.parse_args(argv)
-        data = compare(load(args.a), load(args.b), args.label_a, args.label_b)
+        if as_json and {"-h", "--help"} & set(argv):
+            data = {"help": parser.format_help()}  # argparse would print it as text and exit
+        else:
+            args = parser.parse_args(argv)
+            for key in "ab":
+                if lone(getattr(args, f"label_{key}")):
+                    usage(f"argument --label-{key}: not text (bytes that aren't UTF-8)")
+            data = compare(load(args.a), load(args.b), args.label_a, args.label_b)
     except OSError as e:
         code, errors = 2, [str(e)]
     except Refuse as e:
@@ -219,7 +242,11 @@ def main(argv=None):
     elif code:
         print(f"side_by_side.py: {errors[0]}", file=sys.stderr)
     else:
-        print(render(data), end="")
+        try:
+            print(render(data), end="")
+        except UnicodeEncodeError as e:  # e.g. an ASCII stdout and a case name with an accent; nothing was written
+            print(f"side_by_side.py: stdout ({e.encoding}) can't print the report; use --json", file=sys.stderr)
+            return 2
     return code
 
 

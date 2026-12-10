@@ -269,6 +269,172 @@ class SideBySideTest(unittest.TestCase):
                     self.assertIn("cases[0].graders[5].weight` is not a finite number", message)
                     self.assertNotIn("differs", message)
 
+    def refused(self, a, b, *words, code=1):
+        """Both modes exit `code`, print no report and no traceback, and name every word."""
+        for flag in ((), ("--json",)):
+            with self.subTest(words=words, json=bool(flag)):
+                got, out, err = self.run_script(a, b, *flag)
+                self.assertEqual(got, code)
+                if flag:
+                    doc = strict_json(out)
+                    self.assertEqual((doc["ok"], doc["data"], doc["next"]), (False, None, []))
+                    message = doc["errors"][0]
+                else:
+                    self.assertEqual(out, "")
+                    message = err
+                for word in words:
+                    self.assertIn(word, message)
+                self.assertNotIn("Traceback", err)
+
+    def test_a_lone_surrogate_in_a_printed_string_is_refused_naming_the_field(self):
+        # JSON.stringify writes a surrogate pair split by truncation as one of these escapes; it can't be printed.
+        def case_name(b):
+            b["cases"][0]["name"] = "define-@@"
+
+        def run_error(b):
+            b["cases"][0]["arms"]["with"][0]["error"] = "timed out @@"
+
+        def claude_version(b):
+            b["claudeVersion"] = "2.1.@@"
+
+        def grader_name(b):
+            b["cases"][0]["graders"][5]["name"] = "in-@@"
+
+        def run_grader_name(b):
+            b["cases"][0]["arms"]["with"][0]["graders"][5]["name"] = "in-@@"
+
+        def partial_reason(b):
+            b["partialReason"] = "@@"
+
+        def model(b):
+            b["suite"]["judgeModel"] = "@@"
+
+        rows = ((case_name, "cases[0].name"), (run_error, "cases[0].arms.with[0].error"),
+                (claude_version, "claudeVersion"), (grader_name, "cases[0].graders[5].name"),
+                (run_grader_name, "cases[0].arms.with[0].graders[5].name"), (partial_reason, "partialReason"),
+                (model, "suite.judgeModel"))
+        for change, field in rows:
+            for escape in ("\\ud800", "\\udfff"):
+                with self.subTest(change=change.__name__, escape=escape):
+                    bad = sample()
+                    change(bad)
+                    text = json.dumps(bad).replace("@@", escape)
+                    self.assertIn(escape, text)
+                    self.refused(text, text, "a.json", f"`{field}`", "lone surrogate")
+        # A whole pair is a character and prints; a lone surrogate in a field the script never prints is ignored.
+        good = sample()
+        good["cases"][0]["name"] = "define-\U0001f600"
+        good["cases"][0]["arms"]["with"][0]["graders"][0]["explanation"] = "cut @@"
+        text = json.dumps(good).replace("@@", "\\ud83d")
+        code, md, _ = self.run_script(text, text)
+        self.assertEqual(code, 0)
+        self.assertIn("define-\U0001f600", md)
+        md.encode("utf-8")
+
+    def test_a_label_that_is_not_text_is_a_usage_error(self):
+        # An argument with bytes that aren't UTF-8 reaches Python as lone surrogates.
+        for flag in ((), ("--json",)):
+            with self.subTest(json=bool(flag)):
+                code, out, err = self.run_script(sample(), sample(), *flag, labels=("main", "br\udcff"))
+                self.assertEqual(code, 2)
+                message = strict_json(out)["errors"][0] if flag else err
+                self.assertIn("--label-b", message)
+
+    def test_a_stdout_that_cannot_encode_the_report_is_exit_2_not_a_traceback(self):
+        doc = sample()
+        doc["cases"][0]["name"] = "define-é"
+        path = self.tmp / "a.json"
+        path.write_text(json.dumps(doc))
+        raw, err = io.BytesIO(), io.StringIO()
+        ascii_out = io.TextIOWrapper(raw, encoding="ascii")
+        with contextlib.redirect_stdout(ascii_out), contextlib.redirect_stderr(err):
+            code = self.sbs.main([str(path), str(path), "--label-a", "x", "--label-b", "y"])
+            ascii_out.flush()
+        self.assertEqual((code, raw.getvalue()), (2, b""))
+        self.assertIn("ascii", err.getvalue())
+        self.assertIn("--json", err.getvalue())
+
+    def test_a_duplicate_grader_name_in_one_run_is_refused(self):
+        a = sample()
+        results = a["cases"][0]["arms"]["with"][0]["graders"]
+        results.append(dict(copy.deepcopy(results[5]), passed=False))  # contradicts the first `in-review`
+        self.refused(a, sample(), "a.json", "define-textkit", "run 1", "'in-review'", "more than once")
+
+    def test_a_grader_with_no_name_is_refused(self):
+        def missing(grader):
+            del grader["name"]
+
+        def null(grader):
+            grader["name"] = None
+
+        for change in (missing, null):
+            with self.subTest(change=change.__name__):
+                b = sample()
+                change(b["cases"][0]["graders"][5])
+                self.refused(sample(), b, "b.json", "`cases[0].graders[5].name` is missing or null")
+                b = sample()
+                change(b["cases"][0]["arms"]["with"][0]["graders"][5])
+                self.refused(sample(), b, "b.json", "`cases[0].arms.with[0].graders[5].name` is missing or null")
+
+    def test_partial_and_the_run_flags_are_true_or_false(self):
+        def partial(b, value):
+            b["partial"] = value
+
+        def skipped(b, value):
+            b["cases"][0]["arms"]["with"][0]["skippedPaidGraders"] = value
+
+        def aborted(b, value):
+            b["cases"][0]["arms"]["with"][0]["aborted"] = value
+
+        rows = ((partial, "partial"), (skipped, "cases[0].arms.with[0].skippedPaidGraders"),
+                (aborted, "cases[0].arms.with[0].aborted"))
+        for change, field in rows:
+            for value in ("false", 1, 0, []):
+                with self.subTest(change=change.__name__, value=value):
+                    b = sample()
+                    change(b, value)
+                    self.refused(sample(), b, "b.json", f"`{field}` is not true or false")
+            for value in (False, None):  # null reads as absent: not partial, not flagged
+                b = sample()
+                change(b, value)
+                data = self.data(sample(), b)
+                self.assertEqual((data["sides"]["b"]["partial"], data["flags"]["b"]), (False, []))
+
+    def test_a_run_error_that_is_not_a_string_is_marked_without_its_text(self):
+        b = sample()
+        b["cases"][0]["arms"]["with"][0]["error"] = "@error@"
+        for token in ('{"code": 3}', "[[1]]", "1" + "0" * 4000, "true", "NaN"):
+            with self.subTest(token=token[:12]):
+                text = json.dumps(b).replace('"@error@"', token)
+                for flag in ((), ("--json",)):
+                    code, out, err = self.run_script(sample(), text, *flag)
+                    self.assertEqual((code, err), (0, ""))
+                (flag,) = self.data(sample(), text)["flags"]["b"]
+                self.assertEqual(flag, {"case": "define-textkit", "run": 1, "kind": "error", "detail": None})
+
+    def test_the_same_nan_in_a_config_on_both_sides_is_not_a_difference(self):
+        # json.loads returns one shared NaN object, so the two configs are equal; the value is never printed.
+        doc = sample()
+        doc["cases"][0]["graders"][5]["config"]["threshold"] = "@nan@"
+        text = json.dumps(doc).replace('"@nan@"', "NaN")
+        code, out, _ = self.run_script(text, text, "--json")
+        self.assertEqual(code, 0)
+        self.assertTrue(strict_json(out)["ok"])
+        self.refused(text, sample(), "`config.threshold` differs")
+
+    def test_help_with_json_prints_the_result_shape(self):
+        for argv in (["--help", "--json"], ["--json", "-h"], ["a.json", "b.json", "--json", "--help"]):
+            with self.subTest(argv=argv):
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = self.sbs.main(argv)
+                self.assertEqual((code, err.getvalue()), (0, ""))
+                doc = strict_json(out.getvalue())
+                self.assertEqual(sorted(doc), ["data", "errors", "next", "ok"])
+                self.assertEqual((doc["ok"], doc["errors"], doc["next"]), (True, [], []))
+                self.assertEqual(sorted(doc["data"]), ["help"])
+                self.assertIn("--label-a", doc["data"]["help"])
+
     def test_json_given_a_value_is_a_usage_error_in_the_result_shape(self):
         a = self.tmp / "a.json"
         a.write_text(json.dumps(sample()))
