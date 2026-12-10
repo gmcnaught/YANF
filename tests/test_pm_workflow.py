@@ -1175,7 +1175,7 @@ class EveryFileIsBodyCheckedBeforeTheUpload(Fixture):
                          os.path.join(os.environ.get("RUNNER_TEMP", ""), RELEASE_DIR, "plugins", "yanf", "lib"))
 
     def test_a_credential_in_a_named_body_fails(self):
-        for secret in (self.GITHUB_TOKEN, self.ANTHROPIC_KEY, "-----BEGIN OPENSSH PRIVATE KEY-----",
+        for secret in (self.GITHUB_TOKEN, self.ANTHROPIC_KEY, "-----BEGIN OPENSSH " + "PRIVATE KEY-----",
                        "https://x-access-token:placeholder@github.com/gmcnaught/YANF.git",
                        "https://example.com/hook?token=abc"):
             with self.subTest(secret=secret[:12]):
