@@ -40,3 +40,62 @@
   and wait for any task that is `in-progress` or `in-verify`), that state
   reaches `main`, and this branch is then re-cut or updated from it. Raising
   ratings is lifecycle state on other tasks, outside this task's scope.
+
+## 2026-12-09 (second start, base `5728070`)
+- Did: checked the base again before any edit (acceptance criterion 1).
+  Branch `yanf/pm-schedule/T-112` is at `5728070`, the same commit as `main`
+  and `origin/main`; the worktree is clean. Impact of each listed task as
+  committed there (`git grep -E "^(impact|status):" HEAD`):
+
+  | Task | Status | Impact |
+  |---|---|---|
+  | T-065 | open | high |
+  | T-069 | open | high |
+  | T-071 | done | high |
+  | T-074 | open | high |
+  | T-085 | open | high |
+  | T-090 | done | high |
+  | T-098 | done | high |
+  | T-101 | done | high |
+  | T-138 | open | high |
+  | T-157 | open | high |
+  | T-160 | open | high |
+  | T-164 | open | high |
+  | T-003 | done | high |
+  | T-006 | done | high |
+  | T-036 | done | high |
+  | T-053 | done | high |
+  | T-054 | done | high |
+  | T-165 | done | high |
+
+  All 18 listed tasks are at high.
+- Did: counted again with the engine. Copied the branch's `yanf.toml` and
+  `.yanf/` to a temporary directory, added the four paths there
+  (`hostcli.py`, `cli.py`, `.github/workflows/**` in the first rule;
+  `.claude/rules/**` in the second) and ran `yanf --root <copy> validate`.
+  Unedited, the worktree validates with no issue (375 checked). With the four
+  paths, validate reports two `below-risk-floor` errors:
+
+  | Task | Epic | Status | Impact | Likelihood | Scope path that matches |
+  |---|---|---|---|---|---|
+  | T-091 | watch-stage | discarded | medium | medium | `plugins/yanf/lib/yanf/cli.py` |
+  | T-172 | guardrail-hardening | discarded | medium | low | `plugins/yanf/lib/yanf/cli.py` |
+
+  The control checkout's copies of both files say the same.
+- Decided: blocked. The task's count left out discarded tasks ("every task
+  that isn't discarded"), but `yanf validate` checks them too, so with the
+  rule added criterion 2 fails and CI's `test` job, which runs validate,
+  fails on the pull request. The technical notes say to report and block
+  when validate finds another task; raising another task's rating is not
+  this task's to do.
+- Not done: no edit to `yanf.toml`, `docs/design.md` or any test; no commit
+  on the branch. The worktree is clean at `5728070`.
+- Open: one of these, on `main`, before this task starts again:
+  1. raise T-091 and T-172 to high impact with `yanf risk set --why`, the
+     same way as the other 18 (both are discarded, so no approval follows
+     from it); or
+  2. change `yanf validate` so a discarded task isn't checked against the
+     floor. That is an engine change outside this task's scope and needs
+     its own task.
+  After either, the edit is four paths in `yanf.toml`, the same in design
+  §11.1, and `tests/test_own_impact_rule.py`.

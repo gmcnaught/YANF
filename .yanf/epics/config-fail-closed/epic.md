@@ -2,9 +2,9 @@
 name: config-fail-closed
 title: An invalid yanf.toml fails closed
 prd: config-fail-closed
-status: in-progress
+status: done
 created: 2026-12-09T17:29:54Z
-updated: 2026-12-09T17:58:01Z
+updated: 2026-12-09T23:33:27Z
 tracker_ref: "183"
 ---
 
