@@ -10,10 +10,12 @@ Packets are built from artifacts only; no model is involved.
 """
 
 import json
+import re
 
-from . import gates
+from . import gates, hostcli
 from . import risk as risk_mod
-from .errors import YanfFail
+from .errors import YanfError, YanfFail
+from .trackers.github import parse_remote
 from .validate import validate_artifact
 
 
@@ -91,6 +93,99 @@ def _plan_decision(repo, task):
     return f"This task is {subject}. It needs your approval of the plan before anything is built.{note}"
 
 
+# -- a maintenance task's intake item (T-115) ---------------------------------------
+#
+# An item's `source` is text from outside (a workflow step copies an issue's URL into it): it is
+# compared and shown, and never followed.
+
+# An issue's page on a code host. `[0-9]`, not `\d`, which takes any script's digits.
+_ISSUE = re.compile(r"https://(?P<host>[^/\s]+)/(?P<owner>[^/\s]+)/(?P<name>[^/\s]+)/issues/(?P<number>[0-9]+)")
+# The words a code host reads as "merging this closes the issue that follows".
+_CLOSING_WORD = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b", re.I)
+
+
+def _intake_item(repo, task):
+    """`(ref, item)` for a task with `intake`: the item is None when no such intake item exists.
+    `(None, None)` for a task without the field."""
+    ref = task.meta.get("intake")
+    if not ref or not isinstance(ref, str):
+        return None, None
+    item = repo.find(ref)
+    return ref, item if item is not None and item.type == "intake" else None
+
+
+def _origin(repo):
+    """`origin`'s host, owner and repository (`trackers.github.parse_remote`), or None: no git, no
+    such remote, or a URL that names no repository on a host."""
+    try:
+        r = hostcli.run(["git", "remote", "get-url", "origin"], cwd=repo.root)
+    except (YanfError, YanfFail):
+        return None
+    lines = r.stdout.splitlines() if r.ok else []
+    return parse_remote(lines[0]) if lines else None
+
+
+def _origin_issue(repo, source):
+    """The issue number when `source` is the URL of an issue of the `origin` repository, else None.
+
+    `https://<host>/<owner>/<repo>/issues/<N>` and nothing more. `origin` is read only for a
+    source of that form, so other tasks' packets run no git.
+    """
+    m = _ISSUE.fullmatch(source)
+    if not m:
+        return None
+    remote = _origin(repo)
+    if remote is None:
+        return None
+    host = f"{remote.host}:{remote.port}" if remote.port else remote.host
+    same = (m["host"].lower() == host and m["owner"].casefold() == remote.owner.casefold()
+            and m["name"].casefold() == remote.name.casefold())
+    return m["number"] if same else None
+
+
+def intake_line(repo, task):
+    """The pull request body's line for a task with `intake`, or None without one.
+
+    `Fixes #<N>` when the item's `source` is an issue of the `origin` repository, so the host
+    closes the issue on merge. Otherwise `Intake: I-NNN (<source>)`. A source holding a closing
+    word (`fixes`, `closes`, `resolves`) is shown as code, which a host doesn't read as one: only
+    this function decides what a merge closes.
+    """
+    ref, item = _intake_item(repo, task)
+    if ref is None:
+        return None
+    if item is None:
+        return f"Intake: {ref} (no such intake item)"
+    source = item.meta.get("source")
+    source = source.strip() if isinstance(source, str) else ""
+    if not source:
+        return f"Intake: {ref}"
+    number = _origin_issue(repo, source)
+    if number is not None:
+        return f"Fixes #{number}"
+    if _CLOSING_WORD.search(source):
+        source = "`" + source.replace("`", "") + "`"
+    return f"Intake: {ref} ({source})"
+
+
+def _bug(repo, task):
+    """The plan packet's section on the bug a maintenance task fixes: the item's title, source
+    and Description. Empty for a task without `intake`."""
+    ref, item = _intake_item(repo, task)
+    if ref is None:
+        return []
+    if item is None:
+        return ["## The bug", f"`{ref}`: _(no such intake item)_", ""]
+    return [
+        "## The bug",
+        f"{item.meta.get('title')} (`{ref}`)",
+        f"Source: {item.meta.get('source') or '_(none recorded)_'}",
+        "",
+        _section(item, "Description"),
+        "",
+    ]
+
+
 def _plan(repo, task):
     epic = repo.find(f"epic/{task.meta.get('epic')}")
     m = task.meta
@@ -104,6 +199,7 @@ def _plan(repo, task):
         "## Decide",
         _plan_decision(repo, task),
         "",
+        *_bug(repo, task),
         "## What was built" if task.status == "in-verify" else "## What will be built",
         _section(task, "Description"),
         "",
@@ -138,9 +234,11 @@ def pr_body(repo, task):
     guide = secs.get("Review Guide", "").strip()
     checks = _checks_table(task)
     deps = m.get("depends_on") or []
+    intake = intake_line(repo, task)
     lines = [
         f"## {task.ref}: {m.get('title')}",
         "",
+        *([intake, ""] if intake else []),  # near the top, so cutting a long body to fit keeps it
         _section(task, "Description"),
         "",
         "### Review guide",

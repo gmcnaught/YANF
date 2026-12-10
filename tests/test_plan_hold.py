@@ -50,9 +50,37 @@ class HoldProject(ProjectTest):
         self.ok("new", "epic", name)
         return name
 
+    def bug(self):
+        """A triaged bug, as `yanf new task --intake` needs for a task in the maintenance epic (T-115)."""
+        ref = self.ok("new", "intake", "A bug", "--type", "bug")["ref"]
+        self.ok("advance", ref, "triaged")
+        return ref
+
+    def is_maintenance(self, epic):
+        try:
+            maintenance = Config.load(self.tmp).maintenance
+        except YanfError:  # a malformed table: the command under test reports it
+            return False
+        return maintenance is not None and maintenance["epic"] == epic
+
     def task(self, epic, *argv):
+        """A filled task. In the maintenance epic (T-115) the command needs `--intake`, `--scope`,
+        `--impact` and `--likelihood`: the ones a test leaves out are given here and then cleared
+        by hand, so the task is unrated or unscoped as the test means it to be."""
+        cleared = {}
+        if self.is_maintenance(epic):
+            argv = [*argv, "--intake", self.bug()]
+            for flag, field, value, empty in (("--scope", "scope", "tests/**", []), ("--impact", "impact", "low", None),
+                                              ("--likelihood", "likelihood", "low", None)):
+                if flag not in argv:
+                    argv += [flag, value]
+                    cleared[field] = empty
+            if "impact" in cleared or "likelihood" in cleared:
+                cleared["risk"] = None
         ref = self.ok("new", "task", epic, "Fix it", *argv)["ref"]
         self.fill_task(ref, epic)
+        if cleared:
+            self.edit(ref, **cleared)
         return ref
 
     def rated(self, epic, impact, likelihood, *argv):
@@ -305,11 +333,13 @@ class MaintenanceHoldTest(MaintenanceProject):
         self.assertNotIn("High-risk work", packet)
 
     def test_hints_follow_the_rule(self):
-        res = self.y("new", "task", "maintenance", "Fix", "--impact", "medium", "--likelihood", "medium")[1]
+        res = self.y("new", "task", "maintenance", "Fix", "--impact", "medium", "--likelihood", "medium",
+                     "--scope", "tests/**", "--intake", self.bug())[1]
         ref = res["data"]["ref"]
         self.assertTrue([n for n in res["next"] if f"yanf gate approve {ref}" in n and "maintenance" in n], res)
         low = self.rated("maintenance", "low", "low")
-        res = self.y("new", "task", "maintenance", "Fix", "--impact", "low", "--likelihood", "low")[1]
+        res = self.y("new", "task", "maintenance", "Fix", "--impact", "low", "--likelihood", "low",
+                     "--scope", "tests/**", "--intake", self.bug())[1]
         self.assertFalse([n for n in res["next"] if "gate approve" in n], res)
         res = self.y("risk", "set", low, "impact=medium", "likelihood=medium", "--why", "it grew")[1]
         self.assertTrue([n for n in res["next"] if f"yanf gate approve {low}" in n and "maintenance" in n], res)
@@ -338,8 +368,10 @@ class MaintenanceTiersTest(MaintenanceProject):
 
     def test_an_impact_rule_floor_counts(self):
         self.configure(after='\n[[risk.impact_rule]]\npaths = ["src/**"]\nmin = "medium"\nwhy = "product code"\n')
-        low = self.task("maintenance", "--scope", "src/**", "--likelihood", "low")
-        medium = self.task("maintenance", "--scope", "src/**", "--likelihood", "medium", "--conflicts", low)
+        # `--impact low` is given because the maintenance epic needs a rating (T-115); the rule raises it.
+        low = self.task("maintenance", "--scope", "src/**", "--impact", "low", "--likelihood", "low")
+        medium = self.task("maintenance", "--scope", "src/**", "--impact", "low", "--likelihood", "medium",
+                           "--conflicts", low)
         self.assertEqual(self.repo().get(low).meta["risk"], "low")
         self.assertEqual(self.repo().get(medium).meta["risk"], "medium")
         self.assert_offered(low)

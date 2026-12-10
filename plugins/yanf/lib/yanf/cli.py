@@ -112,8 +112,62 @@ _NEW_VALUES = {
     "intake": (("title", "the title"), ("source", "--source")),
     "prd": (("title", "--title"), ("intake", "--intake")),
     "epic": (("title", "--title"),),
-    "task": (("title", "the title"), ("risk_why", "--risk-why"), ("scope", "--scope")),
+    "task": (("title", "the title"), ("risk_why", "--risk-why"), ("scope", "--scope"), ("intake", "--intake")),
 }
+
+
+def _task_intake(repo, args):
+    """The intake item `yanf new task --intake` links the task to, or None without `--intake`.
+
+    A maintenance task is the one place an approved bug turns into work, so every refusal comes
+    here, in this order, before the epic is looked up and before anything is written:
+
+        no-maintenance   1  --intake, and no [maintenance] table
+        not-maintenance  1  --intake, and another epic than the maintenance epic
+        needs-intake     1  the maintenance epic, and no --intake
+        usage            1  --scope, --impact or --likelihood missing or empty
+        not-found        2  no such intake item
+        exists           1  a task that isn't discarded already names the item
+        gated            1  the item isn't a bug, or isn't triaged
+        invalid          1  the item doesn't meet its contract, so it couldn't be promoted
+
+    Without `--intake`, a task in any other epic is created as before. `exists` sees only this
+    checkout's tasks.
+    """
+    maintenance = repo.config.maintenance
+    given = args.intake is not None
+    if not given:
+        if maintenance is not None and args.epic == maintenance["epic"]:
+            raise YanfFail(f"epic/{args.epic} is the maintenance epic: a task there fixes one approved bug; "
+                           "name it with --intake I-NNN", code="needs-intake")
+        return None
+    if maintenance is None:
+        raise YanfFail(f"--intake links a maintenance task to its bug, and {CONFIG_NAME} has no [maintenance] "
+                       "table", code="no-maintenance")
+    if args.epic != maintenance["epic"]:
+        raise YanfFail(f"--intake is for tasks in the maintenance epic ({maintenance['epic']}), not "
+                       f"epic/{args.epic}", code="not-maintenance")
+    missing = [flag for flag, value in (("--scope", as_list(args.scope)), ("--impact", args.impact),
+                                        ("--likelihood", args.likelihood)) if not value]
+    if missing:
+        raise YanfFail(f"a maintenance task is created scoped and rated: give {', '.join(missing)}", code="usage")
+    ref = normalize_ref(args.intake)
+    item = repo.find(ref)
+    if item is None or item.type != "intake":
+        raise YanfError(f"no intake item {ref!r}", code="not-found", ref=ref)
+    taken = [t.ref for t in repo.all("task") if t.status != "discarded" and t.meta.get("intake") == item.ref]
+    if taken:
+        raise YanfFail(f"{', '.join(taken)} already fixes {item.ref}; one task fixes an intake item (discard "
+                       "that task first to plan it again)", code="exists", ref=item.ref)
+    if item.meta.get("kind") != "bug" or item.status != "triaged":
+        raise YanfFail(f"{item.ref} is a {item.meta.get('kind')} with status '{item.status}'; a maintenance "
+                       "task fixes a triaged bug", code="gated", ref=item.ref)
+    # Room for a later refusal on the item (discovery-profile's `in-discovery`) goes here.
+    problems = [i["message"] for i in validate_artifact(item, repo) if i["severity"] == "error"]
+    if problems:
+        raise YanfFail(f"{item.ref} doesn't meet its contract, so it can't be promoted: {'; '.join(problems)}",
+                       code="invalid", ref=item.ref)
+    return item
 
 
 def cmd_new(args):
@@ -122,6 +176,7 @@ def cmd_new(args):
     repo = _repo(args)
     now = now_iso()
     kind = args.kind
+    item = None  # the intake item a maintenance task fixes
     if kind == "intake":
         id_ = repo.next_id("intake")
         meta = {"id": id_, "title": args.title, "kind": args.type, "status": "new", "source": args.source,
@@ -156,6 +211,7 @@ def cmd_new(args):
         nxt = [f"fill in {_rel(repo, art.path)}", f'yanf new task {name} "<title>"']
     elif kind == "task":
         risk_mod.check_maintenance(repo.config)  # the hint below reads it: refuse before anything is written
+        item = _task_intake(repo, args)
         epic = repo.get(f"epic/{args.epic}")
         if epic.status in ("done", "archived"):
             raise YanfFail(f"{epic.ref} is {epic.status}", code="closed", ref=epic.ref)
@@ -186,6 +242,8 @@ def cmd_new(args):
                                f"{', '.join(repo.config.builder_slots)} (add it to [stage.build].roles)",
                                code="bad-role")
             meta["role"] = args.role
+        if item is not None:
+            meta["intake"] = item.ref
         body = TEMPLATES["task"].format(id=id_, title=args.title)
         art = repo.create("task", id_, repo.path_for("task", id_=id_, epic=epic.meta["name"]), meta, body)
         nxt = [f"fill in {_rel(repo, art.path)}", f"yanf deps {epic.meta['name']}"]
@@ -198,9 +256,13 @@ def cmd_new(args):
     else:  # pragma: no cover - argparse restricts choices
         raise YanfError(f"unknown artifact type {kind}")
     log.record(repo.config, "new", ref=art.ref, type=art.type)
+    linked = {}
+    if item is not None:  # after the task file and its event: the item's normal transition, logged
+        lifecycle.advance(repo, item.ref, "promoted")
+        linked = {"intake": item.ref}
     warnings = validate_artifact(repo.get(art.ref), repo)
     return Result(
-        data={**art.summary(), "issues": warnings},
+        data={**art.summary(), **linked, "issues": warnings},
         next=nxt,
         render=lambda r: f"Created {art.ref} → {_rel(repo, art.path)}",
     )
@@ -934,6 +996,8 @@ def build_parser():
     n.add_argument("--risk-why", dest="risk_why")
     n.add_argument("--serial", action="store_true", help="must not run in parallel with other tasks")
     n.add_argument("--role", help="builder role slot for this task (default: the build stage's role)")
+    n.add_argument("--intake", metavar="I-NNN",
+                   help="the triaged bug this maintenance task fixes; needs --scope, --impact and --likelihood")
 
     s = sub.add_parser("show", parents=[common], help="print an artifact")
     s.add_argument("ref")
