@@ -99,3 +99,35 @@
      its own task.
   After either, the edit is four paths in `yanf.toml`, the same in design
   §11.1, and `tests/test_own_impact_rule.py`.
+
+## 2026-12-09 (third start, base `a18612b`)
+- Did: checked the base before any edit (acceptance criterion 1). Branch
+  `yanf/pm-schedule/T-112` is at `a18612b`, the same commit as `main` and
+  `origin/main` (#206); the worktree is clean. Impact of each listed task,
+  and of the two the second start found, as committed there
+  (`git grep -E "^(impact|status|likelihood):" HEAD`):
+
+  | Task | Status | Impact | Likelihood |
+  |---|---|---|---|
+  | T-065 | open | high | medium |
+  | T-069 | open | high | medium |
+  | T-071 | done | high | medium |
+  | T-074 | open | high | medium |
+  | T-085 | open | high | medium |
+  | T-090 | done | high | medium |
+  | T-098 | done | high | medium |
+  | T-101 | done | high | medium |
+  | T-138 | open | high | medium |
+  | T-157 | open | high | medium |
+  | T-160 | open | high | medium |
+  | T-164 | open | high | medium |
+  | T-003 | done | high | medium |
+  | T-006 | done | high | high |
+  | T-036 | done | high | medium |
+  | T-053 | done | high | medium |
+  | T-054 | done | high | medium |
+  | T-165 | done | high | medium |
+  | T-091 | discarded | high | medium |
+  | T-172 | discarded | high | low |
+
+  All 20 are at high impact, so the edit goes ahead.
