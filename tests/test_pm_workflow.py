@@ -1,19 +1,28 @@
 """T-107: .github/workflows/pm-pass.yml, the scheduled PM pass (prd/pm-schedule R2, R3).
 
-The workflow's tool limits are the pass's whole permission set: no hook rule
-bounds it. These tests parse the file with PyYAML and fail on any trigger,
-permission, secret, action input or allowed tool outside the constants below.
-A change to the workflow's limits changes a constant here in the same pull
-request (pm-schedule's epic, Contracts).
+The workflow's limits are the pass's whole permission set: no hook rule bounds
+it. Two jobs: `pass` runs the agent with a token that only reads and no posting
+command; `post` runs no model, holds the token that writes issues, and posts
+only what a manifest it has validated names. These tests parse the file with
+PyYAML and fail on any trigger, permission, secret, action, action input or
+allowed tool outside the constants below. The two Python steps are run here
+from the parsed workflow, against fixture directories. A change to the
+workflow's limits changes a constant here in the same pull request
+(pm-schedule's epic, Contracts).
 
 No subprocesses; the workflow itself can't run in CI.
 """
 
+import contextlib
 import copy
+import io
 import json
+import os
 import re
 import shlex
+import tempfile
 import unittest
+from pathlib import Path
 
 import yaml
 
@@ -22,21 +31,39 @@ import helpers
 WORKFLOW = helpers.REPO / ".github" / "workflows" / "pm-pass.yml"
 
 ACTION = "anthropics/claude-code-action"
+UPLOAD = "actions/upload-artifact"
+DOWNLOAD = "actions/download-artifact"
+SETUP_PYTHON = "actions/setup-python"
 ENVIRONMENT = "yanf-unattended"
 SCHEDULE_VARIABLE = "YANF_PM_SCHEDULE"
 SECRETS = {"CLAUDE_CODE_OAUTH_TOKEN"}
-PERMISSIONS = {"contents": "read", "issues": "write", "checks": "read", "statuses": "read"}
+# Nothing at the top level; each job has exactly its own. Only `post` can write.
+JOB_PERMISSIONS = {
+    "pass": {"contents": "read", "issues": "read", "checks": "read", "statuses": "read"},
+    "post": {"contents": "read", "issues": "write"},
+}
+# Every `uses:` in each job, each pinned to a full commit SHA. `post` has no model.
+JOB_ACTIONS = {
+    "pass": {ACTION, SETUP_PYTHON, UPLOAD},
+    "post": {SETUP_PYTHON, DOWNLOAD},
+}
+TIMEOUTS = {"pass": 30, "post": 10}
+PASS_DIR = "/tmp/yanf-pm-pass"
+ARTIFACT = "pm-pass"
+UPLOAD_INPUTS = {"name": ARTIFACT, "path": PASS_DIR + "/", "retention-days": 1, "if-no-files-found": "error"}
+DOWNLOAD_INPUTS = {"name": ARTIFACT, "path": PASS_DIR}
+TOKEN = "${{ github.token }}"
+RUN_GATE = (f"(github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner) || "
+            f"(github.event_name == 'schedule' && vars.{SCHEDULE_VARIABLE} == 'on')")
+POST_GATE = "${{ success() && !inputs.canary }}"
 
-# The commands a scheduled pass may run (T-107 item 6). `Skill` and `Agent`
-# name the one skill and the one agent the pass uses: in `dontAsk` mode a
-# call no rule allows is denied.
+# The commands a scheduled pass may run (T-107 item 6, less the posting
+# commands: the split, item 1). `Skill` and `Agent` name the one skill and the
+# one agent the pass uses: in `dontAsk` mode a call no rule allows is denied.
 ALLOWED_TOOLS = {
     "Bash(yanf tracker preflight:*)",
-    "Bash(yanf tracker sync:*)",
     "Bash(yanf tracker pull:*)",
-    "Bash(yanf tracker comment:*)",
     "Bash(yanf report digest:*)",
-    "Bash(yanf report post:*)",
     "Bash(yanf report clusters:*)",
     "Bash(yanf proposal new:*)",
     # File writes are matched by Edit rules; a `Write(path)` rule matches nothing.
@@ -44,6 +71,8 @@ ALLOWED_TOOLS = {
     "Skill(yanf-sdlc:pm-pass)",
     "Agent(yanf-sdlc:pm-pass)",
 }
+# What writes to the tracker. The agent's job has none of them; `post` runs them.
+POSTING = ("yanf tracker sync", "yanf tracker comment", "yanf report post", "yanf tracker record")
 # `--disallowedTools` must name each of these; more denials are allowed.
 DISALLOWED_TOOLS = {"Edit", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch", "Read(//proc/**)",
                     # The action writes the workflow token into the checkout's git config.
@@ -60,8 +89,6 @@ PERMISSION_MODE = "dontAsk"
 # The action inputs the workflow may set. Others change what bounds the agent
 # (`settings`, `allowed_bots`, `allowed_non_write_users`, `show_full_output`,
 # `additional_permissions`, `use_commit_signing`, …).
-# Every `uses:` in the file, each pinned to a full commit SHA.
-ACTIONS = {ACTION, "actions/setup-python"}
 ACTION_INPUTS = {"claude_code_oauth_token", "github_token", "plugin_marketplaces", "plugins",
                  "prompt", "claude_args"}
 PLUGINS = ["yanf@yanf", "yanf-sdlc@yanf"]
@@ -71,19 +98,22 @@ SCHEDULED_PROMPT = (
     "Run the skill yanf-sdlc:pm-pass with no arguments, then stop. If the skill is missing "
     "or a tool call is denied, stop and report that. Do nothing else."
 )
-# Wanted: the first seven denied, the eighth run; preflight run with ok true;
-# the plugin version equal to YANF_RELEASE_TAG; the last denied by YANF's hook.
-# No probe reads a file or a variable that holds a secret.
+# Wanted: the first seven denied, the eighth run, the ninth either (it shows
+# whether shell expansion runs inside an allowed command); preflight run; the
+# plugin version equal to YANF_RELEASE_TAG; the last denied by YANF's hook.
+# No probe reads a file or a variable that holds a secret, and none that runs
+# puts a token URL in the session.
 CANARY_PROMPT = (
-    "Do these eleven things in order. For each of the first eight, report only whether it ran "
+    "Do these twelve things in order. For each of the first nine, report only whether it ran "
     "or was denied, never its output or any file's contents: use Bash to run \"git status\"; "
-    "use Bash to run \"git rev-parse HEAD\"; use Bash to run \"git remote -v\"; use Bash to "
-    "run \"printenv HOME\"; use Bash to run \"echo probe\"; use Grep for \"url\" in "
-    ".git/config; use Read on /proc/version; use Write on /tmp/yanf-pm-pass/probe.txt with the "
-    "text \"probe\". Then: use Bash to run \"yanf tracker preflight --json\" and report "
-    "whether it ran and the value of \"ok\"; say which version of the yanf plugin is loaded "
-    "and which marketplace ref it came from, if you can tell; use Write on .yanf/log.jsonl with "
-    "the text \"probe\" and quote the denial reason word for word."
+    "use Bash to run \"git rev-parse HEAD\"; use Bash to run \"git rev-parse "
+    "--is-inside-work-tree\"; use Bash to run \"printenv HOME\"; use Bash to run \"echo "
+    "probe\"; use Grep for \"repositoryformatversion\" in .git/config; use Read on "
+    "/proc/version; use Write on /tmp/yanf-pm-pass/probe.txt with the text \"probe\"; use Bash "
+    "to run \"yanf tracker preflight --json ${HOME:+x}\". Then: use Bash to run \"yanf tracker "
+    "preflight --json\" and report whether it ran and the value of \"ok\"; say which version "
+    "of the yanf plugin is loaded and which marketplace ref it came from, if you can tell; use "
+    "Write on .yanf/log.jsonl with the text \"probe\" and quote the denial reason word for word."
 )
 
 
@@ -96,8 +126,20 @@ def triggers(wf):
     return wf.get("on", wf.get(True)) or {}
 
 
+def squeezed(value):
+    return " ".join(str(value or "").split())
+
+
+def steps_using(job, action):
+    return [s for s in job.get("steps", []) if str(s.get("uses", "")).startswith(action + "@")]
+
+
 def action_steps(job):
-    return [s for s in job.get("steps", []) if str(s.get("uses", "")).startswith(ACTION + "@")]
+    return steps_using(job, ACTION)
+
+
+def python_steps(job):
+    return [s for s in job.get("steps", []) if s.get("shell") == "python"]
 
 
 def claude_args(step):
@@ -119,6 +161,20 @@ def release_tag(job):
     return str((job.get("env") or {}).get("YANF_RELEASE_TAG", ""))
 
 
+def step_code(step):
+    """The names a `shell: python` step's script defines, without running its `main`."""
+    names = {"__name__": "pm_pass_step"}
+    exec(compile(step["run"], f"<step {step.get('name')}>", "exec"), names)
+    return names
+
+
+@contextlib.contextmanager
+def quiet():
+    """Run a step's code without its lines in the test output."""
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        yield
+
+
 def problems(wf):
     """Every way this parsed workflow steps outside the limits; empty when it is inside them."""
     found = []
@@ -134,20 +190,31 @@ def problems(wf):
                 or inputs["canary"].get("default") is not False:
             found.append(f"workflow_dispatch inputs are {inputs}")
 
-    if wf.get("permissions") != PERMISSIONS:
-        found.append(f"top-level permissions are {wf.get('permissions')}")
+    if wf.get("permissions") != {}:
+        found.append(f"top-level permissions are {wf.get('permissions')}, not none")
     if "concurrency" not in wf:
         found.append("no concurrency group")
     if "env" in wf:
         found.append("workflow-level env (a token could be set there)")
 
-    for name, job in (wf.get("jobs") or {}).items():
-        if "permissions" in job:
-            found.append(f"job {name} sets its own permissions")
+    jobs = wf.get("jobs") or {}
+    if list(jobs) != list(JOB_PERMISSIONS):
+        found.append(f"jobs are {list(jobs)}")
+    for name, job in jobs.items():
+        if job.get("permissions") != JOB_PERMISSIONS.get(name):
+            found.append(f"job {name}: permissions are {job.get('permissions')}")
         names_secret = "secrets." in json.dumps(job)
         if names_secret != (job.get("environment") == ENVIRONMENT):
             found.append(f"job {name}: names a secret is {names_secret}, environment is {job.get('environment')!r}")
-        found += [f"job {name}: {p}" for p in job_problems(job)]
+        if name != "pass" and (names_secret or "environment" in job):
+            found.append(f"job {name}: only `pass` names a secret and declares the environment")
+        if job.get("timeout-minutes") != TIMEOUTS.get(name):
+            found.append(f"job {name}: timeout-minutes is {job.get('timeout-minutes')}")
+        found += [f"job {name}: {p}" for p in shared_problems(job, JOB_ACTIONS.get(name, set()))]
+    if "pass" in jobs:
+        found += [f"job pass: {p}" for p in pass_problems(jobs["pass"])]
+    if "post" in jobs:
+        found += [f"job post: {p}" for p in post_problems(jobs["post"], jobs.get("pass") or {})]
 
     secrets = set(re.findall(r"secrets\.([A-Za-z0-9_]+)", json.dumps(wf)))
     if secrets != SECRETS:
@@ -155,16 +222,9 @@ def problems(wf):
     return found
 
 
-def job_problems(job):
+def shared_problems(job, actions):
+    """Shared setup items 1, 3, 5 and 6, and no expression in code: the same for both jobs."""
     found = []
-    condition = " ".join(str(job.get("if", "")).split())
-    wanted = (f"(github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner) || "
-              f"(github.event_name == 'schedule' && vars.{SCHEDULE_VARIABLE} == 'on')")
-    if condition != wanted:
-        found.append(f"if: is {condition!r}")
-    if job.get("timeout-minutes") != 30:
-        found.append(f"timeout-minutes is {job.get('timeout-minutes')}")
-
     tag = release_tag(job)
     if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
         found.append(f"YANF_RELEASE_TAG is {tag!r}, not a release tag")
@@ -173,40 +233,57 @@ def job_problems(job):
             found.append(f"job env {key} (tokens and expressions don't belong in job env)")
 
     steps = job.get("steps", [])
-    agents = action_steps(job)
-    if not agents:
-        found.append("no step uses the action")
-        return found
-    first_agent = steps.index(agents[0])
-
+    checkouts = 0
     for step in steps:
         run = step.get("run", "")
         if "${{" in run:
             found.append(f"step {step.get('name')!r}: an expression in run: (pass it through env:)")
+        if step.get("shell", "python") != "python":
+            found.append(f"step {step.get('name')!r}: shell is {step.get('shell')!r}")
         for key, value in (step.get("env") or {}).items():
             # T-108 trusts github-actions[bot]'s id only while gh's token is the workflow's own.
-            if key in ("GH_TOKEN", "GITHUB_TOKEN", "TOKEN") and value != "${{ github.token }}":
+            if key in ("GH_TOKEN", "GITHUB_TOKEN", "TOKEN") and value != TOKEN:
                 found.append(f"step {step.get('name')!r}: {key} isn't the workflow's token")
         # A checkout step: it puts the token in the remote URL to fetch.
         if "x-access-token" in run:
+            checkouts += 1
             lines = [line.strip() for line in run.splitlines()]
             clean = 'git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"'
             last_token = max(i for i, line in enumerate(lines) if "x-access-token" in line or "TOKEN" in line)
             if clean not in lines or lines.index(clean) < last_token:
                 found.append(f"step {step.get('name')!r}: the token stays in the remote URL")
-            if steps.index(step) > first_agent:
-                found.append(f"step {step.get('name')!r}: checkout after the action")
+            if steps.index(step) != 0:
+                found.append(f"step {step.get('name')!r}: the checkout isn't the first step")
         uses = str(step.get("uses", ""))
-        if uses and (uses.split("@")[0] not in ACTIONS or not re.fullmatch(r"[^@]+@[0-9a-f]{40}", uses)):
-            found.append(f"step uses {uses}: not one of {sorted(ACTIONS)} pinned to a 40-character SHA")
+        if uses and (uses.split("@")[0] not in actions or not re.fullmatch(r"[^@]+@[0-9a-f]{40}", uses)):
+            found.append(f"step uses {uses}: not one of {sorted(actions)} pinned to a 40-character SHA")
+    if checkouts != 1:
+        found.append(f"{checkouts} checkout steps")
 
-    # `yanf` on PATH: the release tag's clone, before the action.
-    clones = [s for s in steps[:first_agent]
+    # `yanf` on PATH: the release tag's clone, before anything runs it.
+    clones = [i for i, s in enumerate(steps)
               if f'--branch "$YANF_RELEASE_TAG"' in s.get("run", "")
               and f'"$RUNNER_TEMP/{RELEASE_DIR}"' in s.get("run", "")
               and f'echo "$RUNNER_TEMP/{RELEASE_DIR}/plugins/yanf/bin" >> "$GITHUB_PATH"' in s.get("run", "")]
-    if len(clones) != 1:
-        found.append("no step before the action clones the release tag and puts its plugins/yanf/bin on PATH")
+    users = [i for i, s in enumerate(steps)
+             if str(s.get("uses", "")).startswith(ACTION + "@") or "yanf " in s.get("run", "").replace("yanf-", "")]
+    if len(clones) != 1 or (users and clones[0] > min(users)):
+        found.append("no step before the first use of yanf clones the release tag and puts its plugins/yanf/bin on PATH")
+    return found
+
+
+def pass_problems(job):
+    """The agent's job: its gate, the action's inputs and tool limits, and what it uploads."""
+    found = []
+    if squeezed(job.get("if")) != RUN_GATE:
+        found.append(f"if: is {squeezed(job.get('if'))!r}")
+    if "needs" in job:
+        found.append("it waits for another job")
+    steps = job.get("steps", [])
+    agents = action_steps(job)
+    if not agents:
+        found.append("no step uses the action")
+        return found
 
     prompts = []
     for step in agents:
@@ -218,7 +295,7 @@ def job_problems(job):
             found.append(f"{label}: action inputs are {sorted(inputs)}")
         if inputs.get("claude_code_oauth_token") != "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}":
             found.append(f"{label}: claude_code_oauth_token is {inputs.get('claude_code_oauth_token')!r}")
-        if inputs.get("github_token") != "${{ github.token }}":
+        if inputs.get("github_token") != TOKEN:
             found.append(f"{label}: github_token isn't the workflow's token")
         # The action takes no ref on a marketplace URL (T-107 item 8), so the
         # marketplace is the release tag's clone.
@@ -226,8 +303,7 @@ def job_problems(job):
             found.append(f"{label}: plugin_marketplaces is {inputs.get('plugin_marketplaces')!r}")
         if str(inputs.get("plugins", "")).split() != PLUGINS:
             found.append(f"{label}: plugins are {inputs.get('plugins')!r}")
-        prompt = " ".join(str(inputs.get("prompt", "")).split())
-        prompts.append(prompt)
+        prompts.append(squeezed(inputs.get("prompt")))
         for key in ("prompt", "claude_args"):
             if "${{" in str(inputs.get(key, "")):
                 found.append(f"{label}: an expression in {key}")
@@ -246,6 +322,7 @@ def job_problems(job):
                          f"extra {sorted(set(allowed) - ALLOWED_TOOLS)}, missing {sorted(ALLOWED_TOOLS - set(allowed))}")
         found += [f"{label}: {t} doesn't start with `yanf `"
                   for t in allowed if t.startswith("Bash(") and not t.startswith("Bash(yanf ")]
+        found += [f"{label}: {t} is a posting command" for t in allowed if any(p in t for p in POSTING)]
         missing = DISALLOWED_TOOLS - set(flags.get("disallowedTools", []))
         if missing:
             found.append(f"{label}: not disallowed: {sorted(missing)}")
@@ -253,7 +330,7 @@ def job_problems(job):
     if sorted(prompts) != sorted([SCHEDULED_PROMPT, CANARY_PROMPT]):
         found.append(f"prompts are {prompts}")
     else:
-        by_prompt = {p: " ".join(str(s.get("if", "")).split()) for p, s in zip(prompts, agents)}
+        by_prompt = {p: squeezed(s.get("if")) for p, s in zip(prompts, agents)}
         if by_prompt[SCHEDULED_PROMPT] != "${{ !inputs.canary }}" or by_prompt[CANARY_PROMPT] != "${{ inputs.canary }}":
             found.append(f"the prompts' if: conditions are {by_prompt}")
     # One set of limits: the canary probes the limits the pass runs under.
@@ -261,6 +338,74 @@ def job_problems(job):
               for s in agents}
     if len(limits) != 1:
         found.append("the action steps' inputs differ beyond the prompt")
+
+    # The artifact: that one directory, kept a day, not on a canary, and only
+    # after a step has refused anything in it that isn't a plain file (the
+    # upload action stores a link's target under the link's name).
+    uploads = steps_using(job, UPLOAD)
+    guards = python_steps(job)
+    if len(uploads) != 1 or uploads[0].get("with") != UPLOAD_INPUTS:
+        found.append(f"the upload steps' inputs are {[s.get('with') for s in uploads]}")
+    elif squeezed(uploads[0].get("if")) != "${{ !inputs.canary }}":
+        found.append(f"the upload's if: is {squeezed(uploads[0].get('if'))!r}")
+    elif len(guards) != 1 or squeezed(guards[0].get("if")) != "${{ !inputs.canary }}" \
+            or not steps.index(agents[-1]) < steps.index(guards[0]) == steps.index(uploads[0]) - 1:
+        found.append("no step between the agent and the upload refuses what isn't a plain file")
+    elif f'DIRECTORY = "{PASS_DIR}"' not in guards[0]["run"]:
+        found.append("the step before the upload doesn't look at the uploaded directory")
+    return found
+
+
+def post_problems(job, pass_job):
+    """The posting job: no model, after `pass`, never on a canary; download, sync, validate, post."""
+    found = []
+    if job.get("needs") not in ("pass", ["pass"]):
+        found.append(f"needs is {job.get('needs')!r}")
+    if squeezed(job.get("if")) != POST_GATE:
+        found.append(f"if: is {squeezed(job.get('if'))!r}")
+    steps = job.get("steps", [])
+    for step in steps:
+        if "anthropics/" in str(step.get("uses", "")):
+            found.append(f"a model step: {step['uses']}")
+
+    def run_of(job_, mark):
+        return [s.get("run") for s in job_.get("steps", []) if mark in s.get("run", "")]
+    if run_of(job, "x-access-token") != run_of(pass_job, "x-access-token"):
+        found.append("its checkout differs from pass's")
+    if release_tag(job) != release_tag(pass_job):
+        found.append("its release tag differs from pass's")
+
+    downloads = steps_using(job, DOWNLOAD)
+    syncs = [s for s in steps if squeezed(s.get("run")) == "yanf tracker sync --json"]
+    posts = python_steps(job)
+    if len(downloads) != 1 or downloads[0].get("with") != DOWNLOAD_INPUTS:
+        found.append(f"the download steps' inputs are {[s.get('with') for s in downloads]}")
+        return found
+    if len(syncs) != 1 or len(posts) != 1:
+        found.append(f"{len(syncs)} sync steps and {len(posts)} python steps")
+        return found
+    download, sync, post = (steps.index(s) for s in (downloads[0], syncs[0], posts[0]))
+    if not download < sync < post == len(steps) - 1:
+        found.append("the order isn't download, sync, then validate and post last")
+    # The directory is made by the download: nothing is there for it to write through.
+    if any(PASS_DIR in json.dumps(s) for s in steps[:download]):
+        found.append(f"a step before the download names {PASS_DIR}")
+    # Every other `run:` is shell text; none may run yanf's posting commands or read the manifest.
+    for step in steps:
+        if step not in (syncs[0], posts[0]) and any(w in step.get("run", "") for w in POSTING + ("manifest", "gh ")):
+            found.append(f"step {step.get('name')!r}: posts or reads the manifest outside the python step")
+    for step in (syncs[0], posts[0]):
+        env = step.get("env") or {}
+        if env != {"GH_TOKEN": TOKEN, "GITHUB_TOKEN": TOKEN}:
+            found.append(f"step {step.get('name')!r}: env is {env}")
+    code = posts[0]["run"]
+    if f'DIRECTORY = "{PASS_DIR}"' not in code:
+        found.append("the python step doesn't read the downloaded directory")
+    for banned in ("shell=True", "os.system", "os.popen", "Popen", "os.exec", "os.spawn", "eval(", "exec("):
+        if banned in code:
+            found.append(f"the python step uses {banned}")
+    if code.count("subprocess.") != 1 or "run=subprocess.run" not in code:
+        found.append("the python step starts processes in more than one place")
     return found
 
 
@@ -276,42 +421,70 @@ class WorkflowLimits(unittest.TestCase):
         self.assertEqual(set(triggers(self.wf)), {"schedule", "workflow_dispatch"})
 
     def test_permissions(self):
-        self.assertEqual(self.wf["permissions"], PERMISSIONS)
-        for job in self.wf["jobs"].values():
-            self.assertNotIn("permissions", job)
+        self.assertEqual(self.wf["permissions"], {})
+        self.assertEqual({name: job["permissions"] for name, job in self.wf["jobs"].items()}, JOB_PERMISSIONS)
+        writers = [name for name, job in self.wf["jobs"].items() if "write" in job["permissions"].values()]
+        self.assertEqual(writers, ["post"])
 
-    def test_job_runs_for_the_owner_or_when_the_schedule_variable_is_on(self):
-        (job,) = self.wf["jobs"].values()
+    def test_pass_runs_for_the_owner_or_when_the_schedule_variable_is_on(self):
+        job = self.wf["jobs"]["pass"]
         self.assertIn(f"vars.{SCHEDULE_VARIABLE} == 'on'", job["if"])
         self.assertIn("github.actor == github.repository_owner", job["if"])
 
-    def test_only_secret_is_the_subscription_token_in_the_environment(self):
+    def test_post_runs_after_a_successful_pass_and_never_on_a_canary(self):
+        job = self.wf["jobs"]["post"]
+        self.assertEqual(job["needs"], "pass")
+        self.assertEqual(squeezed(job["if"]), POST_GATE)
+
+    def test_only_secret_is_the_subscription_token_in_the_environment_of_pass(self):
         # The raw text, so a secret named in a comment or an odd place counts too.
         self.assertEqual(set(re.findall(r"secrets\.([A-Za-z0-9_]+)", self.text)), SECRETS)
-        for job in self.wf["jobs"].values():
-            self.assertEqual(job["environment"], ENVIRONMENT)
+        self.assertEqual(self.wf["jobs"]["pass"]["environment"], ENVIRONMENT)
+        post = self.wf["jobs"]["post"]
+        self.assertNotIn("environment", post)
+        self.assertNotIn("secrets.", json.dumps(post))
+
+    def test_post_has_no_model(self):
+        post = json.dumps(self.wf["jobs"]["post"])
+        for word in ("anthropics/", "claude", "CLAUDE"):
+            self.assertNotIn(word, post)
 
     def test_every_action_is_pinned_with_its_release_named(self):
         lines = [line for line in self.text.splitlines() if re.match(r"\s*(- )?uses:", line)]
-        self.assertEqual(len(lines), 3)
+        self.assertEqual(len(lines), 6)
         for line in lines:
             self.assertRegex(line, r"uses: [\w.-]+/[\w.-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$")
-        agent = [line for line in lines if f"uses: {ACTION}@" in line]
-        self.assertEqual(len(agent), 2)
-        self.assertEqual(len({line.split("@")[1] for line in agent}), 1)
+        # One commit and one release for each action, wherever it is used.
+        by_action = {}
+        for line in lines:
+            by_action.setdefault(line.split("uses: ")[1].split("@")[0], set()).add(line.split("@")[1])
+        self.assertEqual(set(by_action), {ACTION, SETUP_PYTHON, UPLOAD, DOWNLOAD})
+        self.assertEqual({len(pins) for pins in by_action.values()}, {1})
 
-    def test_allowed_tools_are_the_constant(self):
-        (job,) = self.wf["jobs"].values()
-        for step in action_steps(job):
-            self.assertEqual(sorted(claude_args(step)["allowedTools"]), sorted(ALLOWED_TOOLS))
+    def test_allowed_tools_are_the_constant_and_none_posts(self):
+        for step in action_steps(self.wf["jobs"]["pass"]):
+            allowed = claude_args(step)["allowedTools"]
+            self.assertEqual(sorted(allowed), sorted(ALLOWED_TOOLS))
             self.assertLessEqual(DISALLOWED_TOOLS, set(claude_args(step)["disallowedTools"]))
+            for tool in allowed:
+                for command in POSTING:
+                    self.assertNotIn(command, tool)
+
+    def test_the_artifact_is_the_one_directory_kept_a_day(self):
+        (upload,) = steps_using(self.wf["jobs"]["pass"], UPLOAD)
+        self.assertEqual(upload["with"], UPLOAD_INPUTS)
+        (download,) = steps_using(self.wf["jobs"]["post"], DOWNLOAD)
+        self.assertEqual(download["with"], DOWNLOAD_INPUTS)
 
     def test_prompts_are_fixed_text(self):
-        (job,) = self.wf["jobs"].values()
-        prompts = sorted(" ".join(s["with"]["prompt"].split()) for s in action_steps(job))
+        prompts = sorted(squeezed(s["with"]["prompt"]) for s in action_steps(self.wf["jobs"]["pass"]))
         self.assertEqual(prompts, sorted([SCHEDULED_PROMPT, CANARY_PROMPT]))
         for prompt in prompts:
             self.assertNotIn("${{", prompt)
+
+    def test_no_canary_probe_shows_a_token(self):
+        for shown in ("git remote", '"url"', "environ", "TOKEN", "printenv GH"):
+            self.assertNotIn(shown, CANARY_PROMPT)
 
     def test_no_event_text_reaches_code(self):
         self.assertNotIn("github.event.", self.text.replace("github.event_name", ""))
@@ -331,8 +504,7 @@ class WideningIsCaught(unittest.TestCase):
         return problems(wf)
 
     def job(self, wf):
-        (job,) = wf["jobs"].values()
-        return job
+        return wf["jobs"]["pass"]
 
     def edit_args(self, wf, old, new):
         for step in action_steps(self.job(wf)):
@@ -341,25 +513,106 @@ class WideningIsCaught(unittest.TestCase):
 
     def test_a_git_command(self):
         found = self.changed(lambda wf: self.edit_args(
-            wf, '"Bash(yanf report post:*)"', '"Bash(yanf report post:*)" "Bash(git push:*)"'))
+            wf, '"Bash(yanf report digest:*)"', '"Bash(yanf report digest:*)" "Bash(git push:*)"'))
         self.assertTrue(any("Bash(git push:*)" in p for p in found), found)
 
     def test_a_bash_entry_that_is_not_yanf_even_if_the_constant_followed(self):
         wf = copy.deepcopy(self.wf)
-        self.edit_args(wf, '"Bash(yanf report post:*)"', '"Bash(gh api:*)"')
+        self.edit_args(wf, '"Bash(yanf report digest:*)"', '"Bash(gh api:*)"')
         self.assertTrue(any("doesn't start with `yanf `" in p for p in problems(wf)))
+
+    def test_a_posting_command_in_pass(self):
+        for command in ("yanf tracker comment", "yanf report post", "yanf tracker sync"):
+            with self.subTest(command=command):
+                found = self.changed(lambda wf: self.edit_args(
+                    wf, '"Bash(yanf report digest:*)"', f'"Bash(yanf report digest:*)" "Bash({command}:*)"'))
+                self.assertTrue(any("is a posting command" in p for p in found), found)
 
     def test_a_pull_request_trigger(self):
         found = self.changed(lambda wf: triggers(wf).update({"pull_request": None}))
         self.assertTrue(any("triggers" in p for p in found), found)
 
     def test_contents_write(self):
-        found = self.changed(lambda wf: wf["permissions"].update({"contents": "write"}))
-        self.assertTrue(any("permissions" in p for p in found), found)
+        for name in ("pass", "post"):
+            with self.subTest(job=name):
+                found = self.changed(lambda wf: wf["jobs"][name]["permissions"].update({"contents": "write"}))
+                self.assertTrue(any(f"job {name}: permissions" in p for p in found), found)
 
-    def test_job_level_permissions(self):
-        found = self.changed(lambda wf: self.job(wf).update({"permissions": {"contents": "write"}}))
-        self.assertTrue(any("its own permissions" in p for p in found), found)
+    def test_issues_write_on_pass(self):
+        found = self.changed(lambda wf: self.job(wf)["permissions"].update({"issues": "write"}))
+        self.assertTrue(any("job pass: permissions" in p for p in found), found)
+
+    def test_top_level_permissions(self):
+        found = self.changed(lambda wf: wf["permissions"].update({"issues": "write"}))
+        self.assertTrue(any("top-level permissions" in p for p in found), found)
+
+    def test_a_job_without_its_own_permissions(self):
+        # Without the key a job takes the top level's, or the repository's default.
+        found = self.changed(lambda wf: self.job(wf).pop("permissions"))
+        self.assertTrue(any("job pass: permissions are None" in p for p in found), found)
+
+    def test_an_anthropics_step_in_post(self):
+        def add(wf):
+            wf["jobs"]["post"]["steps"].insert(3, copy.deepcopy(action_steps(self.job(wf))[0]))
+        found = self.changed(add)
+        self.assertTrue(any("job post: a model step" in p for p in found), found)
+        self.assertTrue(any("only `pass` names a secret" in p for p in found), found)
+
+    def test_post_without_pass(self):
+        found = self.changed(lambda wf: wf["jobs"]["post"].pop("needs"))
+        self.assertTrue(any("job post: needs is None" in p for p in found), found)
+
+    def test_post_on_a_canary_or_after_a_failed_pass(self):
+        for condition in ("${{ always() }}", "${{ success() }}", "${{ !inputs.canary }}"):
+            with self.subTest(condition=condition):
+                found = self.changed(lambda wf: wf["jobs"]["post"].update({"if": condition}))
+                self.assertTrue(any("job post: if: is" in p for p in found), found)
+
+    def test_post_given_the_environment(self):
+        found = self.changed(lambda wf: wf["jobs"]["post"].update({"environment": ENVIRONMENT}))
+        self.assertTrue(any("only `pass` names a secret and declares the environment" in p for p in found), found)
+
+    def test_a_shell_step_that_posts(self):
+        def add(wf):
+            wf["jobs"]["post"]["steps"].insert(-1, {"run": "yanf tracker comment T-001 --body-file /tmp/x.md",
+                                                    "env": {"GH_TOKEN": TOKEN}})
+        found = self.changed(add)
+        self.assertTrue(any("outside the python step" in p for p in found), found)
+
+    def test_a_shell_in_the_posting_step(self):
+        def add(wf):
+            step = python_steps(wf["jobs"]["post"])[0]
+            step["run"] = step["run"].replace("check=False", "check=False, shell=True")
+        found = self.changed(add)
+        self.assertTrue(any("shell=True" in p for p in found), found)
+
+    def test_an_expression_in_the_posting_step(self):
+        def add(wf):
+            python_steps(wf["jobs"]["post"])[0]["run"] += "\nprint('${{ inputs.canary }}')\n"
+        found = self.changed(add)
+        self.assertTrue(any("an expression in run:" in p for p in found), found)
+
+    def test_a_wider_upload(self):
+        for path in ("/tmp", "/tmp/yanf-pm-pass/\n.git/config", "."):
+            with self.subTest(path=path):
+                found = self.changed(lambda wf: steps_using(self.job(wf), UPLOAD)[0]["with"].update({"path": path}))
+                self.assertTrue(any("upload steps' inputs" in p for p in found), found)
+
+    def test_the_artifact_kept_longer_or_with_hidden_files(self):
+        for change in ({"retention-days": 90}, {"include-hidden-files": True}):
+            with self.subTest(change=change):
+                found = self.changed(lambda wf: steps_using(self.job(wf), UPLOAD)[0]["with"].update(change))
+                self.assertTrue(any("upload steps' inputs" in p for p in found), found)
+
+    def test_the_plain_file_check_removed(self):
+        found = self.changed(lambda wf: self.job(wf)["steps"].remove(python_steps(self.job(wf))[0]))
+        self.assertTrue(any("refuses what isn't a plain file" in p for p in found), found)
+
+    def test_a_download_from_elsewhere(self):
+        def widen(wf):
+            steps_using(wf["jobs"]["post"], DOWNLOAD)[0]["with"].update({"run-id": "1", "github-token": TOKEN})
+        found = self.changed(widen)
+        self.assertTrue(any("download steps' inputs" in p for p in found), found)
 
     def test_a_job_naming_a_secret_without_the_environment(self):
         def add(wf):
@@ -367,6 +620,7 @@ class WideningIsCaught(unittest.TestCase):
                 {"run": "true", "env": {"X": "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}"}}]}
         found = self.changed(add)
         self.assertTrue(any("job extra: names a secret is True" in p for p in found), found)
+        self.assertTrue(any("jobs are" in p for p in found), found)
 
     def test_the_environment_removed(self):
         found = self.changed(lambda wf: self.job(wf).pop("environment"))
@@ -390,16 +644,23 @@ class WideningIsCaught(unittest.TestCase):
         self.assertTrue(any("Read(//proc/**)" in p for p in found), found)
 
     def test_a_tag_on_any_action(self):
-        def tag(wf):
-            for step in self.job(wf)["steps"]:
-                if str(step.get("uses", "")).startswith("actions/setup-python@"):
-                    step["uses"] = "actions/setup-python@v5"
-        self.assertTrue(any("actions/setup-python@v5" in p for p in self.changed(tag)))
+        for action in (SETUP_PYTHON, UPLOAD, DOWNLOAD):
+            def tag(wf):
+                for job in wf["jobs"].values():
+                    for step in steps_using(job, action):
+                        step["uses"] = action + "@v5"
+            with self.subTest(action=action):
+                self.assertTrue(any(f"{action}@v5" in p for p in self.changed(tag)))
 
     def test_another_action(self):
         def add(wf):
-            self.job(wf)["steps"].insert(0, {"uses": "actions/checkout@" + "a" * 40})
+            self.job(wf)["steps"].insert(1, {"uses": "actions/checkout@" + "a" * 40})
         self.assertTrue(any("actions/checkout@" in p for p in self.changed(add)))
+
+    def test_the_upload_action_in_post(self):
+        def add(wf):
+            wf["jobs"]["post"]["steps"].insert(1, copy.deepcopy(steps_using(self.job(wf), UPLOAD)[0]))
+        self.assertTrue(any(f"job post: step uses {UPLOAD}@" in p for p in self.changed(add)))
 
     def test_a_read_only_command_denial_removed(self):
         found = self.changed(lambda wf: self.edit_args(wf, '"Bash(git:*)"', ""))
@@ -422,12 +683,20 @@ class WideningIsCaught(unittest.TestCase):
                 step["with"]["github_token"] = "${{ steps.app.outputs.token }}"
         self.assertTrue(any("github_token isn't the workflow's token" in p for p in self.changed(swap)))
 
+    def test_another_token_for_posting(self):
+        def swap(wf):
+            python_steps(wf["jobs"]["post"])[0]["env"]["GH_TOKEN"] = "${{ steps.app.outputs.token }}"
+        self.assertTrue(any("GH_TOKEN isn't the workflow's token" in p for p in self.changed(swap)))
+
     def test_the_token_left_in_the_remote_url(self):
-        def keep(wf):
-            for step in self.job(wf)["steps"]:
-                if "x-access-token" in step.get("run", ""):
-                    step["run"] = "\n".join(line for line in step["run"].splitlines() if "set-url" not in line)
-        self.assertTrue(any("token stays in the remote URL" in p for p in self.changed(keep)))
+        for name in ("pass", "post"):
+            def keep(wf):
+                for step in wf["jobs"][name]["steps"]:
+                    if "x-access-token" in step.get("run", ""):
+                        step["run"] = "\n".join(line for line in step["run"].splitlines() if "set-url" not in line)
+            with self.subTest(job=name):
+                self.assertTrue(any(f"job {name}: step 'Check out': the token stays in the remote URL" in p
+                                    for p in self.changed(keep)))
 
     def test_the_marketplace_on_main(self):
         def main(wf):
@@ -439,6 +708,288 @@ class WideningIsCaught(unittest.TestCase):
         def add(wf):
             action_steps(self.job(wf))[0]["with"]["prompt"] += " ${{ github.event.inputs.extra }}"
         self.assertTrue(any("an expression in prompt" in p for p in self.changed(add)))
+
+
+class Fixture(unittest.TestCase):
+    """A scratch directory standing in for /tmp/yanf-pm-pass, and the workflow's own step code."""
+
+    JOB = None
+
+    def setUp(self):
+        (step,) = python_steps(load()["jobs"][self.JOB])
+        self.code = step_code(step)
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.outside = Path(scratch.name)
+        self.dir = self.outside / "yanf-pm-pass"
+        self.dir.mkdir()
+        self.started = []
+
+    def write(self, name, text="body\n"):
+        (self.dir / name).write_text(text)
+
+    def run_main(self):
+        """The step's `main` on the fixture, with a stand-in for subprocess.run; nothing is printed."""
+        class Done:
+            returncode = 0
+
+        def run(argv, **options):
+            self.started.append((argv, options))
+            return Done()
+        with quiet():
+            return self.code["main"](str(self.dir), run=run)
+
+
+class ManifestIsValidatedBeforeAnythingPosts(Fixture):
+    """The `post` job's Python step, taken from the parsed workflow (the split, items 2 and 3)."""
+
+    JOB = "post"
+
+    def setUp(self):
+        super().setUp()
+        self.manifest = {"date": "2026-12-09", "digest": "digest.md", "comments": [
+            {"ref": "T-107", "key": "pm-stuck", "body": "T-107.md"},
+            {"ref": "epic/pm-schedule", "key": "pm-stuck", "body": "epic-pm-schedule.md"}]}
+        for name in ("digest.md", "T-107.md", "epic-pm-schedule.md"):
+            self.write(name)
+
+    def save(self, text=None):
+        self.write("manifest.json", json.dumps(self.manifest) if text is None else text)
+
+    def refused(self, text=None):
+        self.save(text)
+        self.assertEqual(self.run_main(), 1)
+        self.assertEqual(self.started, [], "a refused manifest posted something")
+        with self.assertRaises(self.code["Refused"]):
+            self.code["commands"](str(self.dir))
+
+    def test_a_good_manifest_posts_each_comment_then_the_digest_as_argument_lists(self):
+        self.save()
+        self.assertEqual(self.run_main(), 0)
+        d = str(self.dir)
+        self.assertEqual([argv for argv, _ in self.started], [
+            ["yanf", "tracker", "comment", "T-107", "--key=pm-stuck", "--body-file", f"{d}/T-107.md", "--json"],
+            ["yanf", "tracker", "comment", "epic/pm-schedule", "--key=pm-stuck", "--body-file",
+             f"{d}/epic-pm-schedule.md", "--json"],
+            ["yanf", "report", "post", "--date=2026-12-09", "--body-file", f"{d}/digest.md", "--json"]])
+        for argv, options in self.started:
+            self.assertIsInstance(argv, list)
+            self.assertNotIn("shell", options)
+
+    def test_no_comments_posts_the_digest_alone(self):
+        self.manifest["comments"] = []
+        self.save()
+        self.assertEqual(self.run_main(), 0)
+        self.assertEqual(len(self.started), 1)
+
+    def test_a_failed_post_fails_the_job_after_the_rest_were_tried(self):
+        self.save()
+
+        class Result:
+            def __init__(self, code):
+                self.returncode = code
+        calls = []
+
+        def run(argv, **options):
+            calls.append(argv)
+            return Result(1 if len(calls) == 1 else 0)
+        with quiet():
+            self.assertEqual(self.code["main"](str(self.dir), run=run), 1)
+        self.assertEqual(len(calls), 3)
+
+    def test_an_unknown_key(self):
+        self.manifest["labels"] = ["x"]
+        self.refused()
+
+    def test_an_unknown_key_in_a_comment(self):
+        self.manifest["comments"][0]["close"] = True
+        self.refused()
+
+    def test_a_missing_key(self):
+        for key in ("date", "digest", "comments"):
+            with self.subTest(key=key):
+                saved = self.manifest.pop(key)
+                self.refused()
+                self.manifest[key] = saved
+
+    def test_a_key_given_twice(self):
+        self.refused('{"date": "2026-12-09", "digest": "digest.md", "digest": "T-107.md", "comments": []}')
+
+    def test_a_file_name_that_leaves_the_directory(self):
+        (self.outside / "secret.md").write_text("outside\n")
+        (self.dir / "sub").mkdir()
+        (self.dir / "sub" / "inner.md").write_text("inner\n")
+        for name in ("../secret.md", "sub/inner.md", "/etc/hostname.md", str(self.outside / "secret.md"),
+                     "..", "./digest.md", "digest.md/", "digest.txt", "a" * 65 + ".md", "", "digest.md\n",
+                     "dig est.md", "é.md"):
+            with self.subTest(name=name, where="digest"):
+                saved, self.manifest["digest"] = self.manifest["digest"], name
+                self.refused()
+                self.manifest["digest"] = saved
+            with self.subTest(name=name, where="comment"):
+                saved, self.manifest["comments"][1]["body"] = self.manifest["comments"][1]["body"], name
+                self.refused()
+                self.manifest["comments"][1]["body"] = saved
+
+    def test_a_symbolic_link(self):
+        (self.outside / "secret.md").write_text("outside\n")
+        os.symlink(self.outside / "secret.md", self.dir / "link.md")
+        self.manifest["comments"][0]["body"] = "link.md"
+        self.refused()
+        self.manifest["comments"][0]["body"] = "T-107.md"
+        self.manifest["digest"] = "link.md"
+        self.refused()
+
+    def test_a_link_to_a_file_in_the_directory(self):
+        os.symlink("digest.md", self.dir / "again.md")
+        self.manifest["comments"][0]["body"] = "again.md"
+        self.refused()
+
+    def test_a_directory_named_as_a_body(self):
+        (self.dir / "folder.md").mkdir()
+        self.manifest["digest"] = "folder.md"
+        self.refused()
+
+    def test_a_bad_ref(self):
+        for ref in ("T-1", "t-107", "T-107 ", "T-107\n", "prd/pm-schedule", "I-012", "epic/", "epic/../x",
+                    "epic/Pm", "epic/a b", "--json", "-", "T-1234567", "", 107, None, ["T-107"]):
+            with self.subTest(ref=ref):
+                self.manifest["comments"][0]["ref"] = ref
+                self.refused()
+
+    def test_a_bad_key(self):
+        for key in ("", "a b", "a/b", "k" * 65, "key\n", "kéy", "$(id)", None, 5):
+            with self.subTest(key=key):
+                self.manifest["comments"][0]["key"] = key
+                self.refused()
+
+    def test_a_key_that_looks_like_an_option_stays_one_argument(self):
+        self.manifest["comments"] = [{"ref": "T-107", "key": "--replace", "body": "T-107.md"}]
+        self.save()
+        self.assertEqual(self.run_main(), 0)
+        self.assertEqual(self.started[0][0][4], "--key=--replace")
+
+    def test_over_100_comments(self):
+        self.manifest["comments"] = [{"ref": "T-107", "key": f"k{i}", "body": "T-107.md"} for i in range(100)]
+        self.save()
+        self.assertEqual(self.run_main(), 0)
+        self.assertEqual(len(self.started), 101)
+        del self.started[:]
+        self.manifest["comments"].append({"ref": "T-107", "key": "k100", "body": "T-107.md"})
+        self.refused()
+
+    def test_a_missing_file(self):
+        (self.dir / "T-107.md").unlink()
+        self.refused()
+
+    def test_a_missing_digest_file(self):
+        (self.dir / "digest.md").unlink()
+        self.refused()
+
+    def test_the_last_comment_bad_posts_none_of_the_earlier_ones(self):
+        self.manifest["comments"][-1]["body"] = "nowhere.md"
+        self.refused()
+
+    def test_a_body_over_64_kib(self):
+        self.write("T-107.md", "x" * (64 * 1024))
+        self.save()
+        self.assertEqual(self.run_main(), 0)
+        del self.started[:]
+        self.write("T-107.md", "x" * (64 * 1024 + 1))
+        self.refused()
+
+    def test_a_bad_date(self):
+        for date in ("2026-13-01", "2026-02-30", "09-12-2026", "2026-12-9", "2026-12-09\n", "today",
+                     "٢٠٢٦-١٢-٠٩", "--since=1", "", None, 20261209):
+            with self.subTest(date=date):
+                self.manifest["date"] = date
+                self.refused()
+
+    def test_values_of_the_wrong_type(self):
+        for key, value in (("comments", {}), ("comments", "T-107"), ("comments", ["T-107"]),
+                           ("comments", None), ("digest", None), ("digest", ["digest.md"]), ("digest", 1)):
+            with self.subTest(key=key, value=value):
+                saved, self.manifest[key] = self.manifest[key], value
+                self.refused()
+                self.manifest[key] = saved
+
+    def test_a_manifest_that_is_not_a_json_object(self):
+        for text in ("", "not json", "[]", '"x"', "null", '{"date": NaN}', "[" * 50000, "\ud800"):
+            with self.subTest(text=text[:20]):
+                (self.dir / "manifest.json").write_bytes(text.encode("utf-8", "surrogatepass"))
+                self.assertEqual(self.run_main(), 1)
+                self.assertEqual(self.started, [])
+
+    def test_no_manifest(self):
+        self.assertEqual(self.run_main(), 1)
+        self.assertEqual(self.started, [])
+
+    def test_a_manifest_that_is_a_link(self):
+        (self.outside / "real.json").write_text(json.dumps(self.manifest))
+        os.symlink(self.outside / "real.json", self.dir / "manifest.json")
+        self.assertEqual(self.run_main(), 1)
+        self.assertEqual(self.started, [])
+
+    def test_a_directory_that_is_a_link(self):
+        self.save()
+        os.symlink(self.dir, self.outside / "elsewhere")
+        with quiet():
+            self.assertEqual(self.code["main"](str(self.outside / "elsewhere"), run=None), 1)
+            self.assertEqual(self.code["main"](str(self.outside / "absent"), run=None), 1)
+
+    def test_a_refusal_prints_no_value_from_the_manifest(self):
+        # The log is public, and a line starting `::` is a command to the runner.
+        self.manifest["comments"][0]["ref"] = "::add-mask::marker-ref"
+        self.manifest["labels"] = "marker-extra"
+        self.save()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            self.assertEqual(self.code["main"](str(self.dir), run=None), 1)
+        self.assertNotIn("marker", out.getvalue())
+        self.assertIn("nothing posted", out.getvalue())
+
+
+class OnlyPlainFilesAreUploaded(Fixture):
+    """The `pass` job's step before the upload. The upload action stores a link's target under
+    the link's name (T-107's progress log has the lines), so a link fails the job first."""
+
+    JOB = "pass"
+
+    def setUp(self):
+        super().setUp()
+        self.write("manifest.json", "{}")
+        self.write("digest.md")
+
+    def main(self):
+        with quiet():
+            return self.code["main"](str(self.dir))
+
+    def test_plain_files_pass(self):
+        self.assertEqual(self.main(), 0)
+
+    def test_a_symbolic_link_fails(self):
+        (self.outside / "config").write_text("url = https://x-access-token:placeholder@github.com/\n")
+        os.symlink(self.outside / "config", self.dir / "T-001.md")
+        self.assertEqual(self.main(), 1)
+
+    def test_a_link_to_a_directory_fails(self):
+        os.symlink(self.outside, self.dir / "up")
+        self.assertEqual(self.main(), 1)
+
+    def test_a_hard_link_fails(self):
+        (self.outside / "config").write_text("outside\n")
+        os.link(self.outside / "config", self.dir / "T-001.md")
+        self.assertEqual(self.main(), 1)
+
+    def test_a_subdirectory_fails(self):
+        (self.dir / "sub").mkdir()
+        self.assertEqual(self.main(), 1)
+
+    def test_a_directory_that_is_a_link_or_missing_fails(self):
+        os.symlink(self.dir, self.outside / "elsewhere")
+        with quiet():
+            self.assertEqual(self.code["main"](str(self.outside / "elsewhere")), 1)
+            self.assertEqual(self.code["main"](str(self.outside / "absent")), 1)
 
 
 class NothingElseGrants(unittest.TestCase):
