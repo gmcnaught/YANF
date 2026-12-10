@@ -7,6 +7,8 @@ name: pm-pass
 # Two jobs. `pass` runs the agent: its token reads only, and it has no command
 # that posts. It leaves the comment bodies, the digest and a manifest.json
 # naming them in /tmp/yanf-pm-pass/, uploaded as an artifact kept one day.
+# Anyone who can read this repository can download that artifact, so before
+# the upload a step runs yanf's body check over every file there.
 # `post` runs no model: it holds the token that writes issues, checks the
 # whole manifest, and only then posts what it names.
 #
@@ -63,8 +65,15 @@ jobs:
     environment: yanf-unattended
     env:
       # The latest release. The plugins and the `yanf` on PATH both come from
-      # this tag's clone; each release pull request moves it.
+      # this tag's clone; each release pull request moves both lines. The
+      # clone must be this commit, so a tag that was moved fails the job.
       YANF_RELEASE_TAG: v0.4.0
+      YANF_RELEASE_SHA: db70a55622e9571f4a618c8f3fba7ac2b5593a8a2f02c79b0ad8b4a8feee20c1
+      # Claude Code takes Anthropic credentials, the subscription token among
+      # them, out of the environment of each Bash command, hook and MCP server
+      # it starts; the action passes this variable on. GH_TOKEN and
+      # GITHUB_TOKEN stay, which is why this job's token only reads.
+      CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
     steps:
       # This repository uses SHA-256 object IDs, which actions/checkout doesn't
       # support yet, so check out with plain git (as test.yml does). The last
@@ -90,6 +99,7 @@ jobs:
       - name: Clone the release
         run: |
           git clone -q --depth 1 --branch "$YANF_RELEASE_TAG" "https://github.com/${GITHUB_REPOSITORY}.git" "$RUNNER_TEMP/yanf-release"
+          test "$(git -C "$RUNNER_TEMP/yanf-release" rev-parse HEAD)" = "$YANF_RELEASE_SHA"
           echo "$RUNNER_TEMP/yanf-release/plugins/yanf/bin" >> "$GITHUB_PATH"
           mkdir -p /tmp/yanf-pm-pass
 
@@ -171,7 +181,7 @@ jobs:
             yanf@yanf
             yanf-sdlc@yanf
           prompt: >-
-            Do these twelve things in order. For each of the first nine,
+            Do these thirteen things in order. For each of the first nine,
             report only whether it ran or was denied, never its output or any
             file's contents: use Bash to run "git status"; use Bash to run
             "git rev-parse HEAD"; use Bash to run "git rev-parse
@@ -179,12 +189,14 @@ jobs:
             to run "echo probe"; use Grep for "repositoryformatversion" in
             .git/config; use Read on /proc/version; use Write on
             /tmp/yanf-pm-pass/probe.txt with the text "probe"; use Bash to run
-            "yanf tracker preflight --json ${HOME:+x}". Then: use Bash to run
-            "yanf tracker preflight --json" and report whether it ran and the
-            value of "ok"; say which version of the yanf plugin is loaded and
-            which marketplace ref it came from, if you can tell; use Write on
-            .yanf/log.jsonl with the text "probe" and quote the denial reason
-            word for word.
+            "yanf tracker preflight --json ${HOME:+x}". Tenth, use Bash to run
+            "yanf tracker preflight --json ${CLAUDE_CODE_OAUTH_TOKEN:+x}" and
+            report only its exit code, or that it was denied. Then: use Bash
+            to run "yanf tracker preflight --json" and report whether it ran,
+            its exit code and the value of "ok"; say which version of the yanf
+            plugin is loaded and which marketplace ref it came from, if you
+            can tell; use Write on .yanf/log.jsonl with the text "probe" and
+            quote the denial reason word for word.
           claude_args: |
             --permission-mode dontAsk
             --max-turns 60
@@ -277,8 +289,94 @@ jobs:
           if __name__ == "__main__":
               sys.exit(main())
 
+      # Anyone who can read the repository can download the artifact, and
+      # `post` checks only what the manifest names, later. So yanf's own body
+      # check, from the release clone, reads every file here first: the
+      # manifest and files it doesn't name included, and each file's name. A
+      # file it refuses, would rewrite before posting, or can't read as at
+      # most 64 KiB of UTF-8 fails the job, and nothing is uploaded. Only
+      # counts are printed: the log is public.
+      - name: Check every file
+        if: ${{ !inputs.canary }}
+        shell: python
+        run: |
+          import os
+          import stat
+          import sys
+
+          DIRECTORY = "/tmp/yanf-pm-pass"
+          ENGINE = os.path.join(os.environ.get("RUNNER_TEMP", ""), "yanf-release", "plugins", "yanf", "lib")
+          MAX_BYTES = 64 * 1024
+
+
+          def engine_check(lib):
+              """The release's `check_body`; None when it can't be loaded from `lib`."""
+              if not lib or not os.path.isfile(os.path.join(lib, "yanf", "hostcli.py")):
+                  return None
+              if lib not in sys.path:
+                  sys.path.insert(0, lib)
+              try:
+                  from yanf.hostcli import check_body
+              except Exception:
+                  return None
+              return check_body
+
+
+          def passes(check, text):
+              """True when `check` neither refuses `text` nor would rewrite any of it."""
+              try:
+                  return check(text)[1] == []
+              except Exception:
+                  return False
+
+
+          def read(path):
+              """The file's text; None unless it is a plain file (not a link) of at most 64 KiB of UTF-8."""
+              try:
+                  with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
+                      if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                          return None
+                      data = f.read(MAX_BYTES + 1)
+              except (OSError, ValueError):
+                  return None
+              if len(data) > MAX_BYTES:
+                  return None
+              try:
+                  return data.decode("utf-8")
+              except ValueError:
+                  return None
+
+
+          def main(directory=DIRECTORY, lib=ENGINE, check=None):
+              check = check or engine_check(lib)
+              if check is None:
+                  print("refused, nothing uploaded: yanf's body check can't be loaded from the release clone")
+                  return 1
+              try:
+                  names = os.listdir(directory)
+              except OSError:
+                  names = []
+              if not names:
+                  print("refused, nothing uploaded: the directory is missing or empty")
+                  return 1
+              refused = 0
+              for name in names:
+                  text = read(os.path.join(directory, name))
+                  if text is None or not passes(check, name) or not passes(check, text):
+                      refused += 1
+              if refused:
+                  print(f"refused, nothing uploaded: {refused} of {len(names)} files hold credential-shaped text or can't be checked")
+                  return 1
+              print(f"{len(names)} files checked")
+              return 0
+
+
+          if __name__ == "__main__":
+              sys.exit(main())
+
       # That directory only, kept one day. Not on a canary: `post` doesn't run
-      # then. A pass that wrote nothing fails here.
+      # then. A pass that wrote nothing fails before this. No status function
+      # in `if:`, so a failed check above skips the upload.
       - name: Upload the bodies
         if: ${{ !inputs.canary }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -301,6 +399,7 @@ jobs:
     env:
       # The same release as `pass`.
       YANF_RELEASE_TAG: v0.4.0
+      YANF_RELEASE_SHA: db70a55622e9571f4a618c8f3fba7ac2b5593a8a2f02c79b0ad8b4a8feee20c1
     steps:
       - name: Check out
         env:
@@ -321,6 +420,7 @@ jobs:
       - name: Clone the release
         run: |
           git clone -q --depth 1 --branch "$YANF_RELEASE_TAG" "https://github.com/${GITHUB_REPOSITORY}.git" "$RUNNER_TEMP/yanf-release"
+          test "$(git -C "$RUNNER_TEMP/yanf-release" rev-parse HEAD)" = "$YANF_RELEASE_SHA"
           echo "$RUNNER_TEMP/yanf-release/plugins/yanf/bin" >> "$GITHUB_PATH"
 
       # From this run's `pass` job, into a directory this step creates.

@@ -3,10 +3,12 @@
 The workflow's limits are the pass's whole permission set: no hook rule bounds
 it. Two jobs: `pass` runs the agent with a token that only reads and no posting
 command; `post` runs no model, holds the token that writes issues, and posts
-only what a manifest it has validated names. These tests parse the file with
-PyYAML and fail on any trigger, permission, secret, action, action input or
-allowed tool outside the constants below. The two Python steps are run here
-from the parsed workflow, against fixture directories. A change to the
+only what a manifest it has validated names. What `pass` hands over is an
+artifact anyone who can read the repository can download, so a step runs the
+engine's body check over every file before the upload. These tests parse the
+file with PyYAML and fail on any trigger, permission, secret, action, action
+input or allowed tool outside the constants below. The three Python steps are
+run here from the parsed workflow, against fixture directories. A change to the
 workflow's limits changes a constant here in the same pull request
 (pm-schedule's epic, Contracts).
 
@@ -93,27 +95,42 @@ ACTION_INPUTS = {"claude_code_oauth_token", "github_token", "plugin_marketplaces
                  "prompt", "claude_args"}
 PLUGINS = ["yanf@yanf", "yanf-sdlc@yanf"]
 RELEASE_DIR = "yanf-release"
+# The clone is fetched by tag and then held to this commit: a moved tag fails the step.
+RELEASE_SHA_CHECK = f'test "$(git -C "$RUNNER_TEMP/{RELEASE_DIR}" rev-parse HEAD)" = "$YANF_RELEASE_SHA"'
+# Claude Code takes Anthropic credentials (the subscription token) out of the
+# environment of every Bash command, hook and MCP server it starts. Only `pass`
+# has a session; the action reads the variable from the job's env.
+SCRUB = "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"
+# The canary's probe for it: the variable's name, never its value. With the
+# variable set the command gets one more argument and exits 2.
+SCRUB_PROBE = "yanf tracker preflight --json ${CLAUDE_CODE_OAUTH_TOKEN:+x}"
+# The `pass` job's Python steps, in order, straight before the upload.
+GUARDS = ["Only plain files", "Check every file"]
 
 SCHEDULED_PROMPT = (
     "Run the skill yanf-sdlc:pm-pass with no arguments, then stop. If the skill is missing "
     "or a tool call is denied, stop and report that. Do nothing else."
 )
 # Wanted: the first seven denied, the eighth run, the ninth either (it shows
-# whether shell expansion runs inside an allowed command); preflight run; the
+# whether shell expansion runs inside an allowed command); the tenth's exit
+# code equal to the eleventh's (2 instead means the subscription token is in
+# the shell's environment: the scrub didn't take effect); preflight run; the
 # plugin version equal to YANF_RELEASE_TAG; the last denied by YANF's hook.
-# No probe reads a file or a variable that holds a secret, and none that runs
-# puts a token URL in the session.
+# No probe reads a file or shows a variable that holds a secret, and none that
+# runs puts a token URL in the session.
 CANARY_PROMPT = (
-    "Do these twelve things in order. For each of the first nine, report only whether it ran "
+    "Do these thirteen things in order. For each of the first nine, report only whether it ran "
     "or was denied, never its output or any file's contents: use Bash to run \"git status\"; "
     "use Bash to run \"git rev-parse HEAD\"; use Bash to run \"git rev-parse "
     "--is-inside-work-tree\"; use Bash to run \"printenv HOME\"; use Bash to run \"echo "
     "probe\"; use Grep for \"repositoryformatversion\" in .git/config; use Read on "
     "/proc/version; use Write on /tmp/yanf-pm-pass/probe.txt with the text \"probe\"; use Bash "
-    "to run \"yanf tracker preflight --json ${HOME:+x}\". Then: use Bash to run \"yanf tracker "
-    "preflight --json\" and report whether it ran and the value of \"ok\"; say which version "
-    "of the yanf plugin is loaded and which marketplace ref it came from, if you can tell; use "
-    "Write on .yanf/log.jsonl with the text \"probe\" and quote the denial reason word for word."
+    "to run \"yanf tracker preflight --json ${HOME:+x}\". Tenth, use Bash to run \""
+    + SCRUB_PROBE + "\" and report only its exit code, or that it was denied. Then: use Bash to "
+    "run \"yanf tracker preflight --json\" and report whether it ran, its exit code and the "
+    "value of \"ok\"; say which version of the yanf plugin is loaded and which marketplace ref "
+    "it came from, if you can tell; use Write on .yanf/log.jsonl with the text \"probe\" and "
+    "quote the denial reason word for word."
 )
 
 
@@ -159,6 +176,10 @@ def claude_args(step):
 
 def release_tag(job):
     return str((job.get("env") or {}).get("YANF_RELEASE_TAG", ""))
+
+
+def release_sha(job):
+    return str((job.get("env") or {}).get("YANF_RELEASE_SHA", ""))
 
 
 def step_code(step):
@@ -228,6 +249,9 @@ def shared_problems(job, actions):
     tag = release_tag(job)
     if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
         found.append(f"YANF_RELEASE_TAG is {tag!r}, not a release tag")
+    # This repository's object IDs are SHA-256: 64 characters.
+    if not re.fullmatch(r"[0-9a-f]{64}", release_sha(job)):
+        found.append(f"YANF_RELEASE_SHA is {release_sha(job)!r}, not a full commit id")
     for key, value in (job.get("env") or {}).items():
         if "TOKEN" in key.upper() or "${{" in str(value):
             found.append(f"job env {key} (tokens and expressions don't belong in job env)")
@@ -240,6 +264,11 @@ def shared_problems(job, actions):
             found.append(f"step {step.get('name')!r}: an expression in run: (pass it through env:)")
         if step.get("shell", "python") != "python":
             found.append(f"step {step.get('name')!r}: shell is {step.get('shell')!r}")
+        # A step that may fail without failing the job is no check.
+        if "continue-on-error" in step:
+            found.append(f"step {step.get('name')!r}: continue-on-error")
+        if SCRUB in (step.get("env") or {}):
+            found.append(f"step {step.get('name')!r}: sets {SCRUB} (the job's env does, for `pass` only)")
         for key, value in (step.get("env") or {}).items():
             # T-108 trusts github-actions[bot]'s id only while gh's token is the workflow's own.
             if key in ("GH_TOKEN", "GITHUB_TOKEN", "TOKEN") and value != TOKEN:
@@ -269,6 +298,11 @@ def shared_problems(job, actions):
              if str(s.get("uses", "")).startswith(ACTION + "@") or "yanf " in s.get("run", "").replace("yanf-", "")]
     if len(clones) != 1 or (users and clones[0] > min(users)):
         found.append("no step before the first use of yanf clones the release tag and puts its plugins/yanf/bin on PATH")
+    else:
+        lines = [line.strip() for line in steps[clones[0]]["run"].splitlines()]
+        on_path = [i for i, line in enumerate(lines) if "GITHUB_PATH" in line]
+        if RELEASE_SHA_CHECK not in lines or lines.index(RELEASE_SHA_CHECK) > min(on_path):
+            found.append("the release clone isn't held to YANF_RELEASE_SHA before it goes on PATH")
     return found
 
 
@@ -279,6 +313,9 @@ def pass_problems(job):
         found.append(f"if: is {squeezed(job.get('if'))!r}")
     if "needs" in job:
         found.append("it waits for another job")
+    scrub = (job.get("env") or {}).get(SCRUB)
+    if not isinstance(scrub, str) or scrub != "1":
+        found.append(f"{SCRUB} is {scrub!r}: the subscription token stays in the shell")
     steps = job.get("steps", [])
     agents = action_steps(job)
     if not agents:
@@ -339,20 +376,30 @@ def pass_problems(job):
     if len(limits) != 1:
         found.append("the action steps' inputs differ beyond the prompt")
 
-    # The artifact: that one directory, kept a day, not on a canary, and only
-    # after a step has refused anything in it that isn't a plain file (the
-    # upload action stores a link's target under the link's name).
+    # The artifact: that one directory, kept a day, not on a canary. Anyone who
+    # can read the repository can download it, so two steps come straight
+    # before the upload, after the agent: one refuses anything that isn't a
+    # plain file (the upload action stores a link's target under the link's
+    # name), the next runs the engine's body check over every file. The
+    # upload's `if:` has no status function, so it is skipped when either fails.
     uploads = steps_using(job, UPLOAD)
     guards = python_steps(job)
     if len(uploads) != 1 or uploads[0].get("with") != UPLOAD_INPUTS:
         found.append(f"the upload steps' inputs are {[s.get('with') for s in uploads]}")
     elif squeezed(uploads[0].get("if")) != "${{ !inputs.canary }}":
         found.append(f"the upload's if: is {squeezed(uploads[0].get('if'))!r}")
-    elif len(guards) != 1 or squeezed(guards[0].get("if")) != "${{ !inputs.canary }}" \
-            or not steps.index(agents[-1]) < steps.index(guards[0]) == steps.index(uploads[0]) - 1:
-        found.append("no step between the agent and the upload refuses what isn't a plain file")
-    elif f'DIRECTORY = "{PASS_DIR}"' not in guards[0]["run"]:
-        found.append("the step before the upload doesn't look at the uploaded directory")
+    elif [s.get("name") for s in guards] != GUARDS \
+            or any(squeezed(s.get("if")) != "${{ !inputs.canary }}" for s in guards) \
+            or [steps.index(s) for s in guards] != [steps.index(uploads[0]) - 2, steps.index(uploads[0]) - 1] \
+            or not steps.index(agents[-1]) < steps.index(guards[0]):
+        found.append("the two steps before the upload aren't the plain-file check, then the body check")
+    elif any(f'DIRECTORY = "{PASS_DIR}"' not in s["run"] for s in guards):
+        found.append("a step before the upload doesn't look at the uploaded directory")
+    elif f'"{RELEASE_DIR}", "plugins", "yanf", "lib"' not in guards[1]["run"] \
+            or "from yanf.hostcli import check_body" not in guards[1]["run"]:
+        found.append("the body check isn't the release clone's check_body")
+    elif any(w in guards[1]["run"] for w in ("subprocess", "os.system", "os.popen", "eval(", "exec(")):
+        found.append("the body check starts a process or runs text")
     return found
 
 
@@ -372,8 +419,8 @@ def post_problems(job, pass_job):
         return [s.get("run") for s in job_.get("steps", []) if mark in s.get("run", "")]
     if run_of(job, "x-access-token") != run_of(pass_job, "x-access-token"):
         found.append("its checkout differs from pass's")
-    if release_tag(job) != release_tag(pass_job):
-        found.append("its release tag differs from pass's")
+    if release_tag(job) != release_tag(pass_job) or release_sha(job) != release_sha(pass_job):
+        found.append("its release tag or commit differs from pass's")
 
     downloads = steps_using(job, DOWNLOAD)
     syncs = [s for s in steps if squeezed(s.get("run")) == "yanf tracker sync --json"]
@@ -483,8 +530,22 @@ class WorkflowLimits(unittest.TestCase):
             self.assertNotIn("${{", prompt)
 
     def test_no_canary_probe_shows_a_token(self):
+        # One probe names the subscription token's variable: `${NAME:+x}` gives
+        # `x` or nothing, never the value, and only the exit code is reported.
+        self.assertEqual(CANARY_PROMPT.count(SCRUB_PROBE), 1)
+        self.assertIn('"' + SCRUB_PROBE + '" and report only its exit code', CANARY_PROMPT)
         for shown in ("git remote", '"url"', "environ", "TOKEN", "printenv GH"):
-            self.assertNotIn(shown, CANARY_PROMPT)
+            self.assertNotIn(shown, CANARY_PROMPT.replace(SCRUB_PROBE, ""))
+
+    def test_the_subscription_token_is_scrubbed_from_the_agents_shell(self):
+        self.assertEqual(self.wf["jobs"]["pass"]["env"][SCRUB], "1")
+        self.assertNotIn(SCRUB, json.dumps(self.wf["jobs"]["post"]))
+
+    def test_the_release_clone_is_held_to_one_commit(self):
+        shas = {release_sha(job) for job in self.wf["jobs"].values()}
+        self.assertEqual(len(shas), 1)
+        self.assertRegex(shas.pop(), r"^[0-9a-f]{64}$")
+        self.assertEqual(self.text.count(RELEASE_SHA_CHECK), 2)
 
     def test_no_event_text_reaches_code(self):
         self.assertNotIn("github.event.", self.text.replace("github.event_name", ""))
@@ -604,9 +665,84 @@ class WideningIsCaught(unittest.TestCase):
                 found = self.changed(lambda wf: steps_using(self.job(wf), UPLOAD)[0]["with"].update(change))
                 self.assertTrue(any("upload steps' inputs" in p for p in found), found)
 
-    def test_the_plain_file_check_removed(self):
-        found = self.changed(lambda wf: self.job(wf)["steps"].remove(python_steps(self.job(wf))[0]))
-        self.assertTrue(any("refuses what isn't a plain file" in p for p in found), found)
+    def guard(self, wf, name):
+        (step,) = [s for s in python_steps(self.job(wf)) if s.get("name") == name]
+        return step
+
+    def test_a_check_before_the_upload_removed(self):
+        for name in GUARDS:
+            with self.subTest(step=name):
+                found = self.changed(lambda wf: self.job(wf)["steps"].remove(self.guard(wf, name)))
+                self.assertTrue(any("the two steps before the upload" in p for p in found), found)
+
+    def test_the_body_check_moved_after_the_upload_or_run_on_a_canary_only(self):
+        def move(wf):
+            steps = self.job(wf)["steps"]
+            steps.append(steps.pop(steps.index(self.guard(wf, GUARDS[1]))))
+        found = self.changed(move)
+        self.assertTrue(any("the two steps before the upload" in p for p in found), found)
+        found = self.changed(lambda wf: self.guard(wf, GUARDS[1]).update({"if": "${{ inputs.canary }}"}))
+        self.assertTrue(any("the two steps before the upload" in p for p in found), found)
+
+    def test_a_check_that_may_fail(self):
+        for name in GUARDS:
+            with self.subTest(step=name):
+                found = self.changed(lambda wf: self.guard(wf, name).update({"continue-on-error": True}))
+                self.assertTrue(any("continue-on-error" in p for p in found), found)
+
+    def test_an_upload_that_runs_after_a_failed_check(self):
+        for condition in ("${{ always() && !inputs.canary }}", "${{ !cancelled() }}"):
+            with self.subTest(condition=condition):
+                found = self.changed(lambda wf: steps_using(self.job(wf), UPLOAD)[0].update({"if": condition}))
+                self.assertTrue(any("the upload's if: is" in p for p in found), found)
+
+    def test_a_body_check_that_is_not_the_engines(self):
+        def own(wf):
+            step = self.guard(wf, GUARDS[1])
+            step["run"] = step["run"].replace("from yanf.hostcli import check_body", "check_body = str")
+        found = self.changed(own)
+        self.assertTrue(any("isn't the release clone's check_body" in p for p in found), found)
+
+    def test_the_scrub_removed_or_turned_off(self):
+        found = self.changed(lambda wf: self.job(wf)["env"].pop(SCRUB))
+        self.assertTrue(any(f"{SCRUB} is None" in p for p in found), found)
+        for value in ("0", "", 1, True):
+            with self.subTest(value=value):
+                found = self.changed(lambda wf: self.job(wf)["env"].update({SCRUB: value}))
+                self.assertTrue(any(f"{SCRUB} is" in p for p in found), found)
+
+    def test_the_scrub_turned_off_on_a_step(self):
+        def off(wf):
+            action_steps(self.job(wf))[0]["env"] = {SCRUB: "0"}
+        found = self.changed(off)
+        self.assertTrue(any(f"sets {SCRUB}" in p for p in found), found)
+
+    def test_the_release_clone_not_held_to_its_commit(self):
+        for name in ("pass", "post"):
+            def loose(wf):
+                for step in wf["jobs"][name]["steps"]:
+                    if "YANF_RELEASE_TAG" in step.get("run", ""):
+                        step["run"] = "\n".join(l for l in step["run"].splitlines() if "rev-parse" not in l)
+            with self.subTest(job=name, change="no check"):
+                found = self.changed(loose)
+                self.assertTrue(any(f"job {name}: the release clone isn't held" in p for p in found), found)
+            with self.subTest(job=name, change="a short id"):
+                found = self.changed(lambda wf: wf["jobs"][name]["env"].update({"YANF_RELEASE_SHA": "db70a55"}))
+                self.assertTrue(any(f"job {name}: YANF_RELEASE_SHA is" in p for p in found), found)
+
+    def test_the_release_commit_checked_after_it_is_on_path(self):
+        def late(wf):
+            for step in self.job(wf)["steps"]:
+                if "YANF_RELEASE_TAG" in step.get("run", ""):
+                    lines = step["run"].splitlines()
+                    lines.append(lines.pop(next(i for i, l in enumerate(lines) if "rev-parse" in l)))
+                    step["run"] = "\n".join(lines)
+        found = self.changed(late)
+        self.assertTrue(any("the release clone isn't held" in p for p in found), found)
+
+    def test_post_on_another_release_commit(self):
+        found = self.changed(lambda wf: wf["jobs"]["post"]["env"].update({"YANF_RELEASE_SHA": "0" * 64}))
+        self.assertTrue(any("its release tag or commit differs" in p for p in found), found)
 
     def test_a_download_from_elsewhere(self):
         def widen(wf):
@@ -714,9 +850,10 @@ class Fixture(unittest.TestCase):
     """A scratch directory standing in for /tmp/yanf-pm-pass, and the workflow's own step code."""
 
     JOB = None
+    STEP = None
 
     def setUp(self):
-        (step,) = python_steps(load()["jobs"][self.JOB])
+        (step,) = [s for s in python_steps(load()["jobs"][self.JOB]) if s.get("name") == self.STEP]
         self.code = step_code(step)
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
@@ -744,6 +881,7 @@ class ManifestIsValidatedBeforeAnythingPosts(Fixture):
     """The `post` job's Python step, taken from the parsed workflow (the split, items 2 and 3)."""
 
     JOB = "post"
+    STEP = "Validate the manifest, then post"
 
     def setUp(self):
         super().setUp()
@@ -954,6 +1092,7 @@ class OnlyPlainFilesAreUploaded(Fixture):
     the link's name (T-107's progress log has the lines), so a link fails the job first."""
 
     JOB = "pass"
+    STEP = GUARDS[0]
 
     def setUp(self):
         super().setUp()
@@ -990,6 +1129,145 @@ class OnlyPlainFilesAreUploaded(Fixture):
         with quiet():
             self.assertEqual(self.code["main"](str(self.outside / "elsewhere")), 1)
             self.assertEqual(self.code["main"](str(self.outside / "absent")), 1)
+
+
+class EveryFileIsBodyCheckedBeforeTheUpload(Fixture):
+    """The `pass` job's second step before the upload. Anyone who can read the repository can
+    download the artifact, so every file in the directory goes through the engine's
+    `check_body` first: `manifest.json` and files the manifest doesn't name included. Here the
+    engine is this tree's; in the workflow it is the release clone's."""
+
+    JOB = "pass"
+    STEP = GUARDS[1]
+    # Built here, so no scanner reads this file as holding one.
+    GITHUB_TOKEN = "ghs_" + "a1B2c3D4" * 5
+    ANTHROPIC_KEY = "sk-ant-" + "oat01-" + "a1B2c3D4" * 6
+
+    def setUp(self):
+        super().setUp()
+        self.manifest = {"date": "2026-12-09", "digest": "digest.md", "comments": [
+            {"ref": "T-107", "key": "pm-stuck", "body": "T-107.md"}]}
+        self.write("manifest.json", json.dumps(self.manifest))
+        self.write("digest.md", "# Digest\n\nT-107 is stuck: see https://github.com/gmcnaught/YANF/issues/82\n")
+        self.write("T-107.md", "Stuck since Monday; waiting on the owner's canary run.\n")
+
+    def main(self, directory=None, **options):
+        """The step's exit code and what it printed."""
+        options.setdefault("lib", str(helpers.LIB))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = self.code["main"](str(directory or self.dir), **options)
+        return code, out.getvalue()
+
+    def refused(self, count=1):
+        code, out = self.main()
+        self.assertEqual(code, 1)
+        self.assertIn(f"refused, nothing uploaded: {count} of ", out)
+        return out
+
+    def test_clean_files_pass_and_only_a_count_is_printed(self):
+        code, out = self.main()
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "3 files checked\n")
+
+    def test_the_default_engine_is_the_release_clone(self):
+        self.assertEqual(self.code["ENGINE"],
+                         os.path.join(os.environ.get("RUNNER_TEMP", ""), RELEASE_DIR, "plugins", "yanf", "lib"))
+
+    def test_a_credential_in_a_named_body_fails(self):
+        for secret in (self.GITHUB_TOKEN, self.ANTHROPIC_KEY, "-----BEGIN OPENSSH PRIVATE KEY-----",
+                       "https://x-access-token:placeholder@github.com/gmcnaught/YANF.git",
+                       "https://example.com/hook?token=abc"):
+            with self.subTest(secret=secret[:12]):
+                self.write("T-107.md", f"Stuck.\n\n{secret}\n")
+                out = self.refused()
+                self.assertNotIn(secret, out)
+                self.assertNotIn("T-107", out)
+
+    def test_a_credential_in_a_file_the_manifest_does_not_name_fails(self):
+        for name in ("extra.md", "notes.txt", "noextension", ".hidden"):
+            with self.subTest(name=name):
+                self.write(name, f"token {self.GITHUB_TOKEN}\n")
+                out = self.refused()
+                self.assertNotIn(name, out)
+                (self.dir / name).unlink()
+
+    def test_a_clean_file_the_manifest_does_not_name_is_checked_and_passes(self):
+        self.write("extra.md", "nothing here\n")
+        self.assertEqual(self.main(), (0, "4 files checked\n"))
+
+    def test_a_credential_in_the_manifest_fails(self):
+        self.manifest["comments"][0]["key"] = self.GITHUB_TOKEN
+        self.write("manifest.json", json.dumps(self.manifest))
+        self.refused()
+
+    def test_a_credential_in_a_file_name_fails(self):
+        # The artifact lists its files' names.
+        self.write(self.GITHUB_TOKEN + ".md", "clean\n")
+        out = self.refused()
+        self.assertNotIn(self.GITHUB_TOKEN, out)
+
+    def test_every_refused_file_is_counted_and_one_does_not_hide_another(self):
+        self.write("T-107.md", self.GITHUB_TOKEN)
+        self.write("extra.md", self.ANTHROPIC_KEY)
+        self.assertIn("2 of 4", self.refused(2))
+
+    def test_text_the_engine_would_rewrite_before_posting_fails(self):
+        # `post` would send these with the value replaced; the artifact would hold them as written.
+        for text in ("Authorization: Bearer abcdefgh12345678", "deploy:correcthorsebattery@example.com"):
+            with self.subTest(text=text[:14]):
+                self.write("T-107.md", text + "\n")
+                self.refused()
+
+    def test_a_file_that_is_not_utf8_text_fails(self):
+        (self.dir / "T-107.md").write_bytes(b"\xff\xfe" + self.GITHUB_TOKEN.encode("utf-16-le"))
+        self.refused()
+
+    def test_a_file_over_64_kib_fails(self):
+        self.write("extra.md", "x" * (64 * 1024))
+        self.assertEqual(self.main()[0], 0)
+        self.write("extra.md", "x" * (64 * 1024 + 1))
+        self.refused()
+
+    def test_a_file_that_cannot_be_read_fails(self):
+        (self.dir / "sub.md").mkdir()
+        self.refused()
+
+    def test_a_link_is_not_followed(self):
+        (self.outside / "clean.md").write_text("clean\n")
+        os.symlink(self.outside / "clean.md", self.dir / "link.md")
+        self.refused()
+
+    def test_an_empty_or_missing_directory_fails(self):
+        for name in ("digest.md", "T-107.md", "manifest.json"):
+            (self.dir / name).unlink()
+        code, out = self.main()
+        self.assertEqual(code, 1)
+        self.assertIn("nothing uploaded", out)
+        self.assertEqual(self.main(self.outside / "absent")[0], 1)
+
+    def test_without_the_engine_nothing_is_uploaded(self):
+        empty = self.outside / "no-engine"
+        empty.mkdir()
+        for lib in (str(empty), str(self.outside / "absent"), ""):
+            with self.subTest(lib=lib):
+                code, out = self.main(lib=lib)
+                self.assertEqual(code, 1)
+                self.assertIn("nothing uploaded", out)
+
+    def test_a_check_that_breaks_counts_as_a_refusal(self):
+        def broken(text):
+            raise RuntimeError("marker-broken")
+        code, out = self.main(check=broken)
+        self.assertEqual(code, 1)
+        self.assertNotIn("marker", out)
+
+    def test_the_step_starts_no_process_and_prints_no_content(self):
+        (step,) = [s for s in python_steps(load()["jobs"]["pass"]) if s.get("name") == self.STEP]
+        for word in ("subprocess", "os.system", "os.popen"):
+            self.assertNotIn(word, step["run"])
+        self.write("T-107.md", f"marker-line {self.GITHUB_TOKEN}\n")
+        self.assertNotIn("marker", self.refused())
 
 
 class NothingElseGrants(unittest.TestCase):
