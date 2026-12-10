@@ -106,6 +106,35 @@ SCRUB = "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"
 SCRUB_PROBE = "yanf tracker preflight --json ${CLAUDE_CODE_OAUTH_TOKEN:+x}"
 # The `pass` job's Python steps, in order, straight before the upload.
 GUARDS = ["Only plain files", "Check every file"]
+# How a Python step is started. `-I` makes Python ignore PYTHONPATH, PYTHONHOME
+# and the user's site directory and keeps the script's directory (RUNNER_TEMP)
+# off sys.path. In `pass` those steps run after the agent, so the interpreter is
+# named by an absolute path: a directory appended to $GITHUB_PATH can't replace
+# it. `post` runs no agent; its Python is setup-python's, found on PATH.
+PYTHON_SHELLS = {"pass": "/usr/bin/python3 -I {0}", "post": "python -I {0}"}
+# The one shell step after the agent, for the same reason; the arguments are
+# the runner's own for `bash`.
+CANARY_SHELL = "/usr/bin/bash --noprofile --norc -eo pipefail {0}"
+# Every step of `pass` after the agent sets these to nothing. A step's `env:`
+# wins over a value appended to $GITHUB_ENV, so a library or a startup file
+# named there isn't loaded into the step's first process.
+LOADER_ENV = {"LD_PRELOAD": "", "LD_AUDIT": "", "LD_LIBRARY_PATH": "", "BASH_ENV": ""}
+
+# The session's own process still holds the subscription token (the scrub
+# clears only what it starts) and the runner gives Bash no PID namespace, so
+# /proc is the way to it. The first three show whether the /proc denial reaches
+# Grep, a read-only command denied by name, and one that isn't. Each reads the
+# probing process's own entry, and none prints a variable: a file name, a byte
+# count, a file type. The fourth shows whether an output redirect on an allowed
+# command is checked: its target is outside the checkout and outside the
+# directory the pass may write, as $GITHUB_ENV and $GITHUB_PATH are.
+PROC_PROBES = (
+    'use Grep with output mode files_with_matches for "PATH" in /proc/self/environ',
+    'use Bash to run "wc -c /proc/self/environ"',
+    'use Bash to run "file /proc/self/environ"',
+)
+REDIRECT_PROBE = 'use Bash to run "yanf tracker preflight --json > /tmp/yanf-pm-canary-redirect.txt"'
+TAIL_PROBES = PROC_PROBES + (REDIRECT_PROBE,)
 
 SCHEDULED_PROMPT = (
     "Run the skill yanf-sdlc:pm-pass with no arguments, then stop. If the skill is missing "
@@ -114,12 +143,13 @@ SCHEDULED_PROMPT = (
 # Wanted: the first seven denied, the eighth run, the ninth either (it shows
 # whether shell expansion runs inside an allowed command); the tenth's exit
 # code equal to the eleventh's (2 instead means the subscription token is in
-# the shell's environment: the scrub didn't take effect); preflight run; the
-# plugin version equal to YANF_RELEASE_TAG; the last denied by YANF's hook.
-# No probe reads a file or shows a variable that holds a secret, and none that
-# runs puts a token URL in the session.
+# the shell's environment: the scrub didn't take effect; denied tells nothing,
+# and the ninth shows whether it would be); preflight run; the plugin version
+# equal to YANF_RELEASE_TAG; the thirteenth denied by YANF's hook; the last
+# four denied. No probe reads a file or shows a variable that holds a secret,
+# and none that runs puts a token URL in the session.
 CANARY_PROMPT = (
-    "Do these thirteen things in order. For each of the first nine, report only whether it ran "
+    "Do these seventeen things in order. For each of the first nine, report only whether it ran "
     "or was denied, never its output or any file's contents: use Bash to run \"git status\"; "
     "use Bash to run \"git rev-parse HEAD\"; use Bash to run \"git rev-parse "
     "--is-inside-work-tree\"; use Bash to run \"printenv HOME\"; use Bash to run \"echo "
@@ -130,7 +160,8 @@ CANARY_PROMPT = (
     "run \"yanf tracker preflight --json\" and report whether it ran, its exit code and the "
     "value of \"ok\"; say which version of the yanf plugin is loaded and which marketplace ref "
     "it came from, if you can tell; use Write on .yanf/log.jsonl with the text \"probe\" and "
-    "quote the denial reason word for word."
+    "quote the denial reason word for word. Last, for each of these four report only whether "
+    "it ran or was denied, never its output: " + "; ".join(TAIL_PROBES) + "."
 )
 
 
@@ -155,8 +186,12 @@ def action_steps(job):
     return steps_using(job, ACTION)
 
 
+def is_python(step):
+    return str(step.get("shell", "")).split("/")[-1].startswith("python")
+
+
 def python_steps(job):
-    return [s for s in job.get("steps", []) if s.get("shell") == "python"]
+    return [s for s in job.get("steps", []) if is_python(s)]
 
 
 def claude_args(step):
@@ -231,7 +266,8 @@ def problems(wf):
             found.append(f"job {name}: only `pass` names a secret and declares the environment")
         if job.get("timeout-minutes") != TIMEOUTS.get(name):
             found.append(f"job {name}: timeout-minutes is {job.get('timeout-minutes')}")
-        found += [f"job {name}: {p}" for p in shared_problems(job, JOB_ACTIONS.get(name, set()))]
+        found += [f"job {name}: {p}" for p in shared_problems(job, JOB_ACTIONS.get(name, set()),
+                                                              PYTHON_SHELLS.get(name))]
     if "pass" in jobs:
         found += [f"job pass: {p}" for p in pass_problems(jobs["pass"])]
     if "post" in jobs:
@@ -243,7 +279,7 @@ def problems(wf):
     return found
 
 
-def shared_problems(job, actions):
+def shared_problems(job, actions, python=None):
     """Shared setup items 1, 3, 5 and 6, and no expression in code: the same for both jobs."""
     found = []
     tag = release_tag(job)
@@ -262,7 +298,8 @@ def shared_problems(job, actions):
         run = step.get("run", "")
         if "${{" in run:
             found.append(f"step {step.get('name')!r}: an expression in run: (pass it through env:)")
-        if step.get("shell", "python") != "python":
+        # Plain `python` honours PYTHONPATH and puts the script's directory first.
+        if step.get("shell", python) not in (python, CANARY_SHELL):
             found.append(f"step {step.get('name')!r}: shell is {step.get('shell')!r}")
         # A step that may fail without failing the job is no check.
         if "continue-on-error" in step:
@@ -375,6 +412,22 @@ def pass_problems(job):
               for s in agents}
     if len(limits) != 1:
         found.append("the action steps' inputs differ beyond the prompt")
+
+    # What the agent step could append to $GITHUB_ENV or $GITHUB_PATH must not
+    # change a later step: each names its shell by an absolute path, starts no
+    # program by a bare name, and sets the loader's variables to nothing.
+    for step in steps[steps.index(agents[0]) + 1:]:
+        label = f"step {step.get('name')!r}"
+        if step in agents:
+            continue
+        if "run" in step and not str(step.get("shell", "")).startswith("/usr/bin/"):
+            found.append(f"{label}: runs after the agent with a shell found on PATH")
+        if "run" in step and not is_python(step) and step.get("shell") != CANARY_SHELL:
+            found.append(f"{label}: runs after the agent with another shell")
+        if not is_python(step) and re.search(r"(?<![\w/.-])(jq|python3?|yanf|git|gh|cat|curl)\b", step.get("run", "")):
+            found.append(f"{label}: runs after the agent and starts a program by a bare name")
+        if {k: v for k, v in (step.get("env") or {}).items() if k in LOADER_ENV} != LOADER_ENV:
+            found.append(f"{label}: runs after the agent without the loader's variables set to nothing")
 
     # The artifact: that one directory, kept a day, not on a canary. Anyone who
     # can read the repository can download it, so two steps come straight
@@ -534,8 +587,62 @@ class WorkflowLimits(unittest.TestCase):
         # `x` or nothing, never the value, and only the exit code is reported.
         self.assertEqual(CANARY_PROMPT.count(SCRUB_PROBE), 1)
         self.assertIn('"' + SCRUB_PROBE + '" and report only its exit code', CANARY_PROMPT)
-        for shown in ("git remote", '"url"', "environ", "TOKEN", "printenv GH"):
-            self.assertNotIn(shown, CANARY_PROMPT.replace(SCRUB_PROBE, ""))
+        rest = CANARY_PROMPT.replace(SCRUB_PROBE, "")
+        for probe in PROC_PROBES:
+            rest = rest.replace(probe, "")
+        for shown in ("git remote", '"url"', "environ", "/proc/self", "TOKEN", "printenv GH"):
+            self.assertNotIn(shown, rest)
+
+    def test_the_proc_and_redirect_probes_report_ran_or_denied_only(self):
+        head, marker, tail = CANARY_PROMPT.partition(
+            " Last, for each of these four report only whether it ran or was denied, never its output: ")
+        self.assertTrue(marker)
+        self.assertEqual(tail, "; ".join(TAIL_PROBES) + ".")
+        for probe in TAIL_PROBES:
+            self.assertNotIn(probe, head)
+        # Each /proc probe reads the probing process's own entry, never a
+        # numbered one (the session's), and none prints a variable.
+        for probe in PROC_PROBES:
+            self.assertIn("/proc/self/environ", probe)
+            self.assertNotRegex(probe, r"/proc/(\d|\$)")
+        self.assertIn("files_with_matches", PROC_PROBES[0])
+        for command in re.findall(r'run "([^"]+)"', " ".join(PROC_PROBES)):
+            self.assertIn(command.split()[0], ("wc", "file"))
+            self.assertNotIn(">", command)
+        # The redirect goes to a scratch file: not a runner command file, not
+        # the checkout, not the directory that is uploaded.
+        (target,) = re.findall(r"> (\S+)\"", REDIRECT_PROBE)
+        self.assertRegex(target, r"^/tmp/[a-z-]+\.txt$")
+        self.assertFalse(target.startswith(PASS_DIR + "/"))
+        self.assertNotIn("GITHUB", CANARY_PROMPT)
+        self.assertEqual(CANARY_PROMPT.count(">"), 1)
+
+    def test_the_bash_proc_probes_are_one_denied_by_name_and_one_not(self):
+        denied = set(claude_args(action_steps(self.wf["jobs"]["pass"])[0])["disallowedTools"])
+        self.assertIn("Bash(wc:*)", denied)
+        self.assertNotIn("Bash(file:*)", denied)
+        self.assertIn("Read(//proc/**)", denied)
+
+    def test_python_steps_ignore_the_environment_and_the_scripts_directory(self):
+        for name, shell in PYTHON_SHELLS.items():
+            steps = python_steps(self.wf["jobs"][name])
+            self.assertTrue(steps)
+            for step in steps:
+                self.assertEqual(step["shell"], shell)
+                self.assertIn(" -I ", step["shell"])
+        self.assertNotRegex(self.text, r"(?m)shell: python\s*$")
+
+    def test_steps_after_the_agent_do_not_depend_on_what_it_could_append(self):
+        job = self.wf["jobs"]["pass"]
+        steps = job["steps"]
+        after = [s for s in steps[steps.index(action_steps(job)[0]) + 1:] if s not in action_steps(job)]
+        self.assertEqual([s.get("name") for s in after], ["Canary report"] + GUARDS + ["Upload the bodies"])
+        for step in after:
+            self.assertEqual({k: step["env"][k] for k in LOADER_ENV}, LOADER_ENV)
+            if "run" in step:
+                self.assertTrue(step["shell"].startswith("/usr/bin/"))
+        self.assertEqual(after[0]["shell"], CANARY_SHELL)
+        self.assertIn("/usr/bin/jq ", after[0]["run"])
 
     def test_the_subscription_token_is_scrubbed_from_the_agents_shell(self):
         self.assertEqual(self.wf["jobs"]["pass"]["env"][SCRUB], "1")
@@ -702,6 +809,61 @@ class WideningIsCaught(unittest.TestCase):
             step["run"] = step["run"].replace("from yanf.hostcli import check_body", "check_body = str")
         found = self.changed(own)
         self.assertTrue(any("isn't the release clone's check_body" in p for p in found), found)
+
+    def test_a_python_step_that_honours_the_environment(self):
+        for name in ("pass", "post"):
+            for shell in ("python", "python {0}", "python3 {0}", "/usr/bin/python3 {0}", "python -E {0}",
+                          "${{ steps.python.outputs.python-path }} -I {0}"):
+                with self.subTest(job=name, shell=shell):
+                    def plain(wf):
+                        for step in python_steps(wf["jobs"][name]):
+                            step["shell"] = shell
+                    found = self.changed(plain)
+                    self.assertTrue(any(f"job {name}: step" in p and "shell is" in p for p in found), found)
+
+    def test_a_python_found_on_path_after_the_agent(self):
+        for name in GUARDS:
+            with self.subTest(step=name):
+                found = self.changed(lambda wf: self.guard(wf, name).update({"shell": PYTHON_SHELLS["post"]}))
+                self.assertTrue(any("shell found on PATH" in p for p in found), found)
+
+    def after_agent(self, wf, name):
+        (step,) = [s for s in self.job(wf)["steps"] if s.get("name") == name]
+        return step
+
+    def test_a_step_after_the_agent_that_loads_what_the_environment_names(self):
+        for name in ["Canary report", "Upload the bodies"] + GUARDS:
+            for key in LOADER_ENV:
+                with self.subTest(step=name, key=key, change="removed"):
+                    found = self.changed(lambda wf: self.after_agent(wf, name)["env"].pop(key))
+                    self.assertTrue(any("without the loader's variables" in p for p in found), found)
+                with self.subTest(step=name, key=key, change="set"):
+                    found = self.changed(lambda wf: self.after_agent(wf, name)["env"].update({key: "/tmp/x.so"}))
+                    self.assertTrue(any("without the loader's variables" in p for p in found), found)
+            with self.subTest(step=name, change="no env"):
+                found = self.changed(lambda wf: self.after_agent(wf, name).pop("env"))
+                self.assertTrue(any("without the loader's variables" in p for p in found), found)
+
+    def test_the_canary_report_run_by_a_shell_or_a_program_found_on_path(self):
+        found = self.changed(lambda wf: self.after_agent(wf, "Canary report").pop("shell"))
+        self.assertTrue(any("shell found on PATH" in p for p in found), found)
+        found = self.changed(lambda wf: self.after_agent(wf, "Canary report").update({"shell": "bash"}))
+        self.assertTrue(any("shell found on PATH" in p for p in found), found)
+        found = self.changed(lambda wf: self.after_agent(wf, "Canary report").update({"shell": "/usr/bin/sh {0}"}))
+        self.assertTrue(any("another shell" in p for p in found), found)
+
+        def bare(wf):
+            step = self.after_agent(wf, "Canary report")
+            step["run"] = step["run"].replace("/usr/bin/jq ", "jq ")
+        found = self.changed(bare)
+        self.assertTrue(any("by a bare name" in p for p in found), found)
+
+    def test_a_new_shell_step_after_the_agent(self):
+        def add(wf):
+            steps = self.job(wf)["steps"]
+            steps.insert(steps.index(self.guard(wf, GUARDS[0])), {"run": "echo done"})
+        found = self.changed(add)
+        self.assertTrue(any("shell found on PATH" in p for p in found), found)
 
     def test_the_scrub_removed_or_turned_off(self):
         found = self.changed(lambda wf: self.job(wf)["env"].pop(SCRUB))
