@@ -38,8 +38,20 @@ def _item(kind, art, why, action, since=None, **extra):
     return d
 
 
+def _approval_why(cfg, task):
+    """Why an `approve-plan` item is there: the reason (high risk, or above what maintenance takes
+    without asking) and the moment (not built yet, or built and waiting to be opened)."""
+    subject = risk_mod.approval_subject(cfg, task)
+    note = risk_mod.unlogged_approval(cfg, task)
+    if task.status == "in-verify":
+        return f"now {subject}: needs your approval before the pull request is opened{note}"
+    lead = "high-risk task" if subject == "high risk" else subject
+    return f"{lead}: plan needs your approval before build{note}"
+
+
 def items(repo):
     cfg = repo.config
+    risk_mod.check_maintenance(cfg)  # up front: a bad value shows even with no task
     out = []
     for p in repo.all("prd"):
         if p.status == "in-review":
@@ -47,15 +59,21 @@ def items(repo):
                              gates.approve_hint(cfg, p.ref) + f"   · send back: yanf advance {p.ref} draft --why \"...\""))
     for t in repo.all("task"):
         st = t.status
-        if st == "open" and risk_mod.task_tier(cfg, t) == "high" and not t.meta.get("plan_approved_by"):
-            out.append(_item("approve-plan", t, "high-risk task: plan needs your approval before build",
-                             gates.approve_hint(cfg, t.ref)))
+        # The one rule (risk.awaits_approval), asked only in the statuses where it holds a task.
+        awaits = st in ("open", "in-verify", "blocked") and risk_mod.awaits_approval(cfg, t)
+        if awaits and st != "blocked":
+            out.append(_item("approve-plan", t, _approval_why(cfg, t), gates.approve_hint(cfg, t.ref)))
         elif st == "in-pr" and _restack_note_path(t).is_file():
             out.append(_restack_item(t))
         elif st == "in-pr":
             out.append(_item("review-pr", t, "pull request waiting for your review",
                              "review and merge on the code host; then yanf advance " + t.ref + " done",
                              branch=t.meta.get("branch")))
+        elif st == "blocked" and awaits:
+            # Approval is given in `open`, so that is where a blocked task goes first.
+            out.append(_item("blocked", t, t.meta.get("blocked_reason") or "blocked",
+                             f"resolve, then yanf advance {t.ref} open; its plan then needs your approval "
+                             f"({risk_mod.approval_subject(cfg, t)}): {gates.approve_hint(cfg, t.ref)}"))
         elif st == "blocked":
             out.append(_item("blocked", t, t.meta.get("blocked_reason") or "blocked",
                              f"resolve, then yanf advance {t.ref} in-progress"))

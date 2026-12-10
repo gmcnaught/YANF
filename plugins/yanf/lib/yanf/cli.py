@@ -64,14 +64,22 @@ def _rel(repo, p):
 
 
 def cmd_init(args):
-    root = Path(getattr(args, "root", None) or ".").resolve()
+    import tomllib  # here, not at the top: T-178 keeps its edit inside this function
+
+    root =Path(getattr(args, "root", None) or ".").resolve()
     cfg_path = root / CONFIG_NAME
     created = []
     if cfg_path.exists() and not args.force:
         raise YanfFail(f"{CONFIG_NAME} already exists (use --force to overwrite)", code="exists")
-    text = template_path().read_text(encoding="utf-8")
+    template = template_path()
+    text = template.read_text(encoding="utf-8")
     if args.tracker:
         text = text.replace('tracker = "markdown"', f'tracker = "{args.tracker}"', 1)
+    try:  # parsed before anything is written: a broken template or replacement writes nothing
+        tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise YanfError(f"the {CONFIG_NAME} built from the template {template} isn't valid TOML: {e}",
+                        code="bad-config") from None
     cfg_path.write_text(text, encoding="utf-8")
     created.append(CONFIG_NAME)
     state = root / STATE_DIR
@@ -147,6 +155,7 @@ def cmd_new(args):
         art = repo.create("epic", f"epic/{name}", repo.path_for("epic", name=name), meta, body)
         nxt = [f"fill in {_rel(repo, art.path)}", f'yanf new task {name} "<title>"']
     elif kind == "task":
+        risk_mod.check_maintenance(repo.config)  # the hint below reads it: refuse before anything is written
         epic = repo.get(f"epic/{args.epic}")
         if epic.status in ("done", "archived"):
             raise YanfFail(f"{epic.ref} is {epic.status}", code="closed", ref=epic.ref)
@@ -183,8 +192,9 @@ def cmd_new(args):
         if raised:
             nxt.insert(0, f"impact raised from {raised[0] or 'unrated'} to {raised[1]} by the scope's impact rules "
                           f"({raised[2]})")
-        if tier == "high":
-            nxt.append(f"high risk: a person approves the plan with `yanf gate approve {id_}`")
+        subject = risk_mod.approval_subject(repo.config, art)  # None: no plan approval needed
+        if subject:
+            nxt.append(f"{subject}: a person approves the plan with `yanf gate approve {id_}`")
     else:  # pragma: no cover - argparse restricts choices
         raise YanfError(f"unknown artifact type {kind}")
     log.record(repo.config, "new", ref=art.ref, type=art.type)
@@ -209,6 +219,7 @@ def cmd_show(args):
 
 def cmd_validate(args):
     repo = _repo(args)
+    risk_mod.check_maintenance(repo.config)  # up front: a bad value shows even with no task
     arts, issues = validate_repo(repo, [normalize_ref(r) for r in args.refs] if args.refs else None)
     errors = [i for i in issues if i["severity"] == "error"]
     warnings = [i for i in issues if i["severity"] != "error"]
@@ -315,7 +326,7 @@ def cmd_gate(args):
     if args.action == "check":
         g = gates.check(repo, ref)
         return Result(data=g, failed=not g["approved"],
-                      render=lambda r: f"{ref}: {'approved by ' + str(g['approved_by']) if g['approved_by'] else 'not approved'}"
+                      render=lambda r: f"{ref}: {'approved by ' + str(g['approved_by']) if g['approved'] else 'not approved'}"
                       if g.get("required", True) else f"{ref}: no approval needed ({g.get('risk') or 'unrated'} risk)")
     g = gates.approve(repo, ref, args.as_, via=args.via, quote=args.quote)
     return Result(data=g, render=lambda r: f"✓ {ref} approved by {g['approved_by']}"
@@ -625,6 +636,7 @@ def cmd_risk(args):
     if bad or not pairs:
         raise YanfError("usage: yanf risk set T-NNN impact=low|medium|high likelihood=low|medium|high --why \"...\"",
                         code="usage")
+    risk_mod.check_maintenance(repo.config)  # the hint below reads it: refuse before anything is written
     before, lowered = risk_mod.set_rating(repo, task, pairs.get("impact"), pairs.get("likelihood"), args.why,
                                           lower=args.lower)
     task.meta["updated"] = now_iso()
@@ -635,8 +647,9 @@ def cmd_risk(args):
                **({"lowered": lowered} if lowered else {}))
     after = repo.get(task.ref)
     nxt = []
-    if risk_mod.task_tier(repo.config, after) == "high" and not after.meta.get("plan_approved_by"):
-        nxt.append(f"high risk now: a person approves with `yanf gate approve {task.ref}`")
+    if risk_mod.awaits_approval(repo.config, after):
+        nxt.append(f"{risk_mod.approval_subject(repo.config, after)} now: a person approves with "
+                   f"`yanf gate approve {task.ref}`")
     return Result(data={**after.summary(), "before": before, "lowered": lowered}, next=nxt,
                   render=lambda r: f"{task.ref}: risk {before['risk'] or 'unrated'} → {after.meta.get('risk')}")
 

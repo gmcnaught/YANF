@@ -32,7 +32,7 @@ Load `practice-harness-engineer` first if it isn't already loaded.
 
 - Edit code or tests, or record the verdict yourself
 - Accept a loosening because the task says it's intended. Report it as
-  **[high] loosens: …** so the person approving sees it in the packet.
+  **[high] [security] loosens: …** so the person approving sees it in the packet.
 - Approve, merge, or lower a risk rating
 
 ## Report back

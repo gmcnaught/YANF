@@ -2,170 +2,189 @@
 name: learnings-tune
 title: "Learnings: review feedback that stays with the project, and yanf tune to prune stale rules"
 prd: learnings-tune
-status: open
+status: done
 created: 2026-12-08T20:22:49Z
-updated: 2026-12-08T20:22:49Z
+updated: 2026-12-09T18:16:45Z
 tracker_ref: "61"
 ---
 
 # Epic: Learnings: review feedback that stays with the project, and yanf tune to prune stale rules
 
 ## Overview
-Delivers prd/learnings-tune (R1 to R10). A person approves a short rule drawn
-from review findings, and the build and verify stages of the tasks it applies
-to receive it. `yanf tune` shows which rules are no longer used.
+Delivers prd/learnings-tune as re-planned on 2026-12-08 (the PRD's
+"Re-planned 2026-12-08" decision). A learning is a Claude Code project rule,
+`.claude/rules/<slug>.md` with `paths:` frontmatter. Claude Code loads it by
+itself when Claude reads or edits a matching file. A person approves a rule by
+merging the pull request that adds it, and removes one by merging a pull
+request that deletes it. YANF keeps two small pieces: a skill that drafts rule
+candidates from repeated verify findings, and `yanf tune`, which flags stale
+rules (M5: "a stale rule is flagged and removed").
 
-| Task | Delivers | PRD |
+| Task | Delivers | Wave |
 |---|---|---|
-| T-096 | The `learning` artifact: schema, loading, `yanf validate` | R1 |
-| T-097 | Approving and retiring a learning; which ones are deliverable | R2 |
-| T-098 | `yanf new learning`; `yanf learn list` and `close`; fire counts | R1, R5, R7 |
-| T-099 | `yanf learn for`; the approval packet; the inbox items | R2, R3 |
-| T-100 | `yanf review record --learning` | R4 |
-| T-101 | `yanf tune` | R6 |
-| T-102 | The skills and the documentation | R7, R8, R9 |
-| T-103 | The `learn` stage in `yanf next`, the template and YANF's `yanf.toml` | R7, R10 |
+| T-100 | Probe: do path rules load inside subagents and for files in `.yanf/worktrees/T-NNN/`? Findings in `docs/rules-loading.md` | 1 |
+| T-101 | `rules.py` and `yanf tune`: list `.claude/rules/` and flag `paths-gone` and `quiet` | 1 |
+| T-098 | Only if T-100 finds a gap: `yanf tune --task T-NNN`, and the build and verify skills tell the agent to read the listed rules | 2 |
+| T-102 | The `yanf-sdlc:learn` skill (draft and remove rules in one pull request); `docs/design.md` and `docs/habits.md` | 2 |
 
-**Order.** One chain, T-096 to T-103, because two tasks stacked on the same
-unmerged branch can't both be opened. T-096 depends on the last task of two
-epics, and starts only once both have merged (two unmerged parents would break
-restack; its plan approval is the hold):
-- T-081 (extend-role-overlays): the changed-file helper, the refusal order of
-  `yanf review record`, and the `verify` skill as T-081 leaves it.
-- T-075 (profiles): the stage registry, and the selected profile that T-099 and
-  T-103 read.
+Discarded in the re-plan: T-096, T-097, T-099, T-103 (the `learning`
+artifact, its approval gate, `yanf learn for`, the `learn` stage in
+`yanf next`).
 
-**What later epics can depend on.** One task: T-103, the end of the chain.
-T-103 waits for a release, so once T-102 has merged, T-102 alone is enough for
-everything except the `learn` action in `yanf next`.
+**Order.** T-100 and T-101 run in parallel. T-098 and T-102 each depend on
+T-101 (they use `rules.py`); two tasks stacked on one unmerged parent can't
+both open a pull request, so the second of them starts after T-101 merges.
+T-098 waits for T-100's result as well (owner's steps). No task depends on
+another epic: the earlier dependencies on T-075 and T-081 are gone, because
+nothing here uses profiles or the changed-file helper.
 
 ## Approach
-**Reuse.** Approval goes through `gates.approve` and the hook rule that already
-guards it; status changes through `lifecycle.advance`; glob matching through
-`risk.globs_overlap` and `util.glob_match`; changed files through
-`worktree.branch_files` (T-076); the stage through `lifecycle.READINESS`
-(T-073).
+**Reuse.** Loading and scoping: Claude Code's `.claude/rules/` (no YANF
+code). Approval and removal: the pull request review that every change to
+`main` already gets. Frontmatter: `frontmatter.py` (it reads inline and block
+lists; `paths:` may also be a comma-separated string). Matching a
+pattern to files: git's own pathspec matching, `git ls-files -z --
+':(glob)<pattern>'`, against tracked files and a task's changed files; no
+YANF glob matcher and no comparison of two globs. Verify reports: the files under
+`.yanf/epics/*/updates/T-*/verify*.md`, read through `frontmatter.py`. Git
+facts: one `git log --name-only` over `.claude/rules/` per run, one
+`git ls-files` per rule with `paths`, and one per task whose verify reports
+are counted. Pull requests in the learn
+skill: `git` and the forge's own CLI (`gh pr create` / `glab mr create`);
+`yanf forge open` is per task and isn't used.
 
-**Modules.** Two new ones:
-- `learnings.py` (T-097, extended by T-098 and T-099): everything about
-  learnings except the schema.
-- `tune.py` (T-101): the report. Nothing imports it but `cli.py`.
+**Module.** One new engine module, `plugins/yanf/lib/yanf/rules.py` (T-101,
+extended by T-098). Only `cli.py` imports it. It never writes.
 
-`lifecycle.py` must not import `learnings.py`, which imports it from T-099 on.
-
-**Interfaces** (later tasks are written against these):
+**Interfaces** (T-098 and T-102 are written against these):
 
 | Name | Meaning |
 |---|---|
-| `Artifact.problem` (T-096) | `None`, or why the file couldn't be read. Only a learning or a verify report can have one; its `meta` and `body` are then empty |
-| `learnings.digest(art)` (T-097) | R2's SHA-256 of a learning's text, as hex |
-| `learnings.deliverable(repo)` (T-097) | `({slug: Artifact}, warnings)`: the deliverable learnings. Doesn't raise for a bad learning file or log line |
-| `learnings.settings(config)` (T-098) | The `[tune]` values with defaults. Raises `YanfError` `bad-config` |
-| `learnings.reports(repo)` (T-098) | `([report, …], skipped)`: every verify report, archived ones too, each with its `task`, `created` and `learnings`; and how many couldn't be read |
-| `learnings.fires(reports, slug)` (T-098) | `(fire_count, last_fired)` from that list |
+| `rules.load(config)` (T-101) | `([Rule], warnings)`: every `.md` file under `<root>/.claude/rules/`, recursively, symlinks skipped with a warning. `Rule` has `file` (relative path), `paths` (list, or `None` when the rule has none), `problem` (`None`, or why its frontmatter couldn't be read: Claude Code then loads it unconditionally, so YANF reports it and treats it as having no `paths`) |
+| `rules.pathspecs(pattern)` (T-101) | `(list of git pathspecs, warnings)`: a rule pattern written as git `:(glob)` pathspecs. A leading `/` anchors to the root and is removed; otherwise a pattern with no `/` gets `**/` in front (Claude Code: matches at any depth); one level of brace groups is expanded (`src/*.{ts,tsx}` → two pathspecs; at most 1,000 per rule, as Claude Code does). A nested brace group gives a warning `unsupported-pattern` and no pathspec. Git does the matching |
+| `rules.tracked(config, pathspecs, cwd=None)` (T-101) | The set of tracked files git lists for those pathspecs: one `git ls-files -z -- <pathspecs>` in `cwd` (default the root). Empty pathspecs: the empty set, no call |
+| `rules.task_files(config, task)` (T-098) | The files a task touches, from git: `rules.tracked` of its `scope` globs as pathspecs, plus `risk.changed_files` when its worktree exists, computed in the worktree (else the root) |
+| `yanf tune --json` (T-101) | `data`: `{rows, warnings, days, min_reports}`; each row `{file, paths, changed_at, age_days, reports_in_area, findings_in_area, last_finding, flags, remove}` |
 
-**ADR: one function decides what agents may be given.**
-*Context:* a learning can quote a stranger's text, so handing over an
-unapproved one is the failure that matters here.
-*Decision:* `learnings.deliverable` is the only source. `yanf learn for` and
-`--learning` start from its result and can only narrow it.
-*Alternatives considered:* each command checking status and approval (one
-missed check is a hole).
-*Consequences:* the trust decision is in T-097 alone, which a person approves
-and `harness-engineer` reviews.
+**What `yanf tune` flags.** Nothing records when a rule was loaded or helped,
+so a flag is a fact a person judges, not a verdict:
+- `paths-gone`: a git project, the rule has `paths`, and `git ls-files`
+  lists no file for its pathspecs.
+- `quiet`: `age_days` (days since the last commit that touched the rule file)
+  is at least `--days` (default 30); `reports_in_area` (verify reports
+  created after that commit, for tasks whose scope globs, as pathspecs, list
+  at least one tracked file the rule's pathspecs also list, archived
+  `verify-<n>.md` included) is at least `--min-reports`
+  (default 5); and `findings_in_area` is 0 (no finding line in a report
+  created after that commit names a file the rule's `paths` match). It means:
+  the area was reviewed several times and the problem never came back. The
+  person decides whether the rule prevents it or is no longer needed.
+- A rule with no `paths` (loaded in every session) and an uncommitted rule
+  (`changed_at` null) are listed and never flagged.
+- `remove` is `git rm <file>` on a flagged row, else null.
 
-**ADR: an unreadable learning or verify report doesn't stop the engine.**
-*Context:* today one file with bad frontmatter makes `Repo.scan` raise, which
-stops every command and some hook rules. The PRD wants a bad learning skipped,
-and a bad report not to stop `yanf tune`.
-*Decision:* the loader returns such a file as an artifact with a `problem` and
-no fields, and `yanf validate` reports it as an error. A report without
-`result: PASS` is never a pass, so each gate that reads one still refuses.
-*Alternatives considered:* leaving reports strict (`yanf tune` would fail on a
-bad `verify.md`, against the PRD).
-*Consequences:* other artifact types stay strict.
+**ADR: rules are Claude Code rules, approved by pull request review.**
+*Context:* the approved plan built a `learning` artifact with its own
+approval gate, a text digest, delivery (`yanf learn for`), fire recording and
+nine high-impact file changes. Claude Code already loads `.claude/rules/*.md`
+scoped by `paths:`, and every change to `main` is reviewed by a person.
+*Decision:* a learning is a rule file; the pull request that adds it is its
+approval; YANF adds only drafting (a skill) and staleness facts (`yanf tune`).
+*Alternatives considered:* the approved plan (8 tasks, 4 high risk);
+learnings as `CLAUDE.md` lines (loaded everywhere, no `paths`).
+*Consequences:* no gate or hook change, no `schemas.py`, `gates.py` or
+`lifecycle.py` change. A rule an agent adds inside a task's diff is reviewed
+in that pull request like any other change. Whether a rule loads for a
+dispatched agent is up to Claude Code, hence T-100 first.
+
+**ADR: staleness from findings and paths, not from fire counts.**
+*Context:* nothing reports which rules loaded or helped. An
+`InstructionsLoaded` hook could log loads, but loading isn't helping, and
+the owner asked for no new hook rules.
+*Decision:* `paths-gone` and `quiet` as defined above, computed from git and
+the verify reports each run, nothing stored.
+*Alternatives considered:* a load log from an `InstructionsLoaded` hook (a
+`hooks.json` change, high impact, and a count of loads); a stored counter
+(drifts; against "state comes from files").
+*Consequences:* a finding that names a file in the area keeps a rule
+unflagged even when the finding is about something else; the coarse signal is
+stated in `docs/cli.md`.
 
 **Interpretations of the PRD** (for the person approving the plans):
-- *Order of log events* is the order of lines in the file. Two events can have
-  the same second.
-- *Retiring works on a learning that fails validation*, as long as its file
-  can be read. Otherwise a broken one could never be retired.
-- *A retirement given in chat:* R1 has no field for its channel and quote, so
-  they are in the log event only.
-- *`yanf new learning` is also `invalid`* when its text wouldn't read back as
-  given, for example a rule with a `## ` line or a title with a line break.
-- *Invisible characters are a validation error* in a learning's `Rule` and
-  `applies_to` (T-096). **This goes beyond the PRD's wording:** R1 limits only
-  the length. Without it, text the owner can't see but an agent reads could
-  pass the approval, against "only text a person approved".
-- *The `learning` proposal kind* is left out of pm-proposals' own tasks, and
-  T-070 drops it from `docs/design.md` §5. So R9's removal of it, in code and
-  in §5, has nothing to do here.
-- *The packet's count of open tasks* uses scopes only, not branches' diffs. A
-  learning that fails validation gets a packet with no approve command.
-- *The run skill gets two additions, not one.* Within one run the conductor
-  repeats what `yanf next` offers, so a `learn` action that ends without
-  `yanf learn close` would repeat without end. It runs at most once per epic in
-  a run, and `too-many-proposed` ends learning for that run.
-- *Stage names* in `yanf learn for` may come from the base
-  `[lifecycle] stages` or the selected profile's.
-- *A profile's `epics`* limits `learn` actions too.
-- *`yanf tune --candidates`* lists rows with any flag. `remove` is filled in
-  for `stale` rows only.
-- *`proposed` and `retired` rows* under `--all` never get a flag.
-- *Hook tests* go in a new file: other epics hold `tests/test_hooks.py` and
-  `tests/test_chat_approvals.py` unchanged.
+- *"No finding in its area"* is read as: no finding line naming a file that
+  the rule's `paths` match. Verify findings start `- [severity] path:line —`;
+  every path-like token in the line counts (T-101 states the token rule).
+- *The learn skill runs in the main conversation,* started by a person. A
+  `product-manager` subagent can't write files outside `.yanf/` (the
+  planning-role hook rule), and the stage wiring is dropped.
+- *`[tune]` configuration* is dropped for two options with defaults in code,
+  so `yanf.toml` and `config.py` don't change.
+- *`[[risk.impact_rule]]` rows* are dropped from `yanf tune`; editing
+  `yanf.toml` stays a person's job, and the M5 criterion is met by rules.
+
+**Decided 2026-12-08** (the owner, in chat: "all recommendations"): 1 no stage; 2 yes,
+carried by pm-schedule's T-112, the owner's `yanf.toml` task; 3 no load log.
 
 **For the owner to decide:**
-- *Tie the approval to the text that was shown.* A learning's text can change
-  between the packet and the approval, which covers what the file says at that
-  moment. The plan's reviewer recommends an optional `--digest`: the packet's
-  approve command would carry it, a mismatch would be refused, and the command
-  without it would work as before. It adds an option the PRD doesn't have, so it
-  isn't planned; it would go in T-097 and T-099. As planned, the command only
-  prints the rule it approved.
+1. *The learn stage in `yanf next`.* Recommendation: no; run
+   `/yanf-sdlc:learn` by hand in the weekly routine next to `yanf tune`.
+   Wiring it in needs a per-epic "already mined" field (`schemas.py`), a
+   `lifecycle.py` action and the stage in `yanf.toml` and the template: one
+   more high-risk task.
+2. *Rule files as high-impact paths.* `.claude/rules/**` instructs every
+   agent, like `.claude/skills/**`, and no impact rule names it today.
+   Recommendation: add `".claude/rules/**"` to the second `[[risk.impact_rule]]`
+   (medium) in YANF's `yanf.toml`, by the owner's hand (agents' edits to
+   `yanf.toml` ask). The template can follow in the same edit.
+3. *A load log.* An `InstructionsLoaded` hook could record which rules
+   loaded. Recommendation: no (a hook change, and loads don't show a rule
+   helps). T-100 uses one only in a throwaway settings file for the probe.
 
-**Known residual risk**, accepted: an epic reopened after its learn stage isn't
-offered again.
+**Known residual risks**, accepted:
+- A candidate rule whose pull request was closed unmerged may be drafted
+  again; the skill checks closed pull requests where the forge CLI can list
+  them and says so in its result.
+- Git's `:(glob)` pathspec matching stands in for Claude Code's matcher,
+  which YANF can't call. They agree on `**`, `*`, `?` and anchoring as
+  translated by `rules.pathspecs` (Inferred from both docs; T-101's table
+  test pins git's side); where they may differ (`[...]` classes, dotfiles,
+  nested braces) `docs/cli.md` says so. Matching is against tracked files, so
+  a finding that names a file deleted since doesn't count.
 
 ## Contracts
 These must keep passing. An implementer may edit only what is named here.
-- Every test in `tests/test_hooks*.py` and `tests/test_chat_approvals.py`,
-  unchanged (new ones go in `tests/test_hooks_learnings.py`).
-- `tests/test_task_contract_m3.py`: T-096 updates the expected `GATED`, for
-  `learning` only.
-- `tests/test_verify_binding.py`: T-100 adds `learning` to the option list in
-  `ParserTest`.
-- `tests/test_lifecycle.py`, `tests/test_inpr_binding.py`,
-  `tests/test_check_evidence.py`, `tests/test_risk_rules.py`,
-  `tests/test_check_inbox_readiness.py`, `tests/test_packet_role.py`,
-  `tests/test_report_digest.py`, `tests/test_e2e_fixture.py`, unchanged.
-- The test that `cli.COMMANDS` and `components.KNOWN_SCRIPTS` match.
+- Every existing test, unchanged, including `tests/test_hooks*.py`,
+  `tests/test_chat_approvals.py`, `tests/test_task_contract_m3.py` and
+  `tests/test_verify_binding.py`.
+- The test that `cli.COMMANDS` and `components.KNOWN_SCRIPTS` match (T-101
+  registers `tune` in both).
 - `tests/test_subprocess_guard.py`: no new entry in `SUBPROCESS_ALLOWANCE` or
   `FROZEN_ALLOWANCE` (a test may start 100 subprocesses).
-- Not changed: `hooks.py`, `hooks/hooks.json`, `risk.py`, `config.py`, every
-  agent file, `CLAUDE.md`, permission settings.
-- In a project with no `.yanf/learnings/` and no `learn` stage, every existing
-  command's output is as before.
+- Not changed: `hooks.py`, `hooks/hooks.json`, `gates.py`, `lifecycle.py`,
+  `schemas.py`, `risk.py`, `config.py`, `yanf.toml`, the template, every agent
+  file, `CLAUDE.md`, permission settings.
+- In a project with no `.claude/rules/`, every existing command's output is
+  as before, and `yanf tune` returns no rows and exits 0.
+- `yanf tune` writes nothing: `.yanf/` and `.claude/` are byte-identical after
+  it (log included).
 - `yanf check` within its 120-second budget.
 - The `--json` envelope `{ok, data, errors, next}` and exit codes 0, 1, 2.
   Warnings go in `data.warnings`.
 
 ## Owner's steps
-1. **Approve T-096's plan only once T-075 and T-081 have both merged.** Other
-   epics may also build on either, and two tasks on one unmerged parent can't
-   both open a pull request.
-2. **Approve T-097's plan only after I-044 is merged, released and installed,
-   and T-096 has merged.** The learning gate rests on the hook rule that I-044
-   says can be got round. T-097 tests that rule as it is on its own branch, so
-   the branch has to start from a `main` with the fix. Approve T-099's plan any
-   time.
-3. **Release once T-102 has merged.** Update the plugins and restart running
-   sessions.
-4. **Only then approve T-103's plan.** It turns the stage on. The `learn` skill
-   and the conductor's stop rule must be installed first.
-5. **Release again after T-103 merges.** That release's `yanf next` offers the
-   `learn` action for the epics already done. Expect up to 10 proposed
-   learnings in the inbox before the stage pauses.
-- [ ] **Owner's check (the PRD's last criterion), any time after step 3.** No
-      agent runs this.
+1. **T-100 and T-101: approve their plans any time.** Both are medium risk.
+   T-100 runs `claude -p` a few times on the owner's login.
+2. **When T-100 is done, read `docs/rules-loading.md`.** If rules load in
+   every case it lists, discard T-098
+   (`yanf advance T-098 discarded --why "rules load in subagents and worktrees: docs/rules-loading.md"`).
+   If not, T-098 starts after T-101 merges.
+3. **T-102 any time after T-101 is in review.** It cites T-100's findings in
+   `docs/design.md`, so build it after T-100 is done.
+4. **Release after T-102 merges** (and T-098, if built). Update the plugins.
+- [ ] **Owner's check (the PRD's last criterion, re-planned).** Merge a pull
+      request adding a rule with `paths:` for an existing file; confirm a
+      session that reads that file loads it (`/memory` or `/context`);
+      `yanf tune --days 0 --min-reports 0` flags it `quiet` with a `remove`;
+      run `/yanf-sdlc:learn --days 0 --min-reports 0`, which proposes its
+      deletion; merge that pull
+      request; `yanf tune` no longer lists it. No agent runs this.

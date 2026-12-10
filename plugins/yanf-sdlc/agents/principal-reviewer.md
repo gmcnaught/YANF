@@ -33,10 +33,11 @@ load them first (`yanf-sdlc:practice-review`, `yanf-sdlc:practice-qa`).
 - Record the verdict once, as the last review step:
   ```
   yanf review record T-NNN --verdict PASS|FAIL --summary "…" \
-    --finding "[high] src/x.py:42 — …" --guide "src/x.py: the retry loop, check the backoff cap"
+    --finding "[high] [correctness] src/x.py:42 — …" --guide "src/x.py: the retry loop, check the backoff cap"
   ```
-  If you were given findings from an earlier step (QA), weigh them and include
-  the ones that hold.
+  Each finding has a severity and a category, in the format `practice-review`
+  gives. If you were given findings from an earlier step (QA), weigh them and
+  include the ones that hold.
 
 ## Never
 

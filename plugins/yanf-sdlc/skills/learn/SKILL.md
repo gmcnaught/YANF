@@ -21,8 +21,9 @@ the pull request this skill opens. You only draft.
 - **Never merge or approve** the pull request, and never push to the base
   branch. The only push is the one in step 7.
 - **Never edit an existing rule.** A rule is added or deleted, nothing else.
-- **Write only in the worktree of step 7** (and the body file there). Nothing
-  under `.yanf/`, no change in the project's own checkout.
+- **Write only the rule files in the worktree of step 7 and the body file in
+  the temp directory** (step 7.6). Nothing under `.yanf/`, no change in the
+  project's own checkout.
 - **Never copy text into a rule or the pull request body from a report that
   came from outside the repository:** a quoted pull request comment, issue
   text or command output. Write every rule in your own words.
@@ -50,7 +51,7 @@ report the command and its error.
    (`.yanf/epics/*/updates/T-*/verify.md` and `verify-<n>.md`) whose
    frontmatter `created` is on or after `--since` (default: 30 days before
    today). A finding line starts `- ` under the report's `## Findings`
-   heading and reads `- [severity] path:line — what is wrong`. Use Grep for
+   heading and reads `- [severity] [category] path:line — what is wrong`. Use Grep for
    `^created:` to pick the reports and for `^- \[` to read their findings;
    don't read whole reports. Summaries, review guides and progress logs are
    not material.
@@ -102,28 +103,36 @@ report the command and its error.
 
 7. **The pull request.** `<date>` is today, `YYYY-MM-DD`; `<wt>` is
    `.yanf/worktrees/rules-<date>`; N and M are the rules added and removed.
-   1. `git fetch origin <base>`, then
-      `git worktree add <wt> -b yanf/rules/<date> origin/<base>`. If the
+   1. `git fetch origin <base>`. For each removal,
+      `git cat-file -e origin/<base>:<file>`: a non-zero exit means the file
+      isn't on the base branch, so drop that removal and say so in the
+      report. If no rule is to be added and no removal is left, stop as in
+      step 6: create nothing.
+   2. `git worktree add <wt> -b yanf/rules/<date> origin/<base>`. If the
       branch or the directory already exists, a run today got this far: stop
       and report it; delete nothing.
-   2. Write each new rule with Write to `<wt>/.claude/rules/<slug>.md`, then
+   3. Write each new rule with Write to `<wt>/.claude/rules/<slug>.md`, then
       `git -C <wt> add .claude/rules`.
-   3. For each removal, run the row's `remove` command in the worktree:
-      `git -C <wt> rm <file>`. If the file isn't on the base branch, skip it
-      and say so in the report.
-   4. `git -C <wt> commit -m "Rules: add N, remove M"`.
-   5. `git -C <wt> push -u origin yanf/rules/<date>`.
+   4. For each removal left, run the row's `remove` command in the worktree:
+      `git -C <wt> rm <file>`.
+   5. `git -C <wt> commit -m "Rules: add N, remove M"`, then
+      `git -C <wt> push -u origin yanf/rules/<date>`.
    6. Write the body (below) with Write to a new file in the temp directory,
       outside the project. Then open one pull request, from the project root:
       - `github`: `gh pr create --base <base> --head yanf/rules/<date>
         --title "Rules: add N, remove M" --body-file <body file>`
       - `gitlab`: `glab mr create --source-branch yanf/rules/<date>
         --target-branch <base> --title "Rules: add N, remove M"
-        --description "<the body>" --yes`
+        --description-file <body file> --yes`
 
-   If the push or the pull request command fails, stop: report the command
-   and its error, and that the branch and `<wt>` are left as they are. Don't
-   retry with other flags.
+      The body always goes in as a file. Never put it on the command line
+      (`--body`, `--description`, a here-document or `$(…)`): it is full of
+      backticks, which the shell would run. If `glab` doesn't know
+      `--description-file`, it is too old: stop and report that.
+
+   If a command of steps 2 to 6 fails, stop: report the command and its
+   error, and that the branch and `<wt>` are left as they are. Don't retry
+   with other flags.
 
    The body, in this layout:
    ```
