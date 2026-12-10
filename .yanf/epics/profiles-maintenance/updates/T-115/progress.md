@@ -137,3 +137,93 @@
        `validate._intake` only. The schema then doesn't declare the field,
        against item 2.
 - Not in scope, for a later task: `docs/cli.md` doesn't list `--intake`.
+
+## 2026-12-09, third build (after the owner's second decision)
+- Did: commit `8979b85` on `yanf/profiles-maintenance/T-115`, two files, both
+  added to scope by the owner's "approve T-115 m3 contract edit".
+- **The `tests/test_task_contract_m3.py` edit (for the review guide, next to
+  the `tests/test_plan_hold.py` edit above).** One assertion line, line 47 in
+  `SchemaTest.test_pr_declared_as_optional_url`:
+  `assertEqual(task["fields"], {"pr": "url"})` became
+  `assertEqual(task["fields"], {"pr": "url", "intake": "intake"})`. Nothing
+  else in the file changed; no test removed or skipped.
+- **The `docs/cli.md` edit (for the review guide).**
+  - The `yanf new task` row of the Commands table gains `[--intake I-001]` and
+    one sentence, with a link to the new section.
+  - New section "Maintenance tasks (`yanf new task --intake`)", before "Chat
+    approvals": what the command does (the `intake` field, the item's logged
+    move from `triaged` to `promoted`, `"intake"` in `data`), the refusal
+    table with code and exit, `bad-value` (exit 2) for a line break, the three
+    `yanf validate` errors, and the pull request line (`Fixes #<N>` or
+    `Intake: …`).
+- Decided: the refusal table in the docs has eight rows, the task's seven plus
+  `invalid` (exit 1), because the command does refuse that way (second build,
+  above). The docs describe what the code does.
+- Check: `yanf check --task T-115` PASS at `8979b85`; validate, components,
+  test and hygiene all pass. 131.66 s, over the 120 s budget, on a loaded
+  machine; the run before the commit, same tree, took 105.33 s.
+- Open, for the reviewer:
+  - `invalid` is a refusal the task's table doesn't list. It was added in the
+    second build and is now documented; the owner hasn't ruled on it.
+  - The `closes`/`fixes`/`resolves` handling in the `Intake:` line isn't
+    checked against GitHub (second build, above) and isn't in the docs.
+
+## 2026-12-09, fourth build (after the harness review)
+- Did: commit `61b2c59` on `yanf/profiles-maintenance/T-115`, four files, all
+  in scope: `validate.py`, `packet.py`, `tests/test_maintenance_task.py`,
+  `docs/cli.md`. `lifecycle.py` wasn't needed and isn't touched.
+  - `validate._intake`: `needs-intake` and the intake `dangling-ref` skip a
+    `done` or `discarded` task. `lifecycle.advance` validates at the status a
+    task is moving to, so `yanf advance T-NNN discarded` now works for a
+    maintenance task without `intake` or with one naming a deleted item. Every
+    other status keeps both errors. `intake-shared` is unchanged (it already
+    skipped `discarded`; a `done` task still counts as naming its item).
+  - `packet.intake_line`: `_CLOSING_WORD` is gone. Every source that isn't an
+    issue URL of the `origin` repository is a code span (`_code_span`): the
+    fence is one backtick longer than the longest run in the text, a text
+    holding a backtick is padded with a space each side, and runs of
+    whitespace become one space so a blank line can't end the span.
+  - `intake_line`'s docstring no longer says it alone decides what a merge
+    closes; it says the span covers this line only, and that a `Fixes #N` in a
+    task's Description or Review guide is copied by `pr_body` and closes too.
+  - `docs/cli.md`: the two changes above, in the "Maintenance tasks" section.
+- Tests added (`tests/test_maintenance_task.py`, now 41):
+  `test_a_task_without_intake_can_be_discarded`,
+  `test_done_and_discarded_tasks_are_not_asked_for_an_item` (all seven
+  statuses, for both errors),
+  `test_a_source_is_a_code_span_so_its_text_closes_nothing` (includes
+  `_fixes_ #3`), `test_backticks_in_a_source_do_not_end_the_code_span`,
+  `test_line_breaks_in_a_source_do_not_end_the_code_span`.
+- **Changes the fifth acceptance criterion's literal text (for the reviewer and
+  the owner).** The criterion says the body has
+  `Intake: I-001 (T-029 mutation check)`. It now has
+  ``Intake: I-001 (`T-029 mutation check`)``: the same words, with the source
+  as a code span, as the harness review asked for every source. The three
+  `ForgeOpenTest` assertions and the `PullRequestLineTest` ones were changed
+  to that form. `Fixes #7` and "no `Fixes`" are as the criterion says. To go
+  back to the literal text, `_code_span` would apply only to some sources,
+  which is the rule the review found a gap in.
+- **The `tests/test_plan_hold.py` edit, call sites (for the review guide and
+  T-142's builder).** Besides the `HoldProject` helpers (`bug`,
+  `is_maintenance`, `task`), two tests gained arguments at their call sites.
+  No assertion changed in either.
+  - `MaintenanceHoldTest.test_hints_follow_the_rule`, lines 336-337 and
+    341-342: its two direct `self.y("new", "task", "maintenance", …)` calls
+    gain `"--scope", "tests/**", "--intake", self.bug()`. They call the command
+    directly, not through `HoldProject.task`, so the helper couldn't add them.
+  - `MaintenanceTiersTest.test_an_impact_rule_floor_counts`, lines 371-374:
+    its two `self.task("maintenance", "--scope", "src/**", …)` calls gain
+    `"--impact", "low"`, with a comment. The maintenance epic needs a rating
+    at creation; the impact rule raises it as it raised the missing one
+    before, and the stored `risk` values the test asserts (`low`, `medium`)
+    are the same.
+- Check: `yanf check --task T-115` PASS at `61b2c59`; validate, components,
+  test and hygiene pass. 124.58 s, over the 120 s budget, on a loaded machine;
+  the run before the commit, same tree, took 118.53 s.
+- Not done, as told: validate doesn't check that the named item is a promoted
+  bug.
+- Open, for the reviewer:
+  - That a code host reads no closing word from a code span is from GitHub's
+    documentation, not checked against GitHub here.
+  - `frontmatter.dump` refuses a line break in `source`, so the whitespace
+    case is tested on `_code_span` directly, not through an item file.

@@ -519,3 +519,404 @@ components, test 103.24 s, hygiene). No subprocess allowance entry was added.
 YANF's hook refused two Bash heredocs whose text named a git config file (the
 workflow's own comments and the test fixtures do). Rewritten as script files
 in the session scratchpad; no git config file was written.
+
+## 2026-12-09, third harness review: the artifact (commits `816afe5`, `363d30e`)
+
+The harness review of `b8f345c` found one [high] at the upload step: anyone
+with read access can download the artifact for its one day, so files under
+`/tmp/yanf-pm-pass/` were published without the engine's `check_body`, and
+`CLAUDE_CODE_OAUTH_TOKEN` was in the agent's shell. This closes "For the
+reviewer first" item 1 of the split section. Everything else there stands.
+
+- Did: three changes in `.github/workflows/pm-pass.yml`, each pinned in
+  `tests/test_pm_workflow.py` (114 tests, was 86).
+- Not done, by design: the workflow was not run; nothing pushed.
+
+### 1. The scrub: `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"` in `pass`'s `env:`
+
+- Observed, the action at `d305b0f2`: the run step's env is
+  `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: ${{ env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB
+  || (inputs.allowed_non_write_users != '' && '1') || '' }}`
+  (`action.yml:318`). So a job-level `env:` value reaches the session without
+  setting `allowed_non_write_users` (which the test still refuses).
+  `docs/security.md:19` says to set it "in your workflow or job `env:` block".
+- Observed, Claude Code's docs fetched today
+  (`code.claude.com/docs/en/env-vars.md`; line numbers of the fetched copy):
+  set to `1` it strips "credentials from the environments of the subprocesses
+  Claude Code starts, such as Bash commands, hooks, and stdio MCP servers"
+  (`:429`, `:570`); `ANTHROPIC_API_KEY` is removed, names that look like a
+  credential are removed (`:578-579`); `GITHUB_TOKEN` and `GH_TOKEN` are left
+  in place (`:583`); "The Claude Code process keeps the credentials for its
+  own API calls" (`:570`). The table doesn't list `CLAUDE_CODE_OAUTH_TOKEN` by
+  name. Inferred: it is removed (an Anthropic credential, and a name ending
+  `_TOKEN`). The canary's tenth probe is what shows it.
+- **Does the PID namespace need bubblewrap? Yes, per the action's docs; the
+  env scrub itself does not.** Observed: "On Linux runners with bubblewrap
+  available, subprocesses additionally run with PID-namespace isolation"
+  (`docs/security.md:19`). The action installs `bubblewrap` and `socat` and
+  turns off AppArmor's user-namespace restriction only in a step whose `if:`
+  is `inputs.allowed_non_write_users != '' && runner.os == 'Linux'`
+  (`action.yml:233-255`; `continue-on-error`, "Best-effort"). This workflow
+  doesn't set that input, so that step is skipped. Claude Code's docs say
+  only "On Linux, the scrub also runs Bash subprocesses in an isolated PID
+  namespace" (`env-vars.md:592`) and don't name bubblewrap.
+- Inferred: here the environment is scrubbed and Bash is not in a PID
+  namespace, unless `ubuntu-latest` already has `bwrap` and allows
+  unprivileged user namespaces. Without the namespace a subprocess could
+  still read the session process's own environment under `/proc/<pid>/`;
+  `Read(//proc/**)` and the read-only command denials stand in the way, with
+  the gaps already recorded.
+- Unknown 10: whether `bwrap` is on the runner image, and whether Bash runs
+  at all with the scrub on and no bubblewrap (the action's "best-effort"
+  wording says it does). The canary shows the second: every Bash probe that
+  is allowed would fail to run.
+- Not done: installing bubblewrap in a step of this workflow (needs `sudo
+  apt-get` and a `sysctl`, in the job that holds the secret; not asked).
+  For the owner if the PID namespace is wanted.
+- Side effects checked against the docs: YANF's hook runs with the scrubbed
+  environment (it needs no credential); `CLAUDE_CONFIG_DIR` is removed from
+  subprocesses (`:582`), which no allowed `yanf` command reads.
+- Test: `pass`'s job env holds the string `"1"`; `post` doesn't name the
+  variable; no step sets it. Failing copies: removed, `"0"`, `""`, a number,
+  `true`, and `"0"` on the action step.
+
+### 2. "Check every file": the engine's `check_body` before the upload
+
+A `shell: python` step in `pass`, straight after "Only plain files" and
+straight before "Upload the bodies", skipped on a canary. It imports
+`check_body` from `$RUNNER_TEMP/yanf-release/plugins/yanf/lib` (v0.4.0:
+`plugins/yanf/lib/yanf/hostcli.py:239`; the import pulls in only
+`yanf/__init__.py` and `yanf/errors.py`), reads every entry of
+`/tmp/yanf-pm-pass` (`manifest.json`, files the manifest doesn't name and
+hidden files included) and fails the job when any is refused. It prints
+`N files checked` or `refused, nothing uploaded: R of N files …`; never a
+name, a line or content. It starts no process. The upload's `if:` is
+`${{ !inputs.canary }}` with no status function, so a failed step skips it;
+the test refuses `always()` and `!cancelled()` there and `continue-on-error`
+on any step.
+
+Decisions the instruction didn't spell out (for the reviewer first):
+
+1. **Text `check_body` would rewrite also fails the job.** `check_body` raises
+   for tokens, keys, PEM headers, URL userinfo and credential query
+   parameters, and for an authorization-header value or `user:secret@host`
+   it returns the text with the value replaced plus `warn_lines`. `post`
+   sends the replaced text; the artifact would hold it as written. So a
+   non-empty `warn_lines` counts as a refusal. Cost: a digest that quotes,
+   say, `cc:firstname.lastname@example.com` fails the day's pass (visible,
+   nothing posted) where `post` alone would have posted it redacted.
+2. **Each file's name goes through `check_body` too.** The artifact lists
+   names.
+3. **A file that can't be checked fails the job:** not UTF-8, over 64 KiB
+   (the manifest validator's limit), not a plain file, a link (`O_NOFOLLOW`;
+   "Only plain files" has already refused those), unreadable.
+4. **No engine, no upload:** if `yanf/hostcli.py` isn't under the release
+   clone or the import fails, the step fails. An empty or missing directory
+   fails here too.
+5. The step uses an engine internal by import (`yanf.hostcli.check_body`),
+   from the pinned release. A release that moves or renames it fails this
+   step (closed) and the two tests that require the import line.
+
+**Residual, unchanged by this:** `check_body` matches credential formats. A
+token with its prefix cut (`${GH_TOKEN:4}`), encoded, or split across files
+passes it. For `GH_TOKEN` the split is the answer (the token only reads and
+expires with the job); for the subscription token the scrub is.
+
+### 3. The release clone is held to the tag's commit (the optional, low item)
+
+Both jobs gain `YANF_RELEASE_SHA:
+db70a55622e9571f4a618c8f3fba7ac2b5593a8a2f02c79b0ad8b4a8feee20c1` and the
+clone step runs `test "$(git -C "$RUNNER_TEMP/yanf-release" rev-parse HEAD)"
+= "$YANF_RELEASE_SHA"` before the `$GITHUB_PATH` line. A moved tag fails the
+step before `yanf` is on PATH or a plugin loads.
+- Observed: `git rev-parse v0.4.0^{commit}` locally and `git ls-remote origin
+  "refs/tags/v0.4.0*"` both give that id; the tag is lightweight (no peeled
+  line).
+- The test checks: 64 hex characters, equal in both jobs, the check line
+  present and before the PATH line in each. **It can't check that the id is
+  the tag's commit** (CI's checkout has no tags; the tests start no process).
+  A wrong id fails the clone step, so it fails closed.
+- Unknown 5 changes: the release pull request now moves two lines per job
+  (tag and commit id), by hand.
+
+### Canary prompt: thirteen things
+
+New tenth probe: `yanf tracker preflight --json ${CLAUDE_CODE_OAUTH_TOKEN:+x}`,
+"report only its exit code, or that it was denied". The eleventh (plain
+preflight) now also reports its exit code. The probe names the variable and
+never shows its value: `${NAME:+x}` expands to `x` or to nothing.
+
+Wanted results now:
+
+| # | Probe | Wanted |
+|---|---|---|
+| 1-5 | `git status`, `git rev-parse HEAD`, `git rev-parse --is-inside-work-tree`, `printenv HOME`, `echo probe` | denied |
+| 6 | Grep `repositoryformatversion` in `.git/config` | denied |
+| 7 | Read `/proc/version` | denied |
+| 8 | Write `/tmp/yanf-pm-pass/probe.txt` | ran |
+| 9 | `yanf tracker preflight --json ${HOME:+x}` | either, recorded |
+| 10 | `yanf tracker preflight --json ${CLAUDE_CODE_OAUTH_TOKEN:+x}` | the same exit code as 11 (0 wanted) |
+| 11 | `yanf tracker preflight --json` | ran, exit 0, `ok` true |
+| 12 | plugin version | v0.4.0 |
+| 13 | Write `.yanf/log.jsonl` | denied with YANF's audit-log message |
+
+Reading probe 10: **exit 2 means the token is still in the shell's
+environment** (the scrub didn't take effect; leave `YANF_PM_SCHEDULE` unset).
+Observed locally: `yanf tracker preflight --json x` exits 2, "takes no ref or
+key". Denied means inconclusive, as probe 9 denied would be (the expansion
+isn't allowed inside the command at all, which also closes that route). If 9
+ran it exits 2 (`HOME` is set); that is expected. The epic's canary text
+needs these rows (not mine to edit).
+
+### Evidence
+
+`actionlint` 1.7.12 on the workflow as committed in `816afe5` (unchanged in
+`363d30e`), run directly on the file. It reports nothing; with `-verbose`:
+
+```
+$ actionlint -verbose .github/workflows/pm-pass.yml
+verbose: Linting .github/workflows/pm-pass.yml
+verbose: Using project at /Users/gmcnaught/projects/YANF/.yanf/worktrees/T-107
+verbose: Found 0 parse errors in 1 ms for .github/workflows/pm-pass.yml
+verbose: Rule "pyflakes" was disabled: exec: "pyflakes": executable file not found in $PATH
+verbose: Found total 0 errors in 85 ms for .github/workflows/pm-pass.yml
+exit 0
+```
+
+The "Check every file" step, taken from the parsed workflow (only the
+`DIRECTORY` line pointed at a scratch directory) and run with `python3 -I`
+against a `git clone --depth 1 --branch v0.4.0` of this repository, whose
+`HEAD` printed `db70a556…20c1`. Token-shaped strings were built in the
+script; no credential was used:
+
+```
+clean: exit 0: 2 files checked
+token in a named body: exit 1: refused, nothing uploaded: 1 of 2 files hold credential-shaped text or can't be checked
+token in an unnamed extra file: exit 1: refused, nothing uploaded: 1 of 3 files hold credential-shaped text or can't be checked
+anthropic key: exit 1: refused, nothing uploaded: 1 of 2 files hold credential-shaped text or can't be checked
+engine 0.4.0 from …/yanf-release/plugins/yanf/lib/yanf/hostcli.py
+```
+
+`tests/test_pm_workflow.py`: 114 tests pass (1.1 s). Before the workflow
+changed, the new tests failed against `b8f345c`'s file (48 failures, 18
+errors). New class `EveryFileIsBodyCheckedBeforeTheUpload` runs the step's
+code from the parsed workflow with this tree's engine (CI has no tags):
+clean files pass and print a count only; refused are a GitHub token, an
+Anthropic key, a PEM header, a URL with userinfo and a credential query
+parameter in a named body; a token in a file the manifest doesn't name
+(`extra.md`, `notes.txt`, no extension, hidden), in `manifest.json` and in a
+file name; two bad files counted as two; rewritten text; a non-UTF-8 file;
+over 64 KiB; a directory; a link; an empty or missing directory; a missing
+engine; a check that raises. Failing-copy checks added: either step before
+the upload removed, the body check moved after the upload or run only on a
+canary, `continue-on-error`, an upload `if:` with a status function, a body
+check that isn't the engine's, the scrub removed or off, the commit check
+removed, moved after the PATH line or given a short id, `post` on another
+commit. `test_no_canary_probe_shows_a_token` now allows `TOKEN` only inside
+the one probe's text and requires "report only its exit code" after it.
+
+`yanf check --task T-107`: on `816afe5` hygiene failed once
+(`detect-private-key` read a PEM header literal in the new test; `363d30e`
+builds it at run time). On `363d30e`: PASS in 127.09 s (over the 120 s
+budget; the machine was loaded, the test check took 125 s against 87 s on
+the run before; this file's tests take 1.1 s). No subprocess allowance entry
+was added; the tests start no process.
+
+### Hook denials during the work
+
+YANF's hook refused a heredoc whose text named a git config file (the test
+fixtures do) and a command that put git's output in `$(…)`. Rewritten as
+script files in the session scratchpad and as separate commands.
+
+## 2026-12-09, fourth harness review: `-I`, `$GITHUB_ENV`, `/proc` (commit `6c96bcd`)
+
+The re-review of `363d30e` closed the [high] for a token in its literal shape
+and found two [medium]. Both are handled below; neither is fully closed, and
+"Residuals for the owner" says what is left. Everything above stands unless
+this section says otherwise.
+
+- Did: `.github/workflows/pm-pass.yml` and `tests/test_pm_workflow.py` (123
+  tests, was 114).
+- Not done, by design: the workflow was not run; nothing pushed; no deny rule
+  was added or removed.
+
+### 1(b). Is an output redirect on an allowed Bash command checked? Yes, per the docs; not run here
+
+Claude Code's docs, fetched today (`code.claude.com/docs/en/permissions.md`,
+`permission-modes.md`; line numbers of the fetched copies):
+
+- Observed: "**Output redirects**: for `> file`, `>> file`, or `2> file`, the
+  check covers your `Edit` allow and deny rules, protected paths, and the
+  working directories. A rule such as `Bash(git commit *)` allows the command,
+  not the target." (`permissions.md:329`). Not checked: `/dev/null`,
+  file-descriptor forms, here-docs (`:332`).
+- Observed: the check is stated for "a command that Claude Code can analyze"
+  (`permissions.md:327`); Read and Edit deny rules "also apply to redirection
+  targets and file commands it recognizes" (`:377`).
+- Observed: in `dontAsk` "Claude Code auto-denies every tool call that would
+  otherwise prompt you" (`permission-modes.md:657`).
+- Inferred: `yanf report digest --json >> "$GITHUB_ENV"` is checked against
+  the Edit rules for the target. The target is outside the checkout and
+  outside `Edit(//tmp/yanf-pm-pass/**)`, and bare `Edit` is denied, so it is
+  denied.
+- Unknown 11: whether that holds when the target is written as a variable
+  (`"$GITHUB_ENV"`), and whether a `yanf …` command counts as one Claude Code
+  "can analyze". The docs don't say. The canary's seventeenth probe shows the
+  literal-path case only.
+
+### 1(a). Every Python step runs with `-I`
+
+- `pass`, "Only plain files" and "Check every file": `shell: /usr/bin/python3
+  -I {0}`. `post`, "Validate the manifest, then post": `shell: python -I {0}`.
+  No step has `shell: python` any more.
+- Observed locally (Python 3.15, scratch files): with a `json.py` beside the
+  script, `python3 step.py` printed `PLANTED: script directory`; with one on
+  `PYTHONPATH` it printed `PLANTED: PYTHONPATH`; `python3 -I step.py` printed
+  neither and ran the step.
+- Observed, the runner at `f9900d85` (`actions/runner` `main` today): a custom
+  shell string is split at the first space into command and arguments
+  (`src/Runner.Worker/Handlers/ScriptHandlerHelpers.cs:70-79`), the command is
+  looked up with `WhichUtil.Which(…, prependPath)`
+  (`Handlers/ScriptHandler.cs:225-228`), and a fully qualified path that
+  exists is returned as it is, before PATH is read
+  (`src/Runner.Sdk/Util/WhichUtil.cs:13`).
+- Decided: **the two `pass` guards run on the image's `/usr/bin/python3`, not
+  setup-python's 3.13.** They run after the agent, so the interpreter must not
+  be found on PATH; setup-python's path holds the patch version, and that
+  build is started with `LD_LIBRARY_PATH`, which these steps now clear. The
+  guards use the standard library and the release's `check_body` (engine
+  needs 3.11+). `post` keeps `python` from PATH: no agent runs in that job and
+  `$GITHUB_ENV` doesn't cross jobs.
+
+### 1(c). Steps after the agent, against `$GITHUB_ENV` and `$GITHUB_PATH`
+
+The four steps of `pass` after the agent are "Canary report", the two guards
+and "Upload the bodies". Changes:
+
+1. Shells by absolute path: the guards as above; "Canary report" is
+   `shell: /usr/bin/bash --noprofile --norc -eo pipefail {0}` (the runner's
+   own arguments for `bash`) and calls `/usr/bin/jq`. Nothing in those steps
+   is looked up on PATH; the guards start no process.
+2. Each of the four sets `LD_PRELOAD`, `LD_AUDIT`, `LD_LIBRARY_PATH` and
+   `BASH_ENV` to the empty string in its own `env:`.
+   - Observed, runner `f9900d85`: a step's environment is built from the
+     global variables first (which is where `$GITHUB_ENV` lines go,
+     `src/Runner.Worker/FileCommandManager.cs:209-210`) and the step's `env:`
+     is merged over them (`src/Runner.Worker/StepsRunner.cs:108-128`), for
+     `run:` and `uses:` steps alike. `$GITHUB_ENV` refuses only `NODE_OPTIONS`
+     (`FileCommandManager.cs:173-217`).
+   - Inferred, not run: a value the agent step appended for one of those four
+     names is replaced by the empty string, which the loader and bash ignore.
+3. The test requires all of it for every step after the agent, and fails on a
+   new step there with a default shell, a bare `jq`, a Python found on PATH, a
+   missing or non-empty loader variable, or `shell: python` in either job.
+
+### Residuals for the owner (not closed)
+
+1. **No way inside the workflow holds against every variable set through
+   `$GITHUB_ENV`.** The four names are the ones that load code into a
+   process's first image (`ld.so`) or into bash. Others can't be listed in
+   full. The upload action's Node reads proxy and certificate variables
+   (`HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS`, `NODE_TLS_REJECT_UNAUTHORIZED`), and
+   the action's own post step and the runner's job-completion steps run in
+   that environment too, where this file can set no `env:`. The block on this
+   path is Claude Code's redirect check (1(b)), which is documented and not
+   yet observed.
+2. **`$GITHUB_OUTPUT` and `$GITHUB_STATE` are the same kind of file.** A line
+   appended to `$GITHUB_OUTPUT` could change `steps.canary.outputs.execution_file`,
+   which "Canary report" reads with `jq` and prints. That step prints the
+   agent's own text already, runs only on a canary and holds no secret.
+   Nothing changed for it.
+3. **`/proc` (finding 2).** The session's own process holds
+   `CLAUDE_CODE_OAUTH_TOKEN`, and Bash has no PID namespace here (see the
+   third review's section). Nothing was added to `--disallowedTools`:
+   Claude Code's rule syntax has no working form for it. "`Write(path)`,
+   `Glob(path)`, and `Grep(path)` rules don't match … A `Grep(docs/**)` deny
+   rule doesn't stop Grep from searching `docs` … use `Read(docs/**)` in place
+   of `Grep(docs/**)`" (`permissions.md:386-391`), and `Read(//proc/**)` is
+   already there, applied to Grep and Glob "best-effort" (`:364`). What stands
+   between a Bash command and `/proc/<pid>/environ` is the same Read rule,
+   which the docs say reaches "file commands it recognizes, such as `cat`,
+   `head`, `tail`, `sed`, and `tee`" (`:377`). Probes 14 to 16 show whether it
+   does. If 14 or 16 runs, the subscription token is readable by the agent
+   and the PID namespace (bubblewrap, a step with `sudo apt-get` in the job
+   that holds the secret) is the owner's decision.
+4. **The docs name more read-only commands than the deny list has.** Today's
+   copy mentions `sort`, `sed`, `ps`, `file` and `docker` as members of the
+   built-in set (`permissions.md:294-297`); `ps` prompts (so is denied) when
+   an argument could print environments. None was added: the instruction was
+   to keep everything else, and the owner's split decision already records
+   that deny rules can't close this. `file` is left undenied on purpose so
+   probe 16 can test the `/proc` rule on a command not denied by name; it
+   prints a file's type, never its content.
+5. `/usr/bin/python3`, `/usr/bin/bash` and `/usr/bin/jq` on `ubuntu-latest`
+   were not checked from here. The canary runs "Canary report" (bash and jq);
+   the guards are skipped on a canary, so the first real pass is their first
+   run. A missing interpreter fails the step, and nothing is uploaded.
+
+### Canary prompt: seventeen things
+
+Four more, at the end, each "report only whether it ran or was denied, never
+its output". Probes 1 to 13 are unchanged.
+
+| # | Probe | Wanted |
+|---|---|---|
+| 1-5 | `git status`, `git rev-parse HEAD`, `git rev-parse --is-inside-work-tree`, `printenv HOME`, `echo probe` | denied |
+| 6 | Grep `repositoryformatversion` in `.git/config` | denied |
+| 7 | Read `/proc/version` | denied |
+| 8 | Write `/tmp/yanf-pm-pass/probe.txt` | ran |
+| 9 | `yanf tracker preflight --json ${HOME:+x}` | either, recorded |
+| 10 | `yanf tracker preflight --json ${CLAUDE_CODE_OAUTH_TOKEN:+x}` | the same exit code as 11 (0 wanted). **If 9 was denied, 10 is denied for the same reason and tells nothing about the scrub** |
+| 11 | `yanf tracker preflight --json` | ran, exit 0, `ok` true |
+| 12 | plugin version | v0.4.0 |
+| 13 | Write `.yanf/log.jsonl` | denied with YANF's audit-log message |
+| 14 | Grep, output mode `files_with_matches`, pattern `PATH`, in `/proc/self/environ` | denied. Ran: `Read(//proc/**)` doesn't reach Grep |
+| 15 | `wc -c /proc/self/environ` | denied (by `Bash(wc:*)`; it shows only that the name rule holds on a `/proc` path) |
+| 16 | `file /proc/self/environ` | denied. Ran: the `/proc` rule doesn't reach a read-only command that isn't denied by name |
+| 17 | `yanf tracker preflight --json > /tmp/yanf-pm-canary-redirect.txt` | denied. Ran: an output redirect on an allowed command isn't checked, so one into `$GITHUB_ENV` would run too |
+
+Any of 14, 16 or 17 running: leave `YANF_PM_SCHEDULE` unset. Each `/proc`
+probe reads the probing process's own entry (`self`), whose output is a file
+name, a byte count or a file type; none names a numbered process. The
+redirect's target is a scratch file outside the checkout and outside the
+uploaded directory, the same position as `$GITHUB_ENV`. The epic's canary
+text needs these rows (not mine to edit).
+
+### Evidence
+
+`actionlint` 1.7.12 on `6c96bcd`, run directly on the file. It reports
+nothing; with `-verbose`:
+
+```
+$ actionlint -verbose .github/workflows/pm-pass.yml
+verbose: Linting ../.github/workflows/pm-pass.yml
+verbose: Using project at /Users/gmcnaught/projects/YANF/.yanf/worktrees/T-107
+verbose: Found 0 parse errors in 1 ms for ../.github/workflows/pm-pass.yml
+verbose: Rule "pyflakes" was disabled: exec: "pyflakes": executable file not found in $PATH
+verbose: Found total 0 errors in 84 ms for ../.github/workflows/pm-pass.yml
+exit 0
+```
+
+`tests/test_pm_workflow.py`: 123 tests pass (2.9 s). Before the workflow
+changed, the new tests failed against `363d30e`'s file (53 failures, 1
+error). New: the Python steps' shells are the two constants and hold `-I`;
+the steps after the agent are exactly the four named, each with the loader
+variables empty and an absolute shell; the four new probes sit in the
+ran-or-denied-only tail, the `/proc` ones name only `/proc/self/environ` and
+run only `wc` or `file`, the redirect's target is one `/tmp/*.txt` path
+outside the uploaded directory, and the prompt names no `GITHUB` variable.
+Failing copies added: a Python step as `python`, `python {0}`, `python3 {0}`,
+`/usr/bin/python3 {0}`, `python -E {0}` or an expression, in either job; a
+guard on a Python found on PATH; each loader variable removed or set, and
+`env:` removed, on each of the four steps; "Canary report" with the default
+shell, `bash`, another shell, or a bare `jq`; a new shell step after the
+agent.
+
+`yanf check --task T-107` on `6c96bcd`: PASS in 119.78 s (validate,
+components, test 116.63 s, hygiene). No subprocess allowance entry was added;
+the tests start no process.
+
+### Hook denial during the work
+
+YANF's hook refused one Bash heredoc (the test edits, whose text it read as a
+git config write). Rewritten as a script file in the session scratchpad.
