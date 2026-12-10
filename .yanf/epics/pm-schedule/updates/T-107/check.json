@@ -1,17 +1,17 @@
 {
   "suite": "default",
-  "ran_at": "2026-12-10T02:34:14Z",
-  "ok": false,
-  "total_seconds": 88.3,
+  "ran_at": "2026-12-10T02:36:28Z",
+  "ok": true,
+  "total_seconds": 127.09,
   "budget_seconds": 120,
-  "over_budget": false,
+  "over_budget": true,
   "checks": [
     {
       "name": "validate",
       "command": "python3 plugins/yanf/bin/yanf validate",
       "ok": true,
       "exit_code": 0,
-      "seconds": 0.35
+      "seconds": 0.37
     },
     {
       "name": "components",
@@ -25,36 +25,18 @@
       "command": "python3 tests/parallel.py",
       "ok": true,
       "exit_code": 0,
-      "seconds": 86.72
+      "seconds": 125.26
     },
     {
       "name": "hygiene",
       "command": "if command -v pre-commit >/dev/null; then pre-commit run --all-files; elif command -v uvx >/dev/null; then uvx pre-commit@4.7.0 run --all-files; else echo 'error: pre-commit is not installed. Fix: pipx install pre-commit, or uv tool install pre-commit, then run yanf check again.'; exit 1; fi",
-      "ok": false,
-      "exit_code": 1,
-      "seconds": 1.16,
-      "summary": [
-        "detect private key.......................................................Failed"
-      ],
-      "tail": [
-        "check for merge conflicts................................................Passed",
-        "check yaml...............................................................Passed",
-        "check toml...............................................................Passed",
-        "check json...............................................................Passed",
-        "check for added large files..............................................Passed",
-        "detect private key.......................................................Failed",
-        "- hook id: detect-private-key",
-        "- exit code: 1",
-        "",
-        "Private key found: tests/test_pm_workflow.py",
-        "",
-        "Detect hardcoded secrets.................................................Passed",
-        "yanf validate............................................................Passed"
-      ]
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 1.39
     }
   ],
   "cwd": "/Users/gmcnaught/projects/YANF/.yanf/worktrees/T-107",
-  "head": "816afe5f77486c6d154efa7f3388bf567b875a65549cd1e4ec2db6299fb224e4",
+  "head": "363d30e48e0137d39303a12d08ab5461fd74ea1178b7c03b1ec6208d2f570d3c",
   "branch": "yanf/pm-schedule/T-107",
   "clean": true
 }
