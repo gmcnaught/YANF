@@ -44,7 +44,7 @@ MODEL_TEMPLATE = template_steps(init_project, model_task)  # built once per modu
 class SchemaTest(unittest.TestCase):
     def test_pr_declared_as_optional_url(self):
         task = schemas.SCHEMAS["task"]
-        self.assertEqual(task["fields"], {"pr": "url"})
+        self.assertEqual(task["fields"], {"pr": "url", "intake": "intake"})
         self.assertNotIn("pr", task["required"])
         self.assertIn("`pr`", schemas.__doc__)
         for undeclared in ("tracker_ref", "branch", "plan_approved_by"):
