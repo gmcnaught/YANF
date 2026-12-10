@@ -1515,3 +1515,10 @@
 {"ts": "2026-12-10T02:14:46Z", "actor": "Grant McNaught", "event": "review", "ref": "T-112", "result": "PASS"}
 {"ts": "2026-12-10T02:15:21Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-112", "pr": "https://github.com/gmcnaught/YANF/pull/207", "created": true}
 {"ts": "2026-12-10T02:15:22Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-112", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-10T02:18:07Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-115", "frm": "in-progress", "to": "blocked", "why": "The required schema change (task fields gains intake) fails tests/test_task_contract_m3.py:47, which asserts SCHEMAS['task']['fields'] == {'pr': 'url'} and is outside scope. Everything else is built in 07c3098 and it is the only check failure. Needs: that file in scope for a one-line edit (option 1 in updates/T-115/progress.md)."}
+{"ts": "2026-12-10T02:20:33Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-107", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-10T02:21:39Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-130", "frm": "in-progress", "to": "in-verify", "why": null}
+{"ts": "2026-12-10T02:27:18Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-107", "frm": "in-verify", "to": "in-progress", "why": "harness review [high]: the pm-pass artifact is published without the body check; fix with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB and a body-check step before upload"}
+{"ts": "2026-12-10T02:28:37Z", "actor": "Grant McNaught", "event": "review", "ref": "T-130", "result": "PASS"}
+{"ts": "2026-12-10T02:29:13Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-130", "pr": "https://github.com/gmcnaught/YANF/pull/208", "created": true}
+{"ts": "2026-12-10T02:29:13Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-130", "frm": "in-verify", "to": "in-pr", "why": null}

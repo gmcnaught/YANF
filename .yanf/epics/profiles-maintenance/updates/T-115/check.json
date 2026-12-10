@@ -1,0 +1,67 @@
+{
+  "suite": "default",
+  "ran_at": "2026-12-10T02:17:25Z",
+  "ok": false,
+  "total_seconds": 105.06,
+  "budget_seconds": 120,
+  "over_budget": false,
+  "checks": [
+    {
+      "name": "validate",
+      "command": "python3 plugins/yanf/bin/yanf validate",
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 0.38
+    },
+    {
+      "name": "components",
+      "command": "python3 plugins/yanf/bin/yanf components",
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 0.09
+    },
+    {
+      "name": "test",
+      "command": "python3 tests/parallel.py",
+      "ok": false,
+      "exit_code": 1,
+      "seconds": 103.23,
+      "summary": [
+        "FAIL: test_pr_declared_as_optional_url (test_task_contract_m3.SchemaTest.test_pr_declared_as_optional_url)",
+        "Traceback (most recent call last):",
+        "self.assertEqual(task[\"fields\"], {\"pr\": \"url\"})",
+        "AssertionError: {'pr': 'url', 'intake': 'intake'} != {'pr': 'url'}",
+        "FAILED (failures=1)"
+      ],
+      "tail": [
+        "======================================================================",
+        "FAIL: test_pr_declared_as_optional_url (test_task_contract_m3.SchemaTest.test_pr_declared_as_optional_url)",
+        "----------------------------------------------------------------------",
+        "Traceback (most recent call last):",
+        "  File \"/Users/gmcnaught/projects/YANF/.yanf/worktrees/T-115/tests/test_task_contract_m3.py\", line 47, in test_pr_declared_as_optional_url",
+        "    self.assertEqual(task[\"fields\"], {\"pr\": \"url\"})",
+        "    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+        "AssertionError: {'pr': 'url', 'intake': 'intake'} != {'pr': 'url'}",
+        "- {'intake': 'intake', 'pr': 'url'}",
+        "+ {'pr': 'url'}",
+        "",
+        "----------------------------------------------------------------------",
+        "Ran 1744 tests in 103.148s",
+        "",
+        "FAILED (failures=1)",
+        "parallel: 1744 tests in 65 modules, 8 workers"
+      ]
+    },
+    {
+      "name": "hygiene",
+      "command": "if command -v pre-commit >/dev/null; then pre-commit run --all-files; elif command -v uvx >/dev/null; then uvx pre-commit@4.7.0 run --all-files; else echo 'error: pre-commit is not installed. Fix: pipx install pre-commit, or uv tool install pre-commit, then run yanf check again.'; exit 1; fi",
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 1.37
+    }
+  ],
+  "cwd": "/Users/gmcnaught/projects/YANF/.yanf/worktrees/T-115",
+  "head": "bb5c0fcdc1b94662a92e662b2cc1eb8e19eccac6a7582ad8c149df8778dc9c6d",
+  "branch": "yanf/profiles-maintenance/T-115",
+  "clean": false
+}

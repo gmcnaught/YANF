@@ -58,3 +58,82 @@
 - Open: whether the `usage` refusal for `--scope`, `--impact` and
   `--likelihood` applies only to commands given `--intake` on the maintenance
   epic (read that way from the table's order); confirm when re-planning.
+
+## 2026-12-09, second build (after the owner's decision)
+- Did: built the task in one commit, `07c3098`, on
+  `yanf/profiles-maintenance/T-115`: `cli.py` (`_task_intake`, `--intake`),
+  `schemas.py` (`intake` in the task's `fields`, type `intake`), `validate.py`
+  (`_intake`, `_is_intake_id`), `packet.py` (`intake_line`, `_bug`),
+  `tests/test_maintenance_task.py` (36 tests) and the `tests/test_plan_hold.py`
+  setup edit.
+- **The `tests/test_plan_hold.py` edit (for the review guide and T-142's
+  builder).** Setup only; no assertion changed, no test removed or skipped.
+  - `HoldProject.bug()` (new): a triaged bug.
+  - `HoldProject.is_maintenance(epic)` (new): whether `epic` is the
+    `[maintenance]` epic; `False` under a malformed table.
+  - `HoldProject.task`: for the maintenance epic it adds `--intake <a new
+    bug>`, and gives `--scope tests/**`, `--impact low`, `--likelihood low`
+    for whichever the test left out, then clears those fields by hand with
+    `self.edit` (`scope: []`, `impact`/`likelihood`: none, and `risk`: none
+    when either rating was cleared). The task file ends as the old command
+    wrote it, plus `intake`.
+  - `MaintenanceHoldTest.test_hints_follow_the_rule`: its two direct `new
+    task` calls gain `--scope tests/**` and `--intake self.bug()`.
+  - `MaintenanceTiersTest.test_an_impact_rule_floor_counts`: its two tasks
+    gain `--impact low`; the impact rule raises it to medium as it raised the
+    missing rating before, so the stored values are the same.
+- Decided:
+  - The "Open" item above, settled from the task text: `usage` applies only
+    to a command given `--intake` for the maintenance epic. The table's order
+    puts it after `no-maintenance`, `not-maintenance` and `needs-intake`, so
+    nothing else reaches it, and the third criterion says another epic without
+    `--intake` works as today.
+  - An eighth refusal, `invalid` (exit 1), after `gated`: the item fails its
+    own contract, so the later advance would fail and leave a task without a
+    promoted item. Room for `in-discovery` is marked between `gated` and it.
+  - The three validate errors are per task (in `validate_artifact`), so
+    `yanf advance` also refuses a maintenance task without `intake`, and they
+    are reported only with a `[maintenance]` table ("nothing for a project
+    without `[maintenance]`"). The field's type (`I-` and three or more
+    digits) is checked everywhere, as `bad-value`; a value of another form
+    gets no `dangling-ref` on top.
+  - `needs-intake` applies to every status, as the task text says. A project
+    that turns `[maintenance]` on for an epic that already has tasks would
+    get errors for them; T-119 creates a new epic, so it doesn't arise there.
+  - The pull request line is the second block of the body, before the
+    Description, so `forge open` cutting a long body keeps it. `Fixes #N` is
+    the whole line. `origin` is read (one `git remote get-url origin`) only
+    when the source has the form `https://host/owner/repo/issues/N`; host,
+    owner and name are compared without case.
+  - A source holding `fixes`, `closes` or `resolves` is shown as code in the
+    `Intake:` line, so the source's text can't name an issue to close. Not
+    checked against GitHub here; it follows GitHub's documented handling of
+    references in code.
+  - The end-to-end tests use the fixture's own origin
+    (`github.invalid:example/textkit.git`) with a matching issue URL, rather
+    than repointing origin at `github.com/o/r`; `github.com/o/r` is covered
+    in `PullRequestLineTest` against `packet.pr_body` with a real `origin`.
+  - `data` of `new task --intake` gains `"intake": "I-NNN"`; without
+    `--intake` the output is unchanged.
+- Check: `yanf check --task T-115` fails on one test, 105 s; validate,
+  components and hygiene pass.
+- Blocked: the required schema change fails a test outside scope.
+  - Observed: `tests/test_task_contract_m3.py:47`,
+    `SchemaTest.test_pr_declared_as_optional_url`, asserts
+    `SCHEMAS["task"]["fields"] == {"pr": "url"}`. T-115's item 2 requires the
+    task schema to declare `intake`; with it the map is
+    `{"pr": "url", "intake": "intake"}` and the test fails. It is the only
+    failure.
+  - That file isn't in T-115's scope. The epic's Contracts don't name it.
+  - Not done: declaring the field somewhere other than `fields` to keep the
+    assertion passing. `fields` is where the schema declares optional typed
+    fields, and `validate` reads types from it.
+  - Options:
+    1. Add `tests/test_task_contract_m3.py` to scope for one line: line 47
+       becomes `{"pr": "url", "intake": "intake"}`. Nothing else in the file
+       changes (`test_every_declared_field_type_has_a_checker` already
+       passes). Recommended.
+    2. Leave `intake` out of `fields` and check its form in
+       `validate._intake` only. The schema then doesn't declare the field,
+       against item 2.
+- Not in scope, for a later task: `docs/cli.md` doesn't list `--intake`.

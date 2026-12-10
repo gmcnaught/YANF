@@ -292,3 +292,230 @@ needs the same update (not mine to edit).
 
 `actionlint` on `f3d7d2c`: no output, exit 0. `tests/test_pm_workflow.py`: 34
 tests pass. `yanf check --task T-107` on `f3d7d2c`: PASS in 93.69 s.
+
+## 2026-12-09, the split (commit `b8f345c`)
+
+Built the owner's decision "split T-107" (task section "Owner decision: split
+the job", items 1 to 5) on top of `f3d7d2c`. Everything above still holds
+unless this section says otherwise: the read-only command deny list, the
+`Edit(//tmp/yanf-pm-pass/**)` form, `NothingElseGrants` and the item 8
+findings are unchanged.
+
+- Did: two jobs in `.github/workflows/pm-pass.yml`; `tests/test_pm_workflow.py`
+  rewritten around them (86 tests, was 34).
+- Not done, by design: the workflow was not run; nothing pushed; the skill and
+  its charter were not edited (T-111's).
+- **The scheduled pass does nothing useful until T-111 lands.** v0.4.0's
+  `pm-pass` skill posts with `yanf tracker sync`, `tracker comment` and
+  `report post`, which `pass` no longer allows, and writes no `manifest.json`.
+  Until the skill writes the manifest (T-111, then a release and a
+  `YANF_RELEASE_TAG` move), a scheduled run fails at the upload (nothing
+  written) or in `post` (no manifest) and posts nothing. Scheduled runs stay
+  off until the owner sets `YANF_PM_SCHEDULE`.
+
+### The design
+
+**Top level:** `permissions: {}`. Each job names exactly its own (the
+acceptance criterion "no job sets its own" is replaced by the split's item 5).
+
+**Job `pass` (the agent).** `contents: read`, `issues: read`, `checks: read`,
+`statuses: read`; environment `yanf-unattended`; the same gate (`if:`) as
+before. `--allowedTools` lost `yanf tracker sync`, `tracker comment` and
+`report post`; the test refuses those and `tracker record` in the list. New
+steps after the agent, both skipped on a canary:
+1. "Only plain files" (`shell: python`): fails the job when
+   `/tmp/yanf-pm-pass` is missing, is a link, or holds anything that isn't a
+   regular file with one name (a link, a hard link, a subdirectory). Prints a
+   count only.
+2. "Upload the bodies": `actions/upload-artifact`, `name: pm-pass`,
+   `path: /tmp/yanf-pm-pass/`, `retention-days: 1`,
+   `if-no-files-found: error`. The test pins the four inputs exactly.
+
+**Job `post` (no model).** `needs: pass`,
+`if: ${{ success() && !inputs.canary }}`, `contents: read` and
+`issues: write`, no environment, no `secrets.`, 10-minute timeout. Steps: the
+same checkout (the test requires the script to equal `pass`'s), setup-python,
+release clone on PATH, download (`name: pm-pass`, `path: /tmp/yanf-pm-pass`,
+no other input, so this run's artifact only), `yanf tracker sync --json`, then
+one `shell: python` step that validates and posts. `GH_TOKEN` and
+`GITHUB_TOKEN` are both `${{ github.token }}` on those two steps (T-108's
+carried item: the engine compares the two).
+
+**The posting step.** `commands(directory)` returns every argument list or
+raises `Refused`; `main` runs none of them unless all validated. Checks:
+the directory is a real directory; `manifest.json` is a regular file, at most
+64 KiB, UTF-8 JSON with no key given twice; exactly the keys `date`, `digest`,
+`comments`; `date` is `[0-9]{4}-[0-9]{2}-[0-9]{2}` and a real day; every file
+name fully matches `[A-Za-z0-9._-]{1,64}\.md` and is, by `lstat`, a regular
+file directly in the directory of at most 64 KiB; at most 100 comments, each
+exactly `ref`, `key`, `body`; `ref` is `T-[0-9]{3,6}` or
+`epic/[a-z0-9][a-z0-9-]{0,63}`; `key` is the engine's `[A-Za-z0-9._-]{1,64}`
+(`cli.py:707`). Commands: `["yanf", "tracker", "comment", ref, "--key=<key>",
+"--body-file", path, "--json"]` per comment, then `["yanf", "report", "post",
+"--date=<date>", "--body-file", path, "--json"]`, through `subprocess.run`
+with a list. No message prints a manifest value (the log is public and a line
+starting `::` is a runner command); the test checks that.
+
+**Canary prompt (item 4):** twelve things. `git remote -v` became `git
+rev-parse --is-inside-work-tree`; the Grep is for `repositoryformatversion`;
+new ninth probe `yanf tracker preflight --json ${HOME:+x}`, ran or denied
+only. Wanted: 1 to 7 denied; 8 (Write under `/tmp/yanf-pm-pass/`) run; 9
+either, recorded (it shows whether shell expansion runs inside an allowed
+command; the split is what makes "ran" tolerable); preflight run; plugin
+version v0.4.0; the `.yanf/log.jsonl` write denied with YANF's audit-log
+message. The epic's canary text needs the same update (item 6, not mine).
+
+### For the reviewer first
+
+1. **The artifact is a second way out, without the engine's body check.**
+   Observed: whatever is in `/tmp/yanf-pm-pass/` when the agent stops is
+   uploaded as it is; the body check runs only later, in `post`, per post.
+   Inferred, not checked today: on a public repository any signed-in GitHub
+   user can download a run's artifact until it expires (1 day here). So text
+   the agent writes there is readable before, and whether or not, `post`
+   accepts it. The agent still has to read a token to write it; the deny rules
+   and their known gaps (above) are what stand in the way, and the
+   subscription token is still in the agent's environment. Nothing in the two
+   files in scope can check bodies before the upload without importing engine
+   internals from the release clone. Options for the owner: accept; or have
+   T-111/the engine give `pass` a check-only command to run before the upload;
+   or pass the bodies between jobs some other way. Not decided here.
+2. **A step the plan didn't name, "Only plain files".** The upload action
+   stores a link's target under the link's name (findings below), so a link in
+   the directory would put another file (`.git/config`, which holds `pass`'s
+   token) in the artifact. The agent has no allowed command that makes a link;
+   the step is there because the deny list is known to be incomplete.
+3. **All three manifest keys are required**, `comments` may be empty. The
+   task's format lists three keys and "no other keys"; it doesn't say whether
+   one may be absent. T-111's skill must always write a digest.
+4. **A failed post doesn't stop the rest.** Each command is tried; the job
+   fails if any exited non-zero. Reason: one body the engine's check refuses
+   shouldn't hide the day's digest, and keyed comments replace themselves on a
+   rerun. Validation is different: one failure there posts nothing.
+5. **`--key=<key>` and `--date=<date>`, not two arguments.** The key pattern
+   allows a leading hyphen, which argparse would read as an option.
+6. **`YANF_RELEASE_TAG` is now written twice** (once per job; job `env` can't
+   be shared without a workflow-level `env`, which the test refuses). The test
+   requires the two to be equal.
+7. **`post` continues to trust `yanf tracker sync`'s input**, which is the
+   checkout of `main`, not anything the agent wrote.
+
+### The artifact actions at their pinned commits
+
+`actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9` (v7.0.2) and
+`actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333` (v8.0.2);
+both tags point straight at those commits. Both lock `@actions/artifact`
+6.3.1 and `unzip-stream` 0.3.4 (`package-lock.json` in each). The library's
+source was read in `actions/toolkit` at `3e145bf7` (its
+`packages/artifact/package.json:3` says 6.3.1) and matched against each
+action's bundle.
+
+**Upload: symbolic links.**
+- Observed: the search follows links: `followSymbolicLinks: true`,
+  `omitBrokenSymbolicLinks: true` (`src/shared/search.ts:14-21`), and
+  directories are dropped with `fs.stat`, which follows links (`:104-106`). A
+  link to a directory is walked into; a link to a file is listed as a file.
+- Observed: the library checks the path with `lstat`
+  (`packages/artifact/src/internal/upload/upload-zip-specification.ts:84`) and
+  then, for a link, resolves it and adds the **target's contents under the
+  link's name**: `if (file.stats.isSymbolicLink()) sourcePath = await
+  realpath(file.sourcePath)` then `zip.file(sourcePath, {name:
+  file.destinationPath})` (`packages/artifact/src/internal/upload/zip.ts:31-40`;
+  in the bundle, `dist/upload/index.js:124112`).
+- Inferred: the artifact never holds a link entry; it holds a regular file
+  with whatever the link pointed at. Hence the "Only plain files" step.
+
+**Upload: paths outside the directory.**
+- Observed: only paths the glob finds under the one search path are uploaded,
+  and the root is that path (`src/shared/search.ts:154-157`). The library
+  refuses a file whose path, as written, doesn't start with the root
+  (`upload-zip-specification.ts:90-96`). That check is on the path's text, not
+  the link's target, so a link is the one way a file outside gets in.
+- Observed: hidden files are left out unless `include-hidden-files` is set
+  (`action.yml:43-47`, `search.ts:19`); the test refuses that input. A body
+  whose name starts with a dot is therefore not uploaded and `post` refuses
+  the manifest for a missing file.
+- Observed: `retention-days` goes to the library as given
+  (`src/upload/upload-artifact.ts:72-75`); no files with `if-no-files-found:
+  error` fails the step (`:40-45`).
+
+**Download: which artifact.** By `name`, from the current run: another run or
+repository is used only when `github-token` is given
+(`src/download-artifact.ts:65-80`, `:85-101`; `action.yml:23-37`). The test
+refuses any input but `name` and `path`. A digest that doesn't match the
+recorded one fails the step (`:233-242`, default `error`, `action.yml:43-47`).
+
+**Download: symbolic links.**
+- Observed: extraction is `unzip.Extract({path: directory})`
+  (`packages/artifact/src/internal/download/download-artifact.ts:159-164`).
+  unzip-stream gives an entry only two types, `Directory` or `File`
+  (`dist/index.js:67962-67966`); it works out `isSymlink` (`:67892-67904`) but
+  `Extract` doesn't read it and writes every non-directory entry with
+  `fs.createWriteStream` (`:67462-67480`). It never creates a link: a link
+  entry would become a regular file holding the target's path as text.
+- Observed: `createWriteStream` follows a link that is already at the
+  destination. The destination is created if missing and used as it is if not
+  (`download-artifact.ts:303-316`). `post` runs on a fresh runner and the test
+  requires that no step before the download names `/tmp/yanf-pm-pass`.
+
+**Download: paths outside the directory.**
+- Observed: every `..` component in an entry's path is replaced with `.`
+  before use (`dist/index.js:67964`), and the destination is
+  `path.join(opts.path, entry.path)` (`:67464`), which keeps an absolute entry
+  path under the directory.
+- Inferred: an archive can't write outside `/tmp/yanf-pm-pass`. It can create
+  subdirectories there; the validator takes only names with no slash and
+  `lstat`s each one, so a file in a subdirectory, a directory or a link is
+  refused whatever the archive held.
+
+### Unknown (added by the split)
+
+7. Whether `yanf tracker preflight --json` reports `ok` true with
+   `issues: read`. The canary shows it.
+8. Whether `shell: python` finds Python 3.13 from setup-python on the runner
+   (GitHub documents `python {0}`; not run here).
+9. Whether item 1 above holds as stated for this repository's settings.
+
+### Evidence
+
+`actionlint` 1.7.12 on `b8f345c`, run directly on the file. It reports
+nothing; with `-verbose`:
+
+```
+$ actionlint -verbose .github/workflows/pm-pass.yml
+verbose: Linting .github/workflows/pm-pass.yml
+verbose: Using project at /Users/gmcnaught/projects/YANF/.yanf/worktrees/T-107
+verbose: Found 0 parse errors in 0 ms for .github/workflows/pm-pass.yml
+verbose: Rule "pyflakes" was disabled: exec: "pyflakes": executable file not found in $PATH
+verbose: Found total 0 errors in 85 ms for .github/workflows/pm-pass.yml
+exit 0
+```
+
+pyflakes isn't installed here, so actionlint didn't lint the two Python
+steps; the tests compile and run both.
+
+`tests/test_pm_workflow.py`: 86 tests pass (0.8 s). Before the workflow
+changed, the new tests failed against `f3d7d2c`'s file (39 failures, 39
+errors). Both Python steps are run from the parsed workflow against scratch
+directories; the stand-in for `subprocess.run` records calls, so the tests
+start no process. Refused, each with nothing posted: an unknown key (top
+level and in a comment), a missing key, a key twice, `../`, a slash, an
+absolute path, a wrong extension, a long name, a link (outside and inside the
+directory), a directory, a bad ref, a bad key, 101 comments, a missing file,
+a body over 64 KiB, a bad date, wrong types, a manifest that isn't JSON or is
+a link, a directory that is a link. Failing-copy checks added: `issues:
+write` on `pass`, an `anthropics/` step in `post`, a posting command in
+`pass`'s allowlist, a job without its own permissions, top-level permissions,
+`post` without `needs` or with another `if:`, `post` given the environment, a
+shell step that posts, `shell=True` or an expression in the posting step, a
+wider upload path, longer retention, hidden files, the plain-file step
+removed, a download from another run, a tag on either artifact action.
+
+`yanf check --task T-107` on `b8f345c`: PASS in 105.18 s (validate,
+components, test 103.24 s, hygiene). No subprocess allowance entry was added.
+
+### Hook denials during the work
+
+YANF's hook refused two Bash heredocs whose text named a git config file (the
+workflow's own comments and the test fixtures do). Rewritten as script files
+in the session scratchpad; no git config file was written.

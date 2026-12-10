@@ -143,3 +143,65 @@
 - Open: duplicate grader names within one run's results (`arms.with[].graders`)
   are not refused; `pass_rate` counts the run as passed if any of them passed.
 - Verified: `yanf check --task T-130` PASS (89s) at `6d282f5`, clean tree.
+
+## 2026-12-09 (after the third verify FAIL at 6d282f5)
+- Did: the six findings, test-first, in commit `ea7bc83`. Each new test failed
+  before the fix, except the NaN one (it pins existing behaviour). The script
+  is 254 lines (limit 260); 32 tests.
+  1. Lone surrogate: `check()` (called from `load()`) refuses a string field of
+     `SHAPE` that holds one, exit 1 in both modes, e.g. ``a.json:
+     `cases[0].arms.with[0].error` has a lone surrogate (half a character),
+     which can't be printed``. Rows: case name, run error, claudeVersion, case
+     grader name, run grader name, partialReason, suite.judgeModel, each with
+     `\ud800` and `\udfff`. `cases[].name` and the run's `error` are now in
+     `SHAPE`.
+  2. Duplicate grader names in one run's results: exit 1, "case … run N:
+     grader … appears more than once".
+  3. A grader with no name (missing or null): exit 1, ``…`cases[0].graders[5].name`
+     is missing or null``, raised in `check()`.
+  4. `partial` is in `SHAPE` as a bool: `"false"`, `1`, `0`, `[]` are refused
+     ("is not true or false"). `null` reads as absent.
+  5. `--help --json` (and `-h`) prints `{"ok": true, "data": {"help": "<usage
+     text>"}, "errors": [], "next": []}`, exit 0.
+  6. Closed: the earlier open item about an identical `NaN` in `config`. It
+     does not read as "differs": `json.loads` returns one shared NaN object, so
+     the two configs compare equal by identity (exit 0). A test pins this, and
+     that NaN on one side only is still "`config.<key>` differs".
+- Decided: the name is required on per-run grader results too, not only on
+  case graders (they share one `SHAPE` entry; an unnamed result can't be
+  counted for any grader).
+- Decided: `aborted` and `skippedPaidGraders` are bools in `SHAPE`, like
+  `partial`. Observed: `skippedPaidGraders: false` in the T-128 sample.
+  Inferred, not observed: `aborted` is a bool (the sample has no such key). If
+  a real file records it as a string, the script refuses it naming the field.
+- Decided: a run `error` may be any type. A string is printed (and checked for
+  lone surrogates); any other type is marked `error` with no detail text.
+  Before, it was printed with `str()`.
+- Decided: a lone surrogate in a field the script never prints (a grader
+  `explanation`, a `config` value, an unknown field) is ignored. A truncated
+  explanation is the likeliest place for one, and it is never read.
+- Did (found by probing, not in the verify): a label with bytes that aren't
+  UTF-8 is exit 2 naming `--label-a`/`--label-b`; a stdout whose encoding
+  can't hold the report (e.g. `PYTHONIOENCODING=ascii` and an accented case
+  name) is exit 2, "stdout (ascii) can't print the report; use --json", with
+  nothing written, where it was a traceback. Files are read as UTF-8
+  explicitly.
+- Probed: 2223 hostile `b` files, each against the sample and against itself,
+  with and without `--json`, run as real processes (8892 runs): at every path
+  of the sample (first and last list item) the values `"@@"`, 5, 5.5, true,
+  false, [], [1], {}, {"x": 1}, "", null, and the key deleted; NaN, Infinity,
+  -Infinity, 1e999, ±1e200, 400- and 5000-digit ints; `\ud800`, `x\udfff`,
+  `\udc00\ud800`; 990-deep lists and objects. Whole-file: empty, whitespace,
+  BOM, UTF-16, bad UTF-8, overlong UTF-8, raw surrogate bytes, NUL bytes,
+  truncated, 100k-deep list and object, scalar top levels, two documents,
+  duplicate keys, trailing comma, a surrogate in an unknown key, a `config`
+  key, a `config` value and a grader `type`. Result: 0 tracebacks; every run
+  exits 0 (5186) or 1 (3706); every exit 1 has a reason on stderr or a strict
+  JSON `errors` entry. 13 argument probes in both modes (bad-bytes label,
+  empty label, missing file, `/dev/null`, a directory, `--help`, `-h`, no
+  arguments, `--json=1`, `--jso`, an extra file, a repeated label, ASCII
+  stdout): exit 0 or 2, no traceback after the stdout fix above.
+- Open (unchanged): model and judge model field names are guessed; `scored:
+  false` is unobserved; a partial side missing a case is refused as a
+  different suite.
+- Verified: `yanf check --task T-130` PASS (102s) at `ea7bc83`, clean tree.
