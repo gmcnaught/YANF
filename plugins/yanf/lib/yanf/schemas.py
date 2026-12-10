@@ -8,9 +8,11 @@ empty always passes; a set value must match its type. Types:
 
     url     an http:// or https:// URL string with a host
     sha     a full git commit sha: 40 (SHA-1) or 64 (SHA-256) lowercase hex digits
+    intake  an intake item's id: I- and three or more digits, like I-001
 
 The task schema declares `pr`, the task's pull request URL, which
-`yanf forge open` writes. The verify schema declares `commit`, the sha of the
+`yanf forge open` writes, and `intake`, the intake item a maintenance task
+fixes, which `yanf new task --intake` writes. The verify schema declares `commit`, the sha of the
 branch tip a review was recorded against, which `yanf review record` writes
 (null outside a git project). Reports from before it have none and stay valid.
 The verify schema's optional list `steps` names the review steps a PASS declares done.
@@ -96,7 +98,7 @@ SCHEMAS = {
         },
         "lists": ["depends_on", "conflicts_with", "scope"],
         # Optional typed fields (see the module docstring).
-        "fields": {"pr": "url"},
+        "fields": {"pr": "url", "intake": "intake"},
         "transitions": {
             "open": ["in-progress", "blocked", "discarded"],
             "in-progress": ["in-verify", "blocked", "open", "discarded"],

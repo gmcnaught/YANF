@@ -63,7 +63,7 @@ Transitions are checked against the contract:
 | `yanf new intake "<title>" [--type idea\|bug] [--source S]` | New intake item |
 | `yanf new prd <name> [--title T] [--intake I-001]` | New PRD (draft) from the template |
 | `yanf new epic <name> [--prd P]` | New epic; refused unless the PRD is approved |
-| `yanf new task <epic> "<title>" [--depends ..] [--conflicts ..] [--scope ..] [--impact L --likelihood L] [--serial]` | New task; risk tier computed from the matrix |
+| `yanf new task <epic> "<title>" [--depends ..] [--conflicts ..] [--scope ..] [--impact L --likelihood L] [--serial] [--intake I-001]` | New task; risk tier computed from the matrix. `--intake` links a task in the maintenance epic to the bug it fixes and promotes the item ([below](#maintenance-tasks-yanf-new-task---intake)) |
 | `yanf show <ref>` | Print an artifact (`--json`: meta and sections) |
 | `yanf validate [ref...]` | Check artifacts against their contracts; detect dependency cycles |
 | `yanf status` | Counts, epic progress, blocked tasks, inbox size |
@@ -1286,6 +1286,56 @@ paths = ["src/auth/**", "migrations/**"]
 min   = "high"
 why   = "security and data"
 ```
+
+## Maintenance tasks (`yanf new task --intake`)
+
+With a `[maintenance]` table in `yanf.toml`, a task in the maintenance epic
+fixes one approved bug, and `--intake` names it:
+
+```sh
+yanf new task maintenance "Fix the crash on empty input" --intake I-001 \
+  --scope "src/parse/**" --impact low --likelihood low --risk-why "one function"
+```
+
+The command creates the task with `intake: I-001` in its frontmatter, then
+moves the item from `triaged` to `promoted` through the normal transition
+(logged as an `advance`). `data` gains `"intake": "I-001"`. Without `--intake`,
+a task in any other epic is created as before.
+
+It refuses in this order, before anything is written; the item is unchanged:
+
+| Code | Exit | When |
+|---|---|---|
+| `no-maintenance` | 1 | `--intake`, and `yanf.toml` has no `[maintenance]` table |
+| `not-maintenance` | 1 | `--intake`, and another epic than the maintenance epic |
+| `needs-intake` | 1 | the maintenance epic, and no `--intake` |
+| `usage` | 1 | `--scope`, `--impact` or `--likelihood` missing or empty: a maintenance task is created scoped and rated |
+| `not-found` | 2 | no such intake item |
+| `exists` | 1 | a task that isn't `discarded` already names the item. Only this checkout's tasks are seen |
+| `gated` | 1 | the item isn't `kind: bug`, or isn't `triaged` |
+| `invalid` | 1 | the item doesn't meet its own contract, so it couldn't be promoted |
+
+An `--intake` value holding a line break exits 2 `bad-value`, as the other
+values do.
+
+`yanf validate` reports, as errors and only with a `[maintenance]` table: a
+task in the maintenance epic without `intake` (`needs-intake`), an `intake`
+naming an item that doesn't exist (`dangling-ref`), and two tasks that aren't
+`discarded` naming the same item (`intake-shared`). An `intake` that isn't an
+`I-NNN` id is `bad-value` everywhere. A `done` or `discarded` task gets neither
+`needs-intake` nor `dangling-ref`, so a maintenance task made without the field
+can be discarded with `yanf advance T-NNN discarded`; at any other status it
+can't move until `intake` names an item.
+
+The pull request body of a task with `intake` (`yanf packet`, `yanf forge
+open`) names the item. When the item's `source` is an issue URL of the
+`origin` repository (`https://<host>/<owner>/<repo>/issues/<N>`), the line is
+`Fixes #<N>`, so GitHub closes the issue on merge; otherwise it is
+``Intake: I-001 (`<source>`)``, with the source as a code span so that its
+text (`Fixes #3`, say) closes nothing. That covers this line only: a
+`Fixes #N` in the task's Description or Review guide is copied into the body
+as written. The plan-approval packet of a held maintenance task includes the
+item's title, source and Description.
 
 ## Chat approvals
 

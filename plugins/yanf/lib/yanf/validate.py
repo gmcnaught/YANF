@@ -173,9 +173,18 @@ def _is_sha(v):
     return isinstance(v, str) and _SHA.fullmatch(v) is not None
 
 
+_INTAKE_ID = re.compile(r"I-[0-9]{3,}")
+
+
+def _is_intake_id(v):
+    """An intake item's id as the commands write it: I- and three or more digits."""
+    return isinstance(v, str) and _INTAKE_ID.fullmatch(v) is not None
+
+
 # Checks and descriptions for the types a schema's "fields" map may use.
-_FIELD_TYPES = {"url": _is_url, "sha": _is_sha}
-_FIELD_DESC = {"url": "an http:// or https:// URL", "sha": "a full commit sha (40 or 64 lowercase hex digits)"}
+_FIELD_TYPES = {"url": _is_url, "sha": _is_sha, "intake": _is_intake_id}
+_FIELD_DESC = {"url": "an http:// or https:// URL", "sha": "a full commit sha (40 or 64 lowercase hex digits)",
+               "intake": "an intake item's id, like I-001"}
 
 
 def _references(art, repo):
@@ -195,6 +204,47 @@ def _references(art, repo):
                     out.append(issue(ref, "dangling-ref", f"'{f}' refers to {dep!r}, which doesn't exist"))
     if art.type == "verify" and m.get("task") and repo.find(m["task"]) is None:
         out.append(issue(ref, "dangling-ref", f"task {m['task']!r} doesn't exist"))
+    if art.type == "task":
+        out += _intake(art, repo)
+    return out
+
+
+def _intake(art, repo):
+    """A maintenance task's link to the intake item it fixes (T-115). Only with a `[maintenance]` table.
+
+    Errors: a task in the maintenance epic without `intake` (`needs-intake`); an `intake` naming
+    an item that doesn't exist (`dangling-ref`); two tasks that aren't `discarded` naming the
+    same item (`intake-shared`). A value that isn't an intake id is the schema's `bad-value`
+    and gets nothing more here.
+
+    A `done` or `discarded` task gets neither `needs-intake` nor `dangling-ref`: nothing more is
+    built from it, and `lifecycle.advance` validates a task at the status it is moving to, so
+    a task made without the field (before `--intake`, or by hand) can still be discarded.
+    """
+    maintenance = repo.config.maintenance
+    if maintenance is None:
+        return []
+    m, ref = art.meta, art.ref
+    item = m.get("intake")
+    closed = art.status in ("done", "discarded")
+    if item in (None, "", []):
+        if m.get("epic") == maintenance["epic"] and not closed:
+            return [issue(ref, "needs-intake", f"a task in the maintenance epic ({maintenance['epic']}) names the "
+                                               "intake item it fixes in 'intake'; create it with "
+                                               "`yanf new task … --intake I-NNN`")]
+        return []
+    if not _is_intake_id(item):
+        return []
+    out = []
+    found = repo.find(item)
+    if (found is None or found.type != "intake") and not closed:
+        out.append(issue(ref, "dangling-ref", f"'intake' refers to {item!r}, which doesn't exist"))
+    if art.status != "discarded":
+        others = [t.ref for t in repo.all("task")
+                  if t.ref != ref and t.status != "discarded" and t.meta.get("intake") == item]
+        if others:
+            out.append(issue(ref, "intake-shared", f"'intake' names {item}, which {', '.join(others)} also "
+                                                   "names; one task fixes an intake item"))
     return out
 
 
