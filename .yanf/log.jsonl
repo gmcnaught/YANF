@@ -1538,3 +1538,4 @@
 {"ts": "2026-12-10T02:58:34Z", "actor": "Grant McNaught", "event": "review", "ref": "T-115", "result": "PASS"}
 {"ts": "2026-12-10T02:59:13Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-115", "pr": "https://github.com/gmcnaught/YANF/pull/210", "created": true}
 {"ts": "2026-12-10T02:59:14Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-115", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-10T03:02:45Z", "actor": "Grant McNaught", "event": "new", "ref": "I-058", "type": "intake"}
