@@ -1322,14 +1322,20 @@ values do.
 task in the maintenance epic without `intake` (`needs-intake`), an `intake`
 naming an item that doesn't exist (`dangling-ref`), and two tasks that aren't
 `discarded` naming the same item (`intake-shared`). An `intake` that isn't an
-`I-NNN` id is `bad-value` everywhere.
+`I-NNN` id is `bad-value` everywhere. A `done` or `discarded` task gets neither
+`needs-intake` nor `dangling-ref`, so a maintenance task made without the field
+can be discarded with `yanf advance T-NNN discarded`; at any other status it
+can't move until `intake` names an item.
 
 The pull request body of a task with `intake` (`yanf packet`, `yanf forge
 open`) names the item. When the item's `source` is an issue URL of the
 `origin` repository (`https://<host>/<owner>/<repo>/issues/<N>`), the line is
 `Fixes #<N>`, so GitHub closes the issue on merge; otherwise it is
-`Intake: I-001 (<source>)`. The plan-approval packet of a held maintenance
-task includes the item's title, source and Description.
+``Intake: I-001 (`<source>`)``, with the source as a code span so that its
+text (`Fixes #3`, say) closes nothing. That covers this line only: a
+`Fixes #N` in the task's Description or Review guide is copied into the body
+as written. The plan-approval packet of a held maintenance task includes the
+item's title, source and Description.
 
 ## Chat approvals
 

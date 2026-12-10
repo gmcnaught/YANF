@@ -100,8 +100,24 @@ def _plan_decision(repo, task):
 
 # An issue's page on a code host. `[0-9]`, not `\d`, which takes any script's digits.
 _ISSUE = re.compile(r"https://(?P<host>[^/\s]+)/(?P<owner>[^/\s]+)/(?P<name>[^/\s]+)/issues/(?P<number>[0-9]+)")
-# The words a code host reads as "merging this closes the issue that follows".
-_CLOSING_WORD = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b", re.I)
+
+
+def _code_span(text):
+    """`text` as one Markdown code span, which a code host shows as written and reads no closing
+    word or reference from.
+
+    Runs of whitespace become one space, since a blank line would end the span. The fence is one
+    backtick longer than the longest run of backticks in the text, and a text holding a backtick
+    is padded with a space on each side (CommonMark strips one), so no text can end the span.
+    """
+    text = " ".join(text.split())
+    longest = run = 0
+    for ch in text:
+        run = run + 1 if ch == "`" else 0
+        longest = max(longest, run)
+    fence = "`" * (longest + 1)
+    pad = " " if longest else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
 
 
 def _intake_item(repo, task):
@@ -147,9 +163,11 @@ def intake_line(repo, task):
     """The pull request body's line for a task with `intake`, or None without one.
 
     `Fixes #<N>` when the item's `source` is an issue of the `origin` repository, so the host
-    closes the issue on merge. Otherwise `Intake: I-NNN (<source>)`. A source holding a closing
-    word (`fixes`, `closes`, `resolves`) is shown as code, which a host doesn't read as one: only
-    this function decides what a merge closes.
+    closes the issue on merge. Otherwise ``Intake: I-NNN (`<source>`)``: the source is a code
+    span (`_code_span`), so its text can't put a closing word (`Fixes #3`) or a reference in the
+    body. That covers this line only. The rest of the body is the task's own text (`pr_body`
+    copies its Description and Review guide), and a `Fixes #N` written there closes that issue
+    too.
     """
     ref, item = _intake_item(repo, task)
     if ref is None:
@@ -163,9 +181,7 @@ def intake_line(repo, task):
     number = _origin_issue(repo, source)
     if number is not None:
         return f"Fixes #{number}"
-    if _CLOSING_WORD.search(source):
-        source = "`" + source.replace("`", "") + "`"
-    return f"Intake: {ref} ({source})"
+    return f"Intake: {ref} ({_code_span(source)})"
 
 
 def _bug(repo, task):

@@ -13,8 +13,10 @@ from test_e2e_fixture import HAVE_TOOLS, FixtureTest
 from yanf import packet
 from yanf.artifacts import Repo
 from yanf.config import Config
+from yanf.schemas import SCHEMAS
 
 MAINTENANCE = "\n[maintenance]\n"
+TASK_STATUSES = SCHEMAS["task"]["enums"]["status"]
 ISSUE = "https://github.com/o/r/issues/7"
 RATED = ("--scope", "tests/**", "--impact", "low", "--likelihood", "low", "--risk-why", "w")
 
@@ -268,6 +270,27 @@ class ValidateTest(MaintenanceProject):
         self.edit(ref, intake=None)
         self.fails("advance", ref, "in-progress", error="invalid")
 
+    def test_a_task_without_intake_can_be_discarded(self):
+        # Made before `--intake` existed, or by hand: the way out is to discard it.
+        for intake in (None, "I-999"):
+            with self.subTest(intake=intake):
+                ref = self.fix(self.bug())
+                self.edit(ref, intake=intake)
+                self.assertEqual(len(self.codes(ref)), 1)
+                self.ok("advance", ref, "discarded")
+                self.assertEqual(self.repo().get(ref).status, "discarded")
+                self.assertEqual(self.codes(), [])
+
+    def test_done_and_discarded_tasks_are_not_asked_for_an_item(self):
+        ref = self.fix(self.bug())
+        clean = {status: self.edit(ref, status=status) or self.codes(ref) for status in TASK_STATUSES}
+        for intake, code in ((None, "needs-intake"), ("I-999", "dangling-ref")):
+            for status in TASK_STATUSES:
+                with self.subTest(intake=intake, status=status):
+                    self.edit(ref, intake=intake, status=status)
+                    added = [] if status in ("done", "discarded") else [(ref, code)]
+                    self.assertEqual(self.codes(ref), sorted(clean[status] + added))
+
 
 class PlanPacketTest(MaintenanceProject):
     def test_a_held_task_shows_the_bug(self):
@@ -336,19 +359,19 @@ class PullRequestLineTest(MaintenanceProject):
                        "https://github.com/o/r/issues/٧"):
             with self.subTest(source=source):
                 found, body = self.lines(source)
-                self.assertEqual(found, [f"Intake: {self.item} ({source})"])
+                self.assertEqual(found, [f"Intake: {self.item} (`{source}`)"])
                 self.assertNotIn("Fixes", "\n".join(body))
 
     def test_no_origin_or_one_that_does_not_parse(self):
         for url in (None, "/srv/git/r.git", "https://example.com/r.git"):
             with self.subTest(origin=url):
                 self.origin(url)
-                self.assertEqual(self.lines()[0], [f"Intake: {self.item} ({ISSUE})"])
+                self.assertEqual(self.lines()[0], [f"Intake: {self.item} (`{ISSUE}`)"])
 
     def test_outside_a_git_repository(self):
         import shutil
         shutil.rmtree(self.tmp / ".git")
-        self.assertEqual(self.lines()[0], [f"Intake: {self.item} ({ISSUE})"])
+        self.assertEqual(self.lines()[0], [f"Intake: {self.item} (`{ISSUE}`)"])
 
     def test_no_source_or_no_item(self):
         self.origin("https://github.com/o/r.git")
@@ -357,12 +380,29 @@ class PullRequestLineTest(MaintenanceProject):
         self.edit(self.ref, intake="I-999")
         self.assertEqual(self.lines()[0], ["Intake: I-999 (no such intake item)"])
 
-    def test_a_source_with_a_closing_keyword_closes_nothing(self):
+    def test_a_source_is_a_code_span_so_its_text_closes_nothing(self):
+        # No list of closing words: every source that isn't an issue of origin is shown as code.
         self.origin("https://github.com/o/r.git")
-        for source in ("Fixes #99", "closes https://github.com/o/r/issues/99", "found while it RESOLVED #3 `x`"):
+        for source in ("Fixes #99", "closes https://github.com/o/r/issues/99", "_fixes_ #3", "prefixes#3",
+                       "résolves #3", "o/r#3", "GH-3"):
             with self.subTest(source=source):
-                found = self.lines(source)[0]
-                self.assertEqual(found, [f"Intake: {self.item} (`{source.replace('`', '')}`)"])
+                self.assertEqual(self.lines(source)[0], [f"Intake: {self.item} (`{source}`)"])
+
+    def test_backticks_in_a_source_do_not_end_the_code_span(self):
+        self.origin("https://github.com/o/r.git")
+        for source, shown in (("found while it RESOLVED #3 `x`", "`` found while it RESOLVED #3 `x` ``"),
+                              ("` fixes #3", "`` ` fixes #3 ``"),
+                              ("a `` b ` fixes #3", "``` a `` b ` fixes #3 ```"),
+                              ("```", "```` ``` ````")):
+            with self.subTest(source=source):
+                self.assertEqual(self.lines(source)[0], [f"Intake: {self.item} ({shown})"])
+
+    def test_line_breaks_in_a_source_do_not_end_the_code_span(self):
+        # `frontmatter.dump` refuses a line break, so a file written by yanf holds none; a blank
+        # line from anywhere else would end the span, so the span is built without one.
+        for source in ("seen in\n\nFixes #3", "seen in\r\nFixes #3", "seen in \t Fixes #3", "seen in Fixes #3"):
+            with self.subTest(source=source):
+                self.assertEqual(packet._code_span(source), "`seen in Fixes #3`")
 
     def test_a_task_without_intake_has_no_line_and_runs_no_git(self):
         from unittest import mock
@@ -416,12 +456,12 @@ class ForgeOpenTest(FixtureTest):
 
     def test_a_source_that_is_not_an_issue_is_named(self):
         item, body = self.opened_body("T-029 mutation check")
-        self.assertIn(f"Intake: {item} (T-029 mutation check)", body.splitlines())
+        self.assertIn(f"Intake: {item} (`T-029 mutation check`)", body.splitlines())
         self.assertNotIn("Fixes", body)
 
     def test_an_issue_of_another_repository_fixes_nothing(self):
         item, body = self.opened_body("https://github.invalid/example/other/issues/7")
-        self.assertIn(f"Intake: {item} (https://github.invalid/example/other/issues/7)", body.splitlines())
+        self.assertIn(f"Intake: {item} (`https://github.invalid/example/other/issues/7`)", body.splitlines())
         self.assertNotIn("Fixes", body)
 
 

@@ -216,14 +216,19 @@ def _intake(art, repo):
     an item that doesn't exist (`dangling-ref`); two tasks that aren't `discarded` naming the
     same item (`intake-shared`). A value that isn't an intake id is the schema's `bad-value`
     and gets nothing more here.
+
+    A `done` or `discarded` task gets neither `needs-intake` nor `dangling-ref`: nothing more is
+    built from it, and `lifecycle.advance` validates a task at the status it is moving to, so
+    a task made without the field (before `--intake`, or by hand) can still be discarded.
     """
     maintenance = repo.config.maintenance
     if maintenance is None:
         return []
     m, ref = art.meta, art.ref
     item = m.get("intake")
+    closed = art.status in ("done", "discarded")
     if item in (None, "", []):
-        if m.get("epic") == maintenance["epic"]:
+        if m.get("epic") == maintenance["epic"] and not closed:
             return [issue(ref, "needs-intake", f"a task in the maintenance epic ({maintenance['epic']}) names the "
                                                "intake item it fixes in 'intake'; create it with "
                                                "`yanf new task … --intake I-NNN`")]
@@ -232,7 +237,7 @@ def _intake(art, repo):
         return []
     out = []
     found = repo.find(item)
-    if found is None or found.type != "intake":
+    if (found is None or found.type != "intake") and not closed:
         out.append(issue(ref, "dangling-ref", f"'intake' refers to {item!r}, which doesn't exist"))
     if art.status != "discarded":
         others = [t.ref for t in repo.all("task")
