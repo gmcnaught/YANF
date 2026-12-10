@@ -17,7 +17,7 @@ from . import risk as risk_mod
 from .deps import blockers, conflicting_active
 from .errors import YanfFail
 from .schemas import GATED, SCHEMAS, TASK_CLOSED
-from .util import now_iso
+from .util import glob_match, now_iso
 from .validate import validate_artifact
 
 # --------------------------------------------------------------------------
@@ -93,19 +93,14 @@ def _preconditions(repo, art, frm, to, why, allow_unchecked=False):
         return
     if to == "blocked" and not why:
         raise YanfFail("say why the task is blocked: --why \"...\"", code="needs-reason", ref=art.ref)
-    if to == "in-progress" and frm == "open":
+    # The build hold. Not applied from in-verify or in-pr: a FAIL verdict must still send a task
+    # back to in-progress; the ship hold below covers those.
+    if to == "in-progress" and frm in ("open", "blocked"):
         pending = blockers(art, repo)
         if pending:
             raise YanfFail(f"waiting on {', '.join(pending)}", code="blocked-by-deps", ref=art.ref)
-        tier = risk_mod.task_tier(repo.config, art)
-        if tier == "high" and not art.meta.get("plan_approved_by"):
-            raise YanfFail(
-                "high-risk task: a person must approve the plan first (`yanf gate approve "
-                + art.ref
-                + "`)",
-                code="gated",
-                ref=art.ref,
-            )
+        if risk_mod.awaits_approval(repo.config, art):
+            raise YanfFail(_hold_message(repo.config, art, frm), code="gated", ref=art.ref)
     if to == "in-verify" and not allow_unchecked:
         # Done means checked: the build must have passed `yanf check` since it started.
         ev = check_evidence(art)
@@ -127,13 +122,8 @@ def _preconditions(repo, art, frm, to, why, allow_unchecked=False):
                 code="risk-raised",
                 ref=art.ref,
             )
-        if risk_mod.task_tier(repo.config, art) == "high" and not art.meta.get("plan_approved_by"):
-            raise YanfFail(
-                f"{art.ref} is now high risk: a person approves it before the pull request "
-                f"(`yanf gate approve {art.ref}`)",
-                code="gated",
-                ref=art.ref,
-            )
+        if risk_mod.awaits_approval(repo.config, art):  # the ship hold
+            raise YanfFail(_hold_message(repo.config, art, frm, built=True), code="gated", ref=art.ref)
         report = repo.verify_for(art.ref)
         if report is None or report.meta.get("result") != "PASS":
             raise YanfFail(
@@ -143,6 +133,25 @@ def _preconditions(repo, art, frm, to, why, allow_unchecked=False):
             )
         if worktree.is_git_project(repo.config):
             _check_verified_commit(repo, art)
+
+
+def _hold_message(config, task, frm, built=False):
+    """The refusal for a task that awaits plan approval: why, and the approval a person gives.
+
+    `built`: it is built and waiting to be opened, not waiting to be built. From `blocked` the
+    task goes back to `open` first: approval is given in `open` (or `in-verify`) only.
+    """
+    ref = task.ref
+    approve = f"`yanf gate approve {ref}`"
+    subject = risk_mod.approval_subject(config, task)
+    note = risk_mod.unlogged_approval(config, task)
+    if built:
+        return f"{ref} is now {subject}: a person approves it before the pull request ({approve}){note}"
+    lead = "high-risk task" if subject == "high risk" else f"{ref} is {subject}"
+    if frm == "blocked":
+        return (f"{lead}: move it to open first (`yanf advance {ref} open`), then a person must approve "
+                f"the plan ({approve}){note}")
+    return f"{lead}: a person must approve the plan first ({approve}){note}"
 
 
 def verified_commit(repo, task):
@@ -383,9 +392,152 @@ def binding(config, stage):
     return b
 
 
+def steps_for(repo, task, stage):
+    """The steps `stage` runs for one task (prd/extend-role-overlays R2), in order:
+
+    1. the stage's own steps before its last role step;
+    2. for `verify` only, one step per matched impact rule with a `reviewer`, in rule order;
+    3. one step per `[[extend]]` entry for the stage that matches, in file order;
+    4. the stage's last role step, then any own steps after it.
+
+    With no role step, 2 and 3 go at the end. A slot already in the list is not added
+    again. Every step has `source`: `stage`, `impact-rule` or `extend`. Role steps have
+    `role` and `agent`; the last two sources have `why`. A rule or entry that can't be
+    used is `{"source", "status": "error", "message"}` instead of its step. Whenever it
+    is unclear whether a step applies (no branch, git failing), it is included.
+    """
+    cfg = repo.config
+    own = []
+    for st in cfg.stage(stage).get("steps") or []:
+        st = dict(st)  # a copy: the step belongs to the loaded config
+        if st.get("role"):
+            st["agent"] = cfg.resolve_role(st["role"])
+        st["source"] = "stage"
+        own.append(st)
+    taken = {st["role"] for st in own if st.get("role")}
+    added = []
+    for st in _added_steps(repo, task, stage):
+        if st.get("status") != "error":
+            if st["role"] in taken:
+                continue
+            taken.add(st["role"])
+        added.append(st)
+    role_steps = [i for i, st in enumerate(own) if st.get("role")]
+    if not role_steps:
+        return own + added
+    return own[:role_steps[-1]] + added + own[role_steps[-1]:]
+
+
+def _added_steps(repo, task, stage):
+    """The impact-rule and [[extend]] steps `steps_for` adds for the task, before duplicates are dropped."""
+    cfg = repo.config
+    rules, unreadable = _reviewer_rules(cfg) if stage == "verify" else ([], [])
+    entries = [e for e in cfg.extensions if e["after"] == stage or (e["problem"] and e["after"] is None)]
+    scope = list(task.meta.get("scope") or [])
+
+    # The diff is read only when something needs it: `yanf next` runs often.
+    files, doubt = None, False
+    if (rules and not unreadable) or any(e["when"] and not e["problem"] for e in entries):
+        try:
+            files = worktree.branch_files(cfg, task, stack_base(task, repo))
+        except YanfFail:  # git can't say what changed, so every rule and entry matches
+            doubt = True
+
+    out = [{"source": "impact-rule", "status": "error", "message": m} for m in unreadable]
+    matched = rules if doubt or unreadable else _matched_rules(cfg, rules, scope, files)
+    for r in matched:
+        slot, why = r["reviewer"], r["why"] or ", ".join(r["paths"])
+        problem = None
+        if not isinstance(slot, str):
+            problem = "must be the name of a slot in [roles]"
+        elif slot not in cfg.roles:
+            problem = f"role slot '{slot}' isn't bound in [roles]"
+        elif cfg.builds(slot):
+            problem = (f"role slot '{slot}' builds tasks, or is bound to the same agent as a slot that does; "
+                       "the author never verifies its own work")
+        if problem:
+            out.append({"source": "impact-rule", "status": "error",
+                        "message": f"impact rule ({why}) reviewer: {problem}"})
+        else:
+            out.append({"role": slot, "agent": cfg.resolve_role(slot), "source": "impact-rule", "why": why})
+
+    for e in entries:
+        if e["problem"]:
+            out.append({"source": "extend", "status": "error", "message": f"extend {e['n']}: {e['problem']}"})
+            continue
+        why = _entry_match(e["when"], scope, files, doubt)
+        if why:
+            out.append({"role": e["role"], "agent": cfg.resolve_role(e["role"]), "source": "extend", "why": why})
+    return out
+
+
+def _reviewer_rules(cfg):
+    """The impact rules that name a reviewer, in rule order, and what makes the rules unreadable.
+
+    `risk.impact_rules` and `risk.floor` raise on a rule that isn't a table, so the raw
+    rules are checked first. When any message comes back, the rules returned are every
+    table with a `reviewer`: the caller can't match them, so it includes them all.
+    """
+    risk = cfg.raw.get("risk")
+    raw = risk.get("impact_rule") if isinstance(risk, dict) else None
+    if raw is None:
+        return [], []
+    if not isinstance(raw, list):
+        return [], ["impact_rule must be an array of tables ([[risk.impact_rule]])"]
+    problems = []
+    for i, r in enumerate(raw, 1):
+        if not isinstance(r, dict):
+            problems.append(f"impact rule {i} must be a table ([[risk.impact_rule]])")
+        elif isinstance(r.get("paths"), list) and not all(isinstance(p, str) for p in r["paths"]):
+            problems.append(f"impact rule {i}: `paths` must be a list of globs")
+    if problems:
+        return [{"paths": [p for p in _as_list(r.get("paths")) if isinstance(p, str)], "why": r.get("why", ""),
+                 "reviewer": r["reviewer"]} for r in raw if isinstance(r, dict) and r.get("reviewer")], problems
+    return [r for r in risk_mod.impact_rules(cfg) if r["reviewer"]], []
+
+
+def _as_list(value):
+    return value if isinstance(value, list) else []
+
+
+def _matched_rules(cfg, rules, scope, files):
+    """Those of `rules` the task matches by its scope or by its changed files; either is enough."""
+    if not rules:
+        return []
+    hits = risk_mod.floor(cfg, scope, exact=False)[1]
+    if files is not None:
+        hits = hits + risk_mod.floor(cfg, files, exact=True)[1]
+    # floor returns copies with `matched` added; the rules themselves keep rule order.
+    hits = [{k: v for k, v in h.items() if k != "matched"} for h in hits]
+    return [r for r in rules if r in hits]
+
+
+def _entry_match(globs, scope, files, doubt):
+    """Why an [[extend]] entry applies to the task (`always`, or a glob), or None when it doesn't."""
+    if not globs:
+        return "always"
+    if doubt or (files is None and not scope):
+        return ", ".join(globs)  # nothing to test against: the step is included
+    for g in globs:
+        if files is not None:
+            if any(glob_match(g, f) for f in files):
+                return g
+        elif any(risk_mod.globs_overlap(g, s) for s in scope):
+            return g
+    return None
+
+
 def _action(config, stage, ref, why, **extra):
     a = {"stage": stage, "ref": ref, "why": why, "component": binding(config, stage)}
     a.update(extra)
+    return a
+
+
+def _task_action(repo, stage, task, why, **extra):
+    """An action on one task: where the stage has `steps`, they are the task's own list (`steps_for`)."""
+    a = _action(repo.config, stage, task.ref, why, **extra)
+    if a["component"].get("steps"):
+        a["component"]["steps"] = steps_for(repo, task, stage)
     return a
 
 
@@ -406,6 +558,7 @@ def _verified(repo, task):
 def next_actions(repo):
     """Everything a component could do now, in lifecycle order."""
     cfg = repo.config
+    maintenance = risk_mod.check_maintenance(cfg)  # up front: a bad value shows even with no task
     stages = cfg.stages
     acts = []
 
@@ -427,6 +580,10 @@ def next_actions(repo):
             if p.status != "approved":
                 continue
             epic = repo.epic_for_prd(p.meta["name"])
+            if maintenance and epic is not None and epic.meta["name"] == maintenance["epic"]:
+                # Its tasks are made one per bug (`yanf new task --intake`), never by a plan
+                # pass, so having none is its usual state: no plan action for it or its PRD.
+                continue
             if epic is None:
                 acts.append(_action(cfg, "plan", p.ref, "approved PRD has no epic"))
             elif epic.status != "archived" and not repo.tasks_for(epic.meta["name"]):
@@ -444,16 +601,15 @@ def next_actions(repo):
         if st == "open" and on("build"):
             pending = blockers(t, repo)
             busy = conflicting_active(t, repo)
-            tier = risk_mod.task_tier(cfg, t)
             if pending or busy:
                 continue
-            if tier == "high" and not t.meta.get("plan_approved_by"):
-                continue  # waiting on a person; shows in the inbox
+            if risk_mod.awaits_approval(cfg, t):
+                continue  # the build hold: waiting on a person; shows in the inbox
             if _clashes(t, offered):
                 continue  # offered next time, once the conflicting task is done
             offered.append(t)
             base = stack_base(t, repo)
-            act = _action(cfg, "build", t.ref, "ready to build", base=base)
+            act = _task_action(repo, "build", t, "ready to build", base=base)
             slot = t.meta.get("role")
             if slot and slot in cfg.builder_slots:
                 act["component"] = {**act["component"], "role": slot, "agent": cfg.resolve_role(slot)}
@@ -461,11 +617,13 @@ def next_actions(repo):
         elif st == "in-verify":
             if _verified(repo, t):
                 # A failed open waits in the inbox (`open-failed`); offering it again would only repeat it.
-                if on("ship") and open_failure(repo, t) is None:
-                    acts.append(_action(cfg, "ship", t.ref, "verified; open the pull request",
-                                        base=stack_base(t, repo)))
+                # The ship hold: a task whose rating was raised in verify waits for its approval
+                # (`approve-plan` in the inbox).
+                if on("ship") and open_failure(repo, t) is None and not risk_mod.awaits_approval(cfg, t):
+                    acts.append(_task_action(repo, "ship", t, "verified; open the pull request",
+                                             base=stack_base(t, repo)))
             elif on("verify"):
-                acts.append(_action(cfg, "verify", t.ref, "built; needs verify"))
+                acts.append(_task_action(repo, "verify", t, "built; needs verify"))
 
     return acts
 

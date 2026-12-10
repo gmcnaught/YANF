@@ -1235,9 +1235,41 @@ task branch by hand, use `git push origin refs/heads/B:refs/heads/B`.
 
 ### When a hook fails
 
-Every rule fails open: if a hook hits an internal error it allows the call and
+Every rule fails open on an internal error: the hook allows the call and
 writes the error to `.yanf/cache/hook-errors.log`, so a bug can't lock you
 out. Your own terminal is never affected.
+
+The one exception is a `yanf.toml` that exists but doesn't load
+(`bad-config`): it fails closed, because the rules can't be applied without
+it. A file doesn't load when it isn't valid TOML, isn't UTF-8 (a leading
+UTF-8 byte order mark is accepted), or has a top-level key of the wrong type:
+`lifecycle`, `roles`, `stage`, `feedback`, `risk`, `gates`, `git` and `pm`
+must be tables, `forge` a string, and `tracker` a string or a table. Keys
+inside those tables aren't checked at load.
+
+- **What you see.** PreToolUse denies every Bash, Edit, Write, MultiEdit and
+  NotebookEdit call. The denial's reason names the error and the path of the
+  `yanf.toml`. Read, Grep and Glob still work. SubagentStop gives no decision.
+- **How to repair it.** An Edit, Write or MultiEdit of the control checkout's
+  `yanf.toml` asks instead of being denied: approve it if the result is the
+  file you want. A task worktree's copy of `yanf.toml` is denied like any
+  other file, and so is a Bash command that would rewrite `yanf.toml`. Or fix
+  the file in your own editor. Any `yanf` command in a terminal prints the
+  error and exits 2 with code `bad-config`.
+- **An unattended run stops on the denials**: nobody is there to answer the
+  ask, so the file stays broken until a person repairs it.
+- **A missing `yanf.toml` still means no enforcement.** A directory with no
+  `yanf.toml` in it or in any parent folder is not a YANF project, and the
+  hook gives no decision there.
+- **A broken `yanf.toml` in a parent folder** (for example `~/yanf.toml`)
+  blocks agents in every project below it that has no `yanf.toml` of its own,
+  YANF project or not. The denial's reason names that file's path.
+- **If a valid `yanf.toml` is rejected** (a bug in the load checks, so `yanf`
+  commands exit 2 too and there is nothing in the file to fix): run
+  `claude plugin disable yanf@yanf`, or reinstall the previous release, then
+  restart the Claude Code session. Disable the plugin at the scope where it
+  is enabled: user scope, or project scope if the project's own
+  `.claude/settings.json` enables it.
 
 ## Risk rules
 

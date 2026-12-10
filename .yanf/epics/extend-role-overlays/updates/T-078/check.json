@@ -1,0 +1,42 @@
+{
+  "suite": "default",
+  "ran_at": "2026-12-09T18:58:14Z",
+  "ok": true,
+  "total_seconds": 85.07,
+  "budget_seconds": 120,
+  "over_budget": false,
+  "checks": [
+    {
+      "name": "validate",
+      "command": "python3 plugins/yanf/bin/yanf validate",
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 0.35
+    },
+    {
+      "name": "components",
+      "command": "python3 plugins/yanf/bin/yanf components",
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 0.07
+    },
+    {
+      "name": "test",
+      "command": "python3 tests/parallel.py",
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 83.53
+    },
+    {
+      "name": "hygiene",
+      "command": "if command -v pre-commit >/dev/null; then pre-commit run --all-files; elif command -v uvx >/dev/null; then uvx pre-commit@4.7.0 run --all-files; else echo 'error: pre-commit is not installed. Fix: pipx install pre-commit, or uv tool install pre-commit, then run yanf check again.'; exit 1; fi",
+      "ok": true,
+      "exit_code": 0,
+      "seconds": 1.11
+    }
+  ],
+  "cwd": "/Users/gmcnaught/projects/YANF/.yanf/worktrees/T-078",
+  "head": "922535f9164a99c6b0a68d9f31f005e62e4a27703f3ce3c585d1bb397d2fccc4",
+  "branch": "yanf/extend-role-overlays/T-078",
+  "clean": true
+}

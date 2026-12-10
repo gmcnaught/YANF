@@ -142,7 +142,7 @@ roles use it rather than editing frontmatter by hand.
 | **Owns** | first-pass code review in verify; plan review (always for high-risk tasks); the review guide in each pull request; decision artifacts comparing variants |
 | **Produces** | Review records (PASS/FAIL with findings ranked by severity), review guide, decisions, fix-task drafts |
 | **Checks** | Correctness against the task's acceptance criteria; security; common bugs; edits outside the task's `scope`; whether the actual diff justifies a higher risk rating; contract tests still pass |
-| **Practice skill** | `practice-review`: review checklist, severity scale, review-guide template, project learnings that apply to review |
+| **Practice skill** | `practice-review`: review checklist, severity scale, review-guide template. The project's rules (`.claude/rules/`) are loaded by Claude Code, not by the skill; the verify skill lists a task's rules in the reviewer's brief (`yanf tune --task`, §10) |
 | **Tools** | Read, Grep, Glob; read-only Bash (`git diff`, `git log`, `yanf check`, `yanf risk assess`); `yanf review record`. **No Edit or Write**: it reports, it doesn't fix |
 | **Never** | Review work produced in its own context; fix the code it's reviewing; approve or merge |
 | **Habit it carries** | Habit 7: takes the first pass so your review can focus on design, effects on other systems and security boundaries |
@@ -166,7 +166,7 @@ produced it for review.
 | **Extends** | `general-purpose`, run with `isolation: worktree` |
 | **Owns** | build: one task, in its own worktree and branch, from requirements to a passing `yanf check` |
 | **Produces** | Commits on the task's branch; a progress log (`updates/T-NNN/progress.md`) recording what was done, decisions made and anything left open |
-| **Works by** | Reading the task, its contract tests and the learnings that apply to it, then working test-first: write the failing test, make it pass, run `yanf check`, repeat. Uses Superpowers' test-driven and subagent-driven skills when installed (§6) |
+| **Works by** | Reading the task and its contract tests, with the project rules Claude Code loads from `.claude/rules/` for the files it reads or edits (§10), then working test-first: write the failing test, make it pass, run `yanf check`, repeat. Uses Superpowers' test-driven and subagent-driven skills when installed (§6) |
 | **Practice skill** | `practice-implementation`: test-first loop, commit conventions (`T-NNN: <change>`), when to stop and ask, how to write the progress log |
 | **Tools** | Read, Grep, Glob, Edit, Write, Bash, limited by the task's `scope` (hook asks before edits outside it); `yanf check`, `yanf advance` to `in-verify` |
 | **Stops and reports, instead of guessing, when** | a requirement is ambiguous; the change needs files outside `scope`; a contract test would have to change; the same check fails three times for different reasons. It writes the blocker to the progress log and sets the task to `blocked`, which puts it in `yanf inbox` |
@@ -254,8 +254,8 @@ Code, and generating a plain agent file keeps this a normal Claude Code
 mechanism. When the base role changes in a YANF update, rebuilding picks up
 the change and keeps the project's additions.
 
-**Discovering roles you didn't know you needed.** The learn stage and the PM
-loop watch for clusters: the same kind of review finding repeatedly (e.g.
+**Discovering roles you didn't know you needed.** The PM loop watches for
+clusters: the same kind of review finding repeatedly (e.g.
 accessibility), or failures concentrated in one area. When they see one,
 they raise a **proposal** for a new role or overlay, with the evidence. You
 accept it, and `yanf role new` scaffolds it.
@@ -303,7 +303,7 @@ from cron, CI or a terminal.
 | `yanf check [--task T-NNN]` | Run the `[feedback]` commands (lint, tests, app launch, browser checks); return short failure summaries and timings |
 | `yanf inbox` | Everything waiting on a person: approvals, pull requests to review, blocked tasks, failed verifies. The one place to look. Command line only for now; `--json` is the stable interface a future web view will read |
 | `yanf readiness` | Score the repo for agent work (docs, tests, feedback-loop time, error-message quality, module boundaries) and list fixes |
-| `yanf tune` | List rules and learnings with age and how often they fire; flag candidates to remove after a model change |
+| `yanf tune [--days N] [--min-reports N] [--candidates]` | List the project's Claude Code rules (`.claude/rules/**/*.md`) with each rule's age and the verify reports and findings in its area; flag `paths-gone` and `quiet` rules as candidates to remove (§10). Writes nothing. `yanf tune --task T-NNN` lists the rules whose `paths` match a task's files, for a reviewer's brief |
 | `yanf risk assess <task> [--diff]` | Apply risk rules and signals; report the floor for impact and likelihood and the resulting tier |
 | `yanf risk set <task> impact=… likelihood=… --why "…"` | Record a rating; raising is open to anyone, **lowering is human-only** |
 | `yanf review record <ref> --verdict PASS|FAIL` | Record a review (findings, severity, review guide) as an artifact; the only way the reviewer writes |
@@ -331,8 +331,8 @@ schemas defined in the engine:
 | verify report | `.yanf/epics/<name>/updates/T-NNN/verify.md` | result PASS/FAIL, `yanf check` output, contract results, evidence links |
 | restack conflict note | `.yanf/epics/<name>/updates/T-NNN/restack.json` | `{parent, base, files, at}`: written by `yanf forge restack` when merging the new base into the task's branch conflicts, deleted when a later restack of it succeeds. While it exists, `yanf inbox` shows a `restack-conflict` item. A JSON file, like `check.json`, not frontmatter |
 | open failure note | `.yanf/epics/<name>/updates/T-NNN/open.json` | `{code, message, at, branch, commit}`: written by `yanf forge open` when it fails with `needs-person`, `host-error`, `push-rejected`, `push-failed` or `unsafe-push` (the message redacted; `commit` is the verified commit it was opening), deleted by the next `yanf forge open` of the task that succeeds. While it exists and `commit` is still the task's verified commit, `yanf inbox` shows an `open-failed` item and `yanf next` offers no ship action for the task (§7) |
-| learning | `.yanf/learnings/<slug>.md` | applies_to (stage or path glob), rule, created, last_fired, fire_count |
-| proposal | `.yanf/proposals/P-NNN.md` (or a labelled tracker comment) | kind (reprioritize/split/close/scope/learning), target refs, rationale, evidence, status (open/accepted/rejected), decided_by |
+| rule | `.claude/rules/<slug>.md` (outside `.yanf/`) | Claude Code's format, not a YANF schema: optional `paths` (the files it applies to) and the rule's text. Approved by merging the pull request that adds it, removed by one that deletes it. YANF stores nothing about it (§10) |
+| proposal | `.yanf/proposals/P-NNN.md` (or a labelled tracker comment) | kind (reprioritize/split/close/scope), target refs, rationale, evidence, status (open/accepted/rejected), decided_by |
 | report | `.yanf/reports/YYYY-MM-DD.md` (markdown-only projects) | the digest for that day |
 
 IDs are local and **never renamed** (`T-001` stays `T-001`). The tracker key
@@ -350,7 +350,7 @@ command.
 
 ```toml
 [lifecycle]
-stages = ["intake", "define", "plan", "sync", "build", "verify", "ship", "learn"]
+stages = ["intake", "define", "plan", "sync", "build", "verify", "ship"]
 
 # [roles] binds role slots to agents; see §3.1.
 
@@ -416,6 +416,10 @@ after = "verify"
 role  = "security"                    # a project-defined slot (see [roles])
 when  = "paths:src/auth/**"
 ```
+
+There is no `learn` stage, and `yanf next` never offers one: the learn skill
+(`/yanf-sdlc:learn`, §10) is run by hand in the main conversation, weekly
+next to `yanf tune`.
 
 **How the kinds of change map onto this:**
 
@@ -700,7 +704,12 @@ guarded is held above. **What got looser:** a project whose host doesn't
 protect its base branch has no check on pushes to it; `/yanf:init` tells the
 person to protect it, and `yanf readiness` reports whether CI runs a
 pre-commit config. Permission rules match command text and aren't a security
-boundary; they catch mistakes. Every hook rule fails open. Looked at and not
+boundary; they catch mistakes. Every hook rule fails open on an internal
+error, with one exception: a `yanf.toml` that exists but doesn't load
+(`bad-config`) fails closed, because an invalid `yanf.toml` would otherwise
+turn every rule off. PreToolUse then denies every Bash and edit call, except
+an Edit, Write or MultiEdit of the control checkout's `yanf.toml`, which asks
+the person. Looked at and not
 used: cc-safety-net, longline, hook-rs, claude-code-guardian,
 destructive_command_guard and claude-safety-guard (fit, maintenance or
 license); bashlex and tree-sitter-bash (no shell parser is needed once the
@@ -919,8 +928,9 @@ The agent reads the JSON and only does what needs judgment:
   suggested impact and likelihood (§8.1)
 - **Diagnosis:** why a task is stuck, from its progress log and verify report
 - **Grooming:** split a task that keeps failing verify, re-order after new
-  information, close what's no longer relevant, add a learning when the same
-  review comment keeps coming up
+  information, close what's no longer relevant. (A review comment that keeps
+  coming up becomes a rule through the learn skill's pull request, §10, not
+  through this loop)
 - **Narrative:** what moved, what's at risk, what needs a person
 
 **Step 3: Act, with authority matched to judgment**
@@ -929,7 +939,7 @@ The agent reads the JSON and only does what needs judgment:
 |---|---|---|---|
 | **A. Facts** | Epic progress, unblocked tasks, status changes people made in the tracker | Scripts (deterministic) | Tracker and local files (sync) |
 | **B. Notes that only add information** | Triage labels on intake, a `stale` flag, a comment on a stuck issue explaining why | Agent, without asking: reversible, and changes no plan, priority or scope | Tracker comment or label; YANF log |
-| **C. Proposals** | Re-prioritize, split a task, close an issue, change scope, add a learning | **Never the agent.** Written as a `proposal` artifact; a person runs `yanf proposal accept P-NNN`, and a script applies it | `yanf inbox` |
+| **C. Proposals** | Re-prioritize, split a task, close an issue, change scope | **Never the agent.** Written as a `proposal` artifact; a person runs `yanf proposal accept P-NNN`, and a script applies it | `yanf inbox` |
 | **D. Digest** | The daily summary | Agent writes it | Push notification from the scheduled session, plus a stored copy (below) |
 
 **The loop never changes plan, priority or scope by itself.** It reports
@@ -1048,13 +1058,36 @@ Replaceable only means something if you can tell the replacement is better.
   bindings of a stage side by side (`yanf.toml` profiles) and compare the
   outputs: rubric scoring by a reviewer agent plus objective checks such as
   tests passing, diff size and task count.
-- **Learnings:** review feedback becomes a `learning` artifact with
-  `applies_to`. Stages are given the learnings that apply to them, so lessons
-  stay with the project even when you swap the component.
+- **Learnings:** a learning is a Claude Code project rule,
+  `.claude/rules/<slug>.md`, with `paths:` naming the files it applies to.
+  Claude Code loads it; no stage hands it over, so lessons stay with the
+  project even when you swap the component. Adding a learning is a pull
+  request that adds a rule; removing one is a pull request that deletes it.
+  The merge is the approval, and YANF keeps no record of its own. The learn
+  skill (`/yanf-sdlc:learn`, §6) drafts that pull request: at most three
+  rules, each from a finding of the same kind in the verify reports of at
+  least two tasks, plus a deletion for every rule `yanf tune` flags. It
+  never merges.
+- **Where rules load** ([rules-loading.md](rules-loading.md), observed with
+  Claude Code 2.1.340): a rule with `paths` loads when an agent reads or
+  edits a matching file with the Read or Edit tool, in the main conversation
+  and in a subagent, and for files in a task worktree
+  (`.yanf/worktrees/T-NNN/`), where both the worktree's copy of the rules
+  and the control checkout's load. So a build agent gets its rules without
+  help. A reviewer that reads a change only through `git diff` and
+  `git show` gets none, so the verify skill puts the output of
+  `yanf tune --task T-NNN` (the rules whose `paths` match the task's files)
+  in each reviewer's brief.
 - **Pruning:** instructions are never finished, and newer models need fewer
-  of them. `yanf tune` tracks how old each rule is and how often it fires.
-  After a model change, run the fixtures with and without a rule to see
-  whether it still earns its place.
+  of them. Nothing records when a rule loaded or whether it helped, so
+  `yanf tune` reports facts from git and the verify reports and flags two
+  cases for a person to judge. `paths-gone`: the rule's `paths` match no
+  tracked file. `quiet`: the rule hasn't changed for `--days` (default 30),
+  at least `--min-reports` (default 5) verify reports since then were for
+  tasks in its area, and no finding in them names a file its `paths` match.
+  `quiet` is coarse: a rule that works and a rule nobody needs both leave
+  no finding. After a model change, run the fixtures with and without a
+  rule to see whether it still earns its place.
 
 ## 11. Packaging
 
@@ -1073,7 +1106,7 @@ plugins/
     hooks/hooks.json         # gate enforcement
   yanf-sdlc/                 # default stage skills + roles (replaceable pack)
     .claude-plugin/plugin.json   # dependencies: ["yanf"]
-    skills/{intake,write-prd,plan-epic,build,open-pr,learn}/
+    skills/{intake,write-prd,plan-epic,build,open-pr,learn}/   # learn is run by hand, not a stage
     skills/{practice-product,practice-architecture,practice-review,practice-implementation,practice-qa}/
     agents/{senior-product-manager,software-architect,principal-reviewer,implementer}.md
 templates/yanf.toml          # default lifecycle composition

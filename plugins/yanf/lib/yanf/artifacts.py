@@ -7,6 +7,7 @@ State is computed from these files; there is no separate database.
     .yanf/epics/<name>/epic.md                  ref epic/<name>
     .yanf/epics/<name>/T-001.md                 ref T-001 (ids are unique per project)
     .yanf/epics/<name>/updates/T-001/verify.md  ref verify/T-001 (latest report)
+    .yanf/proposals/P-001.md                    ref P-001 (the file's stem)
 """
 
 import re
@@ -143,6 +144,8 @@ class Repo:
                 arts.append(self._load("task", p.stem, p))
             for p in sorted(d.glob("updates/T-*/verify.md")):
                 arts.append(self._load("verify", f"verify/{p.parent.name}", p))
+        for p in sorted((s / "proposals").glob("P-*.md")):  # no directory: no proposals
+            arts.append(self._load("proposal", p.stem, p))
         self._cache = arts
         return arts
 
@@ -200,6 +203,8 @@ class Repo:
             return s / "epics" / epic / f"{id_}.md"
         if type_ == "verify":
             return s / "epics" / epic / "updates" / id_ / "verify.md"
+        if type_ == "proposal":
+            return s / "proposals" / f"{id_}.md"
         raise YanfError(f"unknown artifact type {type_!r}", code="bad-type")
 
     def create(self, type_, ref, path, meta, body):

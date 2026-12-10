@@ -2,9 +2,9 @@
 name: pm-proposals
 title: "PM loop: read the tracker back (tracker pull) and raise proposals a person accepts"
 prd: pm-proposals
-status: open
+status: in-progress
 created: 2026-12-08T19:46:32Z
-updated: 2026-12-08T19:46:32Z
+updated: 2026-12-09T18:14:19Z
 tracker_ref: "70"
 ---
 

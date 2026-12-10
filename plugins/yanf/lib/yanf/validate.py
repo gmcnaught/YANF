@@ -52,7 +52,7 @@ def validate_artifact(art, repo):
             out.append(issue(ref, "bad-date", f"'{f}' must be ISO 8601 UTC like 2026-01-31T12:00:00Z"))
 
     # Identity must match the file.
-    if art.type in ("intake", "task") and m.get("id") and m["id"] != art.ref:
+    if art.type in ("intake", "task", "proposal") and m.get("id") and m["id"] != art.ref:
         out.append(issue(ref, "id-mismatch", f"id {m['id']!r} doesn't match file name {art.ref}"))
     if art.type in ("prd", "epic"):
         name = art.ref.split("/", 1)[1]
@@ -71,6 +71,37 @@ def validate_artifact(art, repo):
     out += _quality(art, secs)
     if art.type == "task":
         out += _risk(art, repo)
+    if art.type == "proposal":
+        out += _proposal(art, secs, repo)
+    return out
+
+
+_PROPOSAL_ID = re.compile(r"P-\d{3,}")
+
+
+def _proposal(art, secs, repo):
+    """The proposal rules a schema table can't say (prd/pm-proposals R1).
+
+    The placeholder-word check isn't among them: a rationale may quote the words it reports.
+    A target that doesn't exist is a warning, never an error: a proposal read back from the
+    tracker keeps a target this checkout doesn't have, and one such file must not fail every
+    task's checks.
+    """
+    m, ref, out = art.meta, art.ref, []
+    if not _PROPOSAL_ID.fullmatch(ref):
+        out.append(issue(ref, "bad-id", f"file name {ref!r} must be P- and three or more digits, like P-001"))
+    targets = m.get("targets")
+    if targets == []:
+        out.append(issue(ref, "no-targets", "'targets' is empty; name at least one artifact"))
+    if "Rationale" in secs and not secs["Rationale"]:
+        out.append(issue(ref, "empty-section", "'## Rationale' has no content"))
+    if m.get("decided_at") and parse_iso(m["decided_at"]) is None:
+        out.append(issue(ref, "bad-date", "'decided_at' must be ISO 8601 UTC like 2026-01-31T12:00:00Z"))
+    if art.status in ("accepted", "rejected") and not m.get("decided_by"):
+        out.append(issue(ref, "undecided", f"status is {art.status} but decided_by is empty; a person decides a proposal"))
+    for t in targets if isinstance(targets, list) else []:
+        if repo.find(str(t)) is None:
+            out.append(issue(ref, "dangling-ref", f"'targets' refers to {t!r}, which doesn't exist", "warning"))
     return out
 
 
@@ -203,9 +234,11 @@ def _risk(art, repo):
         out.append(issue(ref, "risk-mismatch", f"risk is {m['risk']!r} but impact × likelihood gives {computed!r}"))
     if bool(m.get("impact")) != bool(m.get("likelihood")):
         out.append(issue(ref, "risk-partial", "rate both impact and likelihood, or neither", "warning"))
-    if m.get("role") and m["role"] not in repo.config.builder_slots:
+    # The base's builder slots and every profile's: the same answer whichever profile is selected.
+    builders = repo.config.any_builder_slots
+    if m.get("role") and m["role"] not in builders:
         out.append(issue(ref, "bad-role", f"role {m['role']!r} isn't a builder; add it to [stage.build].roles "
-                                          f"(builders: {', '.join(repo.config.builder_slots) or 'none'})"))
+                                          f"(builders: {', '.join(builders) or 'none'})"))
     fl, rules = risk_mod.floor(repo.config, list(m.get("scope") or []), exact=False)
     if fl and risk_mod.rank(m.get("impact")) < risk_mod.rank(fl):
         names = "; ".join(r["why"] or ", ".join(r["paths"]) for r in rules)

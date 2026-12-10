@@ -1,6 +1,7 @@
 """Project-specific roles: `yanf role new <slot>` (design §3.2)."""
 
 import re
+import tomllib
 
 from . import log
 from .errors import YanfError, YanfFail
@@ -59,10 +60,6 @@ def new(config, slot, description=None):
         skill_data = SKILL_TEMPLATE.format(slot=slot, title=title).encode("utf-8")
     except UnicodeEncodeError:
         raise YanfError("--description isn't valid UTF-8 text", code="bad-value") from None
-    agent.parent.mkdir(parents=True, exist_ok=True)
-    skill.parent.mkdir(parents=True, exist_ok=True)
-    agent.write_bytes(agent_data)
-    skill.write_bytes(skill_data)
 
     text = cfg_path.read_text(encoding="utf-8")
     line = f'{slot} = "local:{slot}"'
@@ -75,6 +72,26 @@ def new(config, slot, description=None):
         text = before + line + "\n" + ("\n" if nxt else "") + text[at:].lstrip("\n")
     else:
         text = text.rstrip("\n") + f"\n\n[roles]\n{line}\n"
+    # The regex above only finds a plain `[roles]` header at column 0. Parse what it built
+    # before anything is made on disk: for any other form (indented, `[ roles ]`, `["roles"]`,
+    # dotted or inline) the text has a second roles table, or the binding isn't in it.
+    try:
+        parsed = tomllib.loads(text)
+        roles = parsed.get("roles")
+        bound = isinstance(roles, dict) and roles.get(slot) == f"local:{slot}"
+    except tomllib.TOMLDecodeError:
+        bound = False
+    if not bound:
+        raise YanfFail(
+            f"can't add the role to {cfg_path.name}: its roles table isn't a plain [roles] header "
+            f"at the start of a line. Nothing was written. Add `{line}` under [roles] by hand, "
+            f"or rewrite the table as a plain [roles] header and run this again",
+            code="roles-header",
+        )
+    agent.parent.mkdir(parents=True, exist_ok=True)
+    skill.parent.mkdir(parents=True, exist_ok=True)
+    agent.write_bytes(agent_data)
+    skill.write_bytes(skill_data)
     cfg_path.write_text(text, encoding="utf-8")
     log.record(config, "role-new", slot=slot)
     return {
