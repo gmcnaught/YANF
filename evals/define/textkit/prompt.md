@@ -1,0 +1,10 @@
+Please write the PRD `slugify` for this project from intake item I-001 and get it ready for my review.
+
+I've answered the interview questions below. Nobody is available to answer more, so work from these answers, the intake item and the code, and don't wait on further questions.
+
+- **The problem, and the evidence.** Blog authors paste a post title and then type the URL slug by hand. In the last 200 posts, 31 slugs had a mistake: capital letters, spaces, a trailing hyphen or an accented letter that broke the link in an email client. textkit has `words(text)` and nothing that makes a slug.
+- **Who is affected.** Developers of the blog's publishing scripts, who import textkit as a library. They call the function with a title string. Authors and readers never call it; they only see the URLs.
+- **What success looks like.** `from textkit import slugify` works. `slugify("Hello, World!")` returns `"hello-world"`. `slugify("  Ünïcode  Café  ")` returns `"unicode-cafe"`: accented letters become their closest ASCII letter, and a character with no ASCII letter or digit is treated as a separator. Runs of separators become one hyphen, so `slugify("a -- b")` returns `"a-b"`. The result holds only `a-z`, `0-9` and single hyphens, and never starts or ends with a hyphen. Digits are kept: `slugify("Top 10 Tips")` returns `"top-10-tips"`. The same input always gives the same output.
+- **When it goes wrong.** An empty title, or one that is all punctuation or whitespace, returns `""`; the caller decides what to do with an empty slug. A value that isn't a `str` raises `TypeError` naming the type it got. There is no length limit and no truncation.
+- **Explicitly out.** Making slugs unique (the caller's job, since it knows the existing posts), a maximum length, transliterating non-Latin scripts such as Cyrillic or Chinese (those characters are separators), a command-line tool, and any third-party dependency: the standard library only.
+- **How to prove it.** Unit tests in `tests/` for each example above, run with the project's test command.

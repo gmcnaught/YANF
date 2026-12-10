@@ -1,6 +1,8 @@
 """Locate the project and load yanf.toml."""
 
+import codecs
 import copy
+import datetime
 import os
 import re
 import subprocess
@@ -11,6 +13,28 @@ from .errors import YanfError
 from .util import NAME_RE
 
 CONFIG_NAME = "yanf.toml"
+# Top-level keys Config.load checks, when present, and the type each must have
+# (prd/config-fail-closed R1). A wrong type is `bad-config` at load, which the PreToolUse
+# hook turns into a denial: list a key here only if every valid yanf.toml has this type
+# for it. Keys inside the tables aren't checked. `forge` is a name, not a table.
+TOP_LEVEL_TYPES = {
+    "lifecycle": dict,
+    "roles": dict,
+    "stage": dict,
+    "feedback": dict,
+    "risk": dict,
+    "gates": dict,
+    "git": dict,
+    "pm": dict,
+    "tracker": (str, dict),
+    "forge": str,
+}
+# What a parsed TOML value is called in a message. bool is before int: True is an int.
+TOML_TYPE_NAMES = (
+    (dict, "a table"), (list, "an array"), (str, "a string"), (bool, "a boolean"),
+    (int, "an integer"), (float, "a float"), (datetime.datetime, "a date-time"),
+    (datetime.date, "a date"), (datetime.time, "a time"),
+)
 STATE_DIR = ".yanf"
 BUILTIN_AGENTS = {"Explore", "Plan", "general-purpose"}
 DEFAULT_MATRIX = {
@@ -105,6 +129,17 @@ def _drop_credentials(table, prefix):
     return clean, ignored
 
 
+def _check_top_level(raw):
+    """Raise `bad-config` for the first TOP_LEVEL_TYPES key in `raw` whose value has the wrong type."""
+    for key, expected in TOP_LEVEL_TYPES.items():
+        if key not in raw or isinstance(raw[key], expected):
+            continue
+        kinds = expected if isinstance(expected, tuple) else (expected,)
+        want = " or ".join(f"a table ([{key}])" if k is dict else "a string" for k in kinds)
+        found = next((name for kind, name in TOML_TYPE_NAMES if isinstance(raw[key], kind)), type(raw[key]).__name__)
+        raise YanfError(f"{CONFIG_NAME}: {key} must be {want}, not {found}", code="bad-config")
+
+
 def _table(value):
     return value if isinstance(value, dict) else {}
 
@@ -163,9 +198,19 @@ class Config:
         path = Path(root) / CONFIG_NAME
         try:
             with open(path, "rb") as f:
-                raw = tomllib.load(f)
+                data = f.read()
+            # A leading UTF-8 byte order mark is accepted: some editors write one, and
+            # tomllib rejects it.
+            bom = len(codecs.BOM_UTF8) if data.startswith(codecs.BOM_UTF8) else 0
+            raw = tomllib.loads(data[bom:].decode("utf-8"))
         except tomllib.TOMLDecodeError as e:
             raise YanfError(f"{CONFIG_NAME} is not valid TOML: {e}", code="bad-config") from e
+        except UnicodeDecodeError as e:
+            raise YanfError(
+                f"{CONFIG_NAME} is not UTF-8 text: the byte at offset {bom + e.start} can't be decoded ({e.reason})",
+                code="bad-config",
+            ) from e
+        _check_top_level(raw)
         cfg = cls(root, raw)
         return cfg.with_profile(profile) if profile else cfg
 

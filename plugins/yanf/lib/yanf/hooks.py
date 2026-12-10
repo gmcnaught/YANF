@@ -30,7 +30,15 @@ read git commands: it has no rule about pushes, git settings or check evidence.
 
 Hooks only see Claude's tool calls; a person's own terminal is never affected.
 If a handler hits an internal error it allows the call and records the error in
-.yanf/cache/hook-errors.log, so a bug can't lock everyone out.
+.yanf/cache/hook-errors.log, so a bug can't lock everyone out. The one case that
+fails closed is a yanf.toml that exists but doesn't load (`bad-config`: not valid
+TOML, not UTF-8, or a top-level key of the wrong type): the rules can't be applied,
+so pre-tool-use denies every Bash and edit call and names the error. The repair is
+an Edit, Write or MultiEdit of the control checkout's yanf.toml, which asks the
+person; a task worktree's copy is denied like any other file. Or the person fixes
+the file themselves: any `yanf` command in a terminal prints the error. Other tools
+(Read, Grep, Glob) and subagent-stop get no decision, and a directory with no
+yanf.toml above it is not a YANF project: nothing is enforced there.
 """
 
 import json
@@ -39,7 +47,7 @@ import traceback
 from pathlib import Path
 
 from .artifacts import Repo
-from .config import Config, find_root
+from .config import CONFIG_NAME, Config, find_root
 from .errors import YanfError
 from .util import glob_match, now_iso
 
@@ -63,6 +71,11 @@ BASH_RULES = [
     (re.compile(r"(?s)\A(?=.*\bgh\s+api\b)(?=.*\bgraphql\b)(?=.*(?:merge|enqueue)PullRequest)"), MERGE_REASON),
     (re.compile(r"(?s)\A(?=.*\bglab\s+api\b)(?=.*\bmerge_requests/[^/\s]+/merge)"), MERGE_REASON),
 ]
+# A yanf.toml that exists but doesn't load (this error code) fails closed for these tools;
+# an edit of that file by one of REPAIR_TOOLS asks instead.
+BAD_CONFIG = "bad-config"
+BAD_CONFIG_TOOLS = ("Bash", "Edit", "Write", "MultiEdit", "NotebookEdit")
+REPAIR_TOOLS = ("Edit", "Write", "MultiEdit")
 SHELL_WRITE = re.compile(r"\bsed\s+(-\w*\s+)*-\w*i|\bperl\s+-\w*i|\btee\b|>|\bwrite_text\b|\bopen\(")
 
 
@@ -81,17 +94,71 @@ def handle(event, payload):
     try:
         cwd = payload.get("cwd") or "."
         try:
-            config = Config.load(find_root_from(cwd))
+            root = find_root_from(cwd)
         except YanfError:
             return None, 0  # not a YANF project: nothing to enforce
+        try:
+            config = Config.load(root)
+        except YanfError as e:
+            # yanf.toml is there but doesn't load: the rules can't be applied, so fail closed.
+            if e.code == BAD_CONFIG and event == "pre-tool-use":
+                return _bad_config(root, payload, e), 0
+            return None, 0
         if event == "pre-tool-use":
-            return pre_tool_use(config, payload), 0
+            try:
+                return pre_tool_use(config, payload), 0
+            except YanfError as e:
+                if e.code != BAD_CONFIG:
+                    raise  # an internal error: fail open, below
+                return _bad_config(root, payload, e), 0
         if event == "subagent-stop":
             return subagent_stop(config, payload), 0
         return None, 0
     except Exception:  # noqa: BLE001 - fail open, but leave a trace
         _record_error(payload, traceback.format_exc())
         return None, 0
+
+
+def _bad_config(root, payload, err):
+    """The PreToolUse decision while yanf.toml doesn't load (prd/config-fail-closed R2, R3).
+
+    An Edit, Write or MultiEdit of the control checkout's yanf.toml asks the person: it is the
+    repair. Every other Bash or edit call is denied, a task worktree's copy of yanf.toml
+    included. Other tools get no decision, so an agent can still read. Nothing here may raise:
+    an exception would reach handle's fail-open path.
+    """
+    tool = payload.get("tool_name")
+    if tool not in BAD_CONFIG_TOOLS:
+        return None
+    target = Path(root) / CONFIG_NAME
+    message = getattr(err, "message", None) or str(err)
+    if tool in REPAIR_TOOLS and _is_repair(target, payload):
+        return ask(f"{target} doesn't load: {message}. This edit can repair it; approve it only if the "
+                   "result is a yanf.toml you want (it defines the lifecycle, its gates and its checks). "
+                   "Every other Bash and edit call is denied until the file loads. Run any `yanf` command "
+                   "in a terminal to see the error.")
+    return deny(f"{target} doesn't load: {message}. YANF's rules can't be applied without it, so Bash and "
+                f"edit calls are denied until it loads. To repair it, edit {target} (the edit asks the "
+                "person to confirm), or run any `yanf` command in a terminal to see the error.")
+
+
+def _is_repair(target, payload):
+    """True when the call's file_path resolves to `target`, the yanf.toml that failed to load.
+
+    Both sides are resolved, so a symlink and its target compare equal. A relative path is
+    joined to the payload's cwd, as pre_tool_use does. A path that can't be placed isn't one.
+    """
+    try:
+        tin = payload.get("tool_input")
+        path = tin.get("file_path") if isinstance(tin, dict) else None
+        if not isinstance(path, str) or not path:
+            return False
+        p = Path(path)
+        if not p.is_absolute():
+            p = Path(payload.get("cwd") or target.parent) / p
+        return p.resolve() == target.resolve()
+    except Exception:  # noqa: BLE001 - not provably the repair path: deny
+        return False
 
 
 def find_root_from(cwd):

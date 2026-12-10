@@ -6,7 +6,8 @@
 # DIR gets: a tiny Python package with tests, yanf initialized with a test
 # check, a local bare repository (DIR.origin.git) as `origin`, a `gh` double on
 # bin/ that records every call in .gh-calls.log instead of calling GitHub, and
-# an intake idea.
+# an intake idea. The package, its test check and the idea come from the
+# define-textkit eval case (evals/define/textkit/).
 #
 # The default tracker is markdown, and origin is the bare repository's path.
 # With --tracker github, yanf.toml says tracker = "github", and origin is
@@ -35,30 +36,12 @@ yanf="$here/../../plugins/yanf/bin/yanf"
 
 mkdir -p "$dir" && cd "$dir"
 dir=$(pwd)
-mkdir -p textkit tests bin
-cat > textkit/__init__.py <<'PY'
-"""Small text helpers."""
-
-
-def words(text):
-    """Split text into words on whitespace."""
-    return text.split()
-PY
-touch tests/__init__.py
-cat > tests/test_words.py <<'PY'
-import unittest
-
-from textkit import words
-
-
-class WordsTest(unittest.TestCase):
-    def test_splits_on_whitespace(self):
-        self.assertEqual(words(" a  b\tc "), ["a", "b", "c"])
-PY
-cat > CLAUDE.md <<'MD'
-# textkit
-Run tests with `python3 -m unittest discover -s tests -t .`.
-MD
+# textkit's files, test check and intake text are the define-textkit eval case's (the one copy).
+# shellcheck source=/dev/null
+. "$here/../../evals/define/textkit/scaffold.sh" --lib
+engine=$yanf
+textkit_files
+mkdir -p bin
 cp "$here/gh_double.py" bin/gh
 chmod +x bin/gh
 origin="$dir.origin.git"
@@ -82,15 +65,8 @@ printf '.gh-calls.log\n.gh-state.json\n__pycache__/\n' > .gitignore
 
 git init -q -b main
 "$yanf" init --tracker "$tracker" >/dev/null
-python3 - <<'PY'
-from pathlib import Path
-p = Path("yanf.toml"); s = p.read_text()
-s = s.replace("[feedback]\nbudget_seconds = 120\n",
-              '[feedback]\nbudget_seconds = 120\ntest = "python3 -m unittest discover -s tests -t ."\n', 1)
-p.write_text(s)
-PY
-"$yanf" new intake "Make URL slugs from titles" --description \
-  "Blog authors want a slugify(text) helper: lowercase, ASCII only, words joined by hyphens, no leading or trailing hyphens. Titles can be empty or all punctuation." >/dev/null
+textkit_feedback
+textkit_intake
 git add -A
 git -c user.name=Fixture -c user.email=fixture@example.invalid commit -q -m "textkit fixture"
 git init -q --bare "$origin"

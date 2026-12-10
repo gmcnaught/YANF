@@ -108,6 +108,25 @@ engine doesn't enforce the new refusals either, which matters for the installed
     the change goes.
   - *R7 as it is* (planned): the route stays open, and branch protection covers
     it.
+- **T-136: discard it (recommended), or move its refusal.** T-136 refuses
+  `yanf gate approve` for a bug under discovery. That bug-approval command is
+  no longer built: after prd/profiles-maintenance's re-plan (2026-12-08) you
+  approve a bug by adding the `yanf-fix` label to its GitHub issue, and the
+  intake item is created on the runner from the issue, where no discovery
+  record exists. You wouldn't label a bug you have under discovery, so the
+  refusal guards a step that no longer happens. T-136 is still `open`, with
+  `depends_on: [T-118, T-126]`; nothing else depends on it.
+  - *Recommended:* discard T-136
+    (`yanf advance T-136 discarded --why "…"`). The other half of R2, T-120's
+    "no discovery for an approved bug", is unaffected.
+  - *Alternative:* keep the second refusal by moving it into
+    prd/profiles-maintenance T-115's `yanf new task --intake`: refuse
+    `in-discovery` when the intake item has a live discovery record, looking
+    the record up by the issue's `source` URL or its `yanf-ref` label (the
+    runner's intake item is new, so its id won't match a local record). T-136
+    would be rewritten to that, scoped to T-115's code instead of `gates.py`,
+    with `depends_on: [T-115, T-126]`. It only works where the discovery
+    record is visible, which on the maintenance runner means on `main`.
 - **With T-124's approval: does a discarded prototype hold up planning?** Planned:
   no; `discarded` counts as gone, as `closed` does, here and in
   T-136. Both PRDs literally say "closed". Taken literally, a record that was
@@ -193,7 +212,8 @@ These must keep passing. An implementer may edit only what is named here.
 6. **Second release: once T-126 has merged**, within the same limits. Update and
    restart again.
 7. **Then approve T-127.**
-8. **Approve T-136 once T-118 and T-126 have both merged.**
+8. **Decide about T-136** (above): discard it, or have it rewritten onto
+   T-115 and approve it once T-115 and T-126 have both merged.
 - [ ] **Owner's check (the PRD's last criterion), after T-127 merges:** create a
       record for one triaged item and run `/yanf:run profile:discovery`. The
       record reaches `reported` with five filled sections; `git ls-remote origin

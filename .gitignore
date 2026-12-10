@@ -1,2 +1,4 @@
 __pycache__/
 *.pyc
+# written by each `claude plugin eval` run
+evals/results/

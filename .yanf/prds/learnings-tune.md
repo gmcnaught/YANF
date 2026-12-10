@@ -83,7 +83,7 @@ prd/role-proposals and prd/variants-contracts (see Verification Plan).
 
 ## Requirements
 
-**R1. The `learning` artifact.** `.yanf/learnings/<slug>.md`, ref
+**R1. The `learning` artifact (dropped 2026-12-08).** `.yanf/learnings/<slug>.md`, ref
 `learning/<slug>`, slug kebab-case. Defined in `schemas.py`.
 - Frontmatter, required: `name`, `title`, `status`, `applies_to`, `created`,
   `updated`. Optional: `evidence` (list of task refs), `approved_by`,
@@ -131,7 +131,7 @@ prd/role-proposals and prd/variants-contracts (see Verification Plan).
   markdown project through `yanf pm commit`). This slice adds no tracker
   route for learnings.
 
-**R2. A person activates and retires; approval is bound to the text.**
+**R2. A person activates and retires; approval is bound to the text (dropped 2026-12-08).**
 - `yanf gate approve learning/<slug>` moves `proposed` to `active`, sets
   `approved_by` and `approved_at`, and records `digest` in the
   `gate-approve` log event: the SHA-256 of the sorted `applies_to` entries
@@ -171,7 +171,7 @@ prd/role-proposals and prd/variants-contracts (see Verification Plan).
   `reapprove-learning` (`active` but not deliverable), sorted after
   `approve-plan` and before `review-pr`.
 
-**R3. Selecting the learnings for a stage: `yanf learn for`.**
+**R3. Selecting the learnings for a stage: `yanf learn for` (dropped 2026-12-08).**
 `yanf learn for <stage> [<task>]` returns the deliverable learnings that
 apply. It reads files only and writes nothing, the log included.
 - A learning applies when both hold: it has no `stage:` entries or one names
@@ -200,7 +200,7 @@ apply. It reads files only and writes nothing, the log included.
   `fire_count`, `last_fired` and `deliverable`; without `--all`, `active`
   and `proposed` only.
 
-**R4. What "fires" means, and how it is recorded.** A learning fires when
+**R4. What "fires" means, and how it is recorded (dropped 2026-12-08).** A learning fires when
 the verdict-recording verify step cites it: a finding shows the change broke
 its rule.
 - `yanf review record T-NNN … --learning <slug>` (repeatable, at most 20,
@@ -218,7 +218,7 @@ its rule.
 - Where `bad-learning` falls among `yanf review record`'s other refusals is
   defined in prd/extend-role-overlays: after usage errors.
 
-**R5. `last_fired` and `fire_count` are computed from the verify reports.**
+**R5. `last_fired` and `fire_count` are computed from the verify reports (dropped 2026-12-08).**
 The project rule "state comes from files; no caches that can drift"
 (`CLAUDE.md`) decides this over §5's table, which R9 rewords. For a
 learning: `fire_count` is the number of report files
@@ -227,7 +227,7 @@ learning: `fire_count` is the number of report files
 or null. No counter is stored anywhere. A report whose frontmatter can't be
 parsed is skipped and counted in a warning.
 
-**R6. `yanf tune`.** A read-only report: no network, nothing written.
+**R6. `yanf tune` (dropped 2026-12-08 as written; replaced, see Decisions).** A read-only report: no network, nothing written.
 - Rows: every `active` learning (with `--all`, `proposed` and `retired`
   too) and every `[[risk.impact_rule]]` in `yanf.toml`, as
   `impact-rule/<n>` (1-based, file order). Each row: `{kind, ref, summary,
@@ -262,7 +262,7 @@ parsed is skipped and counted in a warning.
 - Config: `[tune] stale_days = 30`, `min_chances = 10`, `max_proposed = 10`.
   A value that is not a non-negative integer exits 2 `bad-config`.
 
-**R7. The `learn` stage.**
+**R7. The `learn` stage (dropped 2026-12-08 as written; the learn skill is kept in changed form, see Decisions).**
 - `plugins/yanf/templates/yanf.toml` and YANF's own `yanf.toml` add `learn`
   to `[lifecycle] stages` and bind `[stage.learn]`: `per = "epic"`, `skill =
   "yanf-sdlc:learn"`, `role = "product-manager"`, `produces = ["learning"]`,
@@ -288,7 +288,7 @@ parsed is skipped and counted in a warning.
   against `max_proposed = 10`, so this is the expected path there until the
   owner has decided the first batch.
 
-**R8. Stages receive their learnings.**
+**R8. Stages receive their learnings (dropped 2026-12-08; Claude Code loads rules, see Decisions).**
 - `build` skill: run `yanf learn for build T-NNN` and put its output in the
   implementer's dispatch brief when it is not empty.
 - `verify` skill: the same with `verify`, in each role step's brief; the
@@ -302,7 +302,7 @@ parsed is skipped and counted in a warning.
   through that line.
 - No agent charter changes.
 
-**R9. Registration and documentation.** `tune` and `learn` are registered in
+**R9. Registration and documentation (dropped 2026-12-08 as written; see Decisions).** `tune` and `learn` are registered in
 `cli.COMMANDS` and `components.KNOWN_SCRIPTS`. `docs/cli.md` documents both
 commands, the `learning` artifact, `--learning`, `--retire`, `[tune]` and
 `added`. `docs/design.md`: §4 (the `learn` command), §5 (the learning row:
@@ -316,7 +316,7 @@ the proposal kind enum in `schemas.py` and from that command's
 `not-implemented` refusal; if it has not, nothing is removed here and
 prd/pm-proposals omits the kind.
 
-**R10. High-impact files this slice changes** (plan approval and the
+**R10. High-impact files this slice changes (dropped 2026-12-08)** (plan approval and the
 `harness-engineer` in verify): `plugins/yanf/lib/yanf/schemas.py` (the
 `learning` type, `GATED`, the verify `learnings` list, the epic
 `learned_at`; the proposal kind enum if prd/pm-proposals has landed), `plugins/yanf/lib/yanf/gates.py` (R2),
@@ -359,6 +359,52 @@ assume them.
   Not taken: add `retired_by`, `retired_at` and a learning's `status` to
   the edit rule in `hooks.py`; that adds one high-impact file and one task
   to this epic (9 tasks), and still does not cover `rm`.
+- **Re-planned 2026-12-08.** The owner, in chat: "re-plan", after "I feel
+  like we're writing a lot of our own unique code rather than re-using
+  maintained open source components". A learning is now a Claude Code
+  project rule: a file `.claude/rules/<slug>.md` with `paths:` frontmatter,
+  which Claude Code loads by itself when Claude reads or edits a matching
+  file (code.claude.com/docs/en/memory.md). A person approves it by
+  reviewing and merging the pull request that adds it; removing it is a
+  pull request that deletes it. Met by which tool:
+  - *Approval bound to the text, a stranger kept out* (R2's aim): the pull
+    request review; the merged text is what loads. No artifact, gate,
+    digest or hook rule.
+  - *Stages receive their rules* (R8's aim): Claude Code's own loading.
+    Unverified inside subagents and for files under `.yanf/worktrees/`
+    (the docs say path rules load for a sibling worktree only when Claude
+    is started there), so a probe runs first (T-100). Only if it finds a
+    gap, `yanf tune --task T-NNN` lists the rules that apply to a task's
+    scope and the build and verify skills tell the agent to read them
+    (T-098).
+  - *Drafting from repeated findings* (R7's aim): the `yanf-sdlc:learn`
+    skill, run by a person in the main conversation (weekly, next to
+    `yanf tune`), drafts at most 3 rule files from findings of the same
+    kind in at least 2 tasks' verify reports, adds deletions of flagged
+    rules, and opens one pull request (T-102). It is not a stage in
+    `yanf next`.
+  - *A stale rule is flagged and removed* (M5, R6's aim): `yanf tune`
+    (T-101), read-only, over `.claude/rules/**/*.md`. Nothing records when
+    a rule fired, so it flags two facts: `paths-gone` (no tracked file
+    matches any of its `paths`) and `quiet` (at least 30 days since the
+    rule file last changed in git, at least 5 verify reports since then
+    for tasks whose scope overlaps its paths, and none of their findings
+    names a file its paths match). Each flagged row carries
+    `git rm <file>`; the learn skill's pull request removes it once a
+    person merges.
+  - *Dropped:* the `learning` artifact, its statuses and validation (R1);
+    `yanf gate approve learning/…`, `--retire`, the digest, the packet
+    and inbox items (R2); `yanf learn for`, `list` and `close` (R3, R7);
+    `--learning` on `yanf review record` and fire counts (R4, R5);
+    impact-rule rows, `added` and the `[tune]` table (R6; options
+    `--days` and `--min-reports` instead); the `learn` stage in
+    `[lifecycle] stages`, `learned_at` and the `learn` action (R7);
+    changes to `schemas.py`, `gates.py`, `lifecycle.py`, `yanf.toml` and
+    the template (R10). The acceptance criteria for those parts are
+    dropped with them; the epic's tasks carry the replacements, and the
+    owner's check becomes: add a rule by a merged pull request, see it
+    flagged by `yanf tune --days 0 --min-reports 0`, and remove it by a
+    merged pull request.
 
 ## Acceptance Criteria
 

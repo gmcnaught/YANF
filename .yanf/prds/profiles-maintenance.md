@@ -79,18 +79,18 @@ bug for maintenance (M1) until its pull request is a `review-pr` item in
 session or answers a question. A schedule starts the run (M8).
 
 **M1. A person approves a bug for maintenance, and the approval binds the
-text.** `yanf gate approve I-NNN` (with `--via chat --as --quote` under the
+text.** (Replaced 2026-12-08 by the owner's label on the issue; of this list only the `unattended` bullet stays.) `yanf gate approve I-NNN` (with `--via chat --as --quote` under the
 existing chat rule) sets `approved_by`, `approved_at` and `approved_sha`
 (and `approved_via`, `approved_quote`) on the intake item and logs
 `gate-approve`.
-- `approved_sha` is the SHA-256, as 64 lowercase hex digits, of the item's
+- (dropped 2026-12-08) `approved_sha` is the SHA-256, as 64 lowercase hex digits, of the item's
   `title`, a newline, and its `## Description` section with trailing
   whitespace stripped, encoded as UTF-8. The item's approval is **current**
   when the stored value equals the value computed now.
-- It requires `kind: bug` and `status: triaged`; otherwise exit 1
+- (dropped 2026-12-08) It requires `kind: bug` and `status: triaged`; otherwise exit 1
   `not-a-bug` or `not-triaged`. An item whose approval is current exits 1
   `already-approved`; one whose text changed since may be approved again.
-- It exits 1 `in-discovery` when the item has a discovery record that is
+- (dropped 2026-12-08) It exits 1 `in-discovery` when the item has a discovery record that is
   not closed. This mirrors prd/discovery-profile, which refuses
   `yanf new discovery` for an item with `approved_by` set; a triaged bug
   holds one or the other. Whichever of the two slices is built second adds
@@ -98,31 +98,31 @@ existing chat rule) sets `approved_by`, `approved_at` and `approved_sha`
 - It exits 1 `unattended`, for every ref type and every `--via`, when
   `YANF_UNATTENDED` is set to a non-empty value in its environment. M8's
   scheduled command sets it.
-- Agents are denied by the existing rules, unchanged: `GATE_APPROVE` on the
+- (dropped 2026-12-08) Agents are denied by the existing rules, unchanged: `GATE_APPROVE` on the
   command, and `APPROVAL_LINE` on an edit or shell write that sets
   `approved_by`, `approved_at`, `approved_via` or `approved_quote` in a
   file under `.yanf/`. `approved_sha` alone grants nothing without
   `approved_by`.
-- Moving the item out of `triaged` to `new`, `rejected` or `duplicate`
+- (dropped 2026-12-08) Moving the item out of `triaged` to `new`, `rejected` or `duplicate`
   clears the approval fields (as reopening a PRD does); that is how a
   person withdraws it.
-- `yanf gate check I-NNN` reports `approved`, `current`, who and when.
-- `yanf packet I-NNN` prints the approval packet: title, source, the
+- (dropped 2026-12-08) `yanf gate check I-NNN` reports `approved`, `current`, who and when.
+- (dropped 2026-12-08) `yanf packet I-NNN` prints the approval packet: title, source, the
   description, the triage reason from the log, and "Approving means: an
   agent plans, builds and opens a pull request for this text without asking
   again; it stops if the fix is rated above the eligible tier."
 
 **M2. `[maintenance]` table.** Read from the base config only (prd/profiles
 R1 gives no profile key for it). `epic` (string, default `"maintenance"`):
-the standing epic every maintenance task lives in. `prd` (string, default:
+the standing epic every maintenance task lives in. `prd` (dropped 2026-12-08) (string, default:
 the epic's name): its PRD, which a person approves once through the normal
-gate; it says what this project counts as a maintenance fix. `max_open`
+gate; it says what this project counts as a maintenance fix. `max_open` (dropped 2026-12-08)
 (integer ≥ 1, default 3): the most maintenance tasks that may be in any
 status other than `done` or `discarded`. Without a `[maintenance]` table
 none of M3–M6 applies and `yanf new task --intake` exits 1
 `no-maintenance`. For the standing epic and PRD: `yanf next` offers no
 `plan` action in any profile, and `yanf new task` accepts the epic in
-status `done` (the rollup returns it to `in-progress`).
+status `done` (the rollup returns it to `in-progress`) (dropped 2026-12-08).
 
 **M3. One task per approved bug.**
 `yanf new task <epic> "<title>" --intake I-NNN --scope … --impact …
@@ -130,10 +130,10 @@ status `done` (the rollup returns it to `in-progress`).
 moves the item to `promoted`, in one command. It exits 1, creating
 nothing, when: the epic is not the maintenance epic (`not-maintenance`);
 the item is not a triaged bug with a current approval (`gated`, or
-`changed-since-approval` when the text changed); the item already has a
+`changed-since-approval` when the text changed (dropped 2026-12-08)); the item already has a
 task that is not `discarded` (`exists`); `--scope`, `--impact` or
 `--likelihood` is missing (`usage`); the count is at `max_open`
-(`at-limit`). `yanf new task` on the maintenance epic without `--intake`
+(`at-limit`) (dropped 2026-12-08). `yanf new task` on the maintenance epic without `--intake`
 exits 1 `needs-intake`. `yanf validate` reports a task in the maintenance
 epic with no `intake`, or whose intake item does not exist, as an error.
 The pull request body from `yanf packet` names the intake item and who
@@ -167,7 +167,7 @@ approved it.
   held too raises that rule's `min`, or sets
   `[risk.tier.low] maintenance = false` to hold everything.
 
-**M5. The `fix` stage.** This slice registers a readiness rule for `fix`
+**M5. The `fix` stage.** (The readiness rule and the `fix` action of `yanf next` are dropped 2026-12-08: the workflow's prompt starts `plan-fix` for one item. The skill's steps stay.) This slice registers a readiness rule for `fix`
 (prd/profiles R6): with `fix` in the effective stage list, `yanf next`
 offers one `fix` action per intake item that is a triaged bug with a
 current approval and no live task, oldest `approved_at` first then id, and
@@ -183,7 +183,7 @@ more than one task or a product decision, it still creates the task and
 then runs `yanf advance T-NNN blocked --why "needs a PRD: …"`, so the bug
 reaches the inbox as a `blocked` item and is not offered again.
 
-**M6. Inbox and triage.** When `[maintenance]` is present, `yanf inbox`
+**M6. Inbox and triage.** (The `approve-fix` item is dropped 2026-12-08; the triage hand-over stays and names the label.) When `[maintenance]` is present, `yanf inbox`
 lists an `approve-fix` item for each triaged bug whose approval is absent
 or not current, sorted after every other kind, with the approve command and
 `yanf advance I-NNN rejected --why "…"`. An item whose text changed after
@@ -193,7 +193,7 @@ triaged bugs the product manager judged to be single-task fixes and gives
 the approve command; it still runs no approval.
 
 **M7. The profile and the conductor.**
-- `plugins/yanf/templates/yanf.toml` gains `[maintenance]` and this
+- (dropped 2026-12-08), except `[maintenance] epic`: `plugins/yanf/templates/yanf.toml` gains `[maintenance]` and this
   profile, commented out; this repository's `yanf.toml` gains them active:
   ```toml
   [maintenance]
@@ -217,7 +217,7 @@ the approve command; it still runs no approval.
   denial as final, hands everything that waits on a person to `yanf inbox`,
   and ends with its report and `yanf commit --if-auto`.
 
-**M8. The scheduled session.** Documentation gives, and this repository's
+**M8. The scheduled session.** (dropped 2026-12-08): replaced by the label-triggered workflow (Decisions). Documentation gives, and this repository's
 owner installs, the following; the settings file lives outside the
 repository and is passed to the session.
 - **Command**, run by cron or launchd in the project's control checkout:
@@ -286,14 +286,26 @@ assume them.
 
 - **Q1: May the maintenance profile take a triaged low-risk bug to a pull request with no approval of that bug by a person?** Decided: no. A person approves each bug once (`yanf gate approve I-NNN`, terminal or chat in an attended session), in place of promoting it and approving a PRD; "unprompted" then means no prompt, session or question between that approval and the pull request. Each bug takes two decisions by a person (approve the bug, merge), and text filed by a stranger never reaches a builder unapproved. Not taken: a standing approval. Approving `prd/maintenance` once makes every triaged bug eligible, and the tier rule (M4), `max_open` and the merge gate are the only controls. That reading fits the M4 milestone wording more literally; it would remove M1's approval and `approved_sha` from M3 and M5, drop the `approve-fix` inbox item, and let an agent's triage decision start work, which `yanf-sdlc:intake` today reserves for a person.
 - **Q2: Where does the unattended maintenance run execute?** Decided: a headless session on a machine that holds the project's control checkout, started by cron or launchd, with the settings in M8; lifecycle state stays in that checkout as it does for an interactive run. Not taken: a cloud scheduled session like the PM loop's (§9.1). That needs a way to carry `.yanf/` changes back from a fresh clone (a state branch and pull request, as `yanf pm commit` does for markdown projects), an allowlist that includes code edits, and a dependency on prd/pm-schedule. A further cost, from prd/pm-schedule's research: a cloud session's GitHub proxy refuses the GraphQL-backed `gh pr` and `gh stack` subcommands, which `yanf forge open` uses, so opening the pull request would need a different route there. It would add at least three tasks.
+- **Re-planned 2026-12-08.** The owner, in chat: "re-plan", agreeing to move this epic onto maintained tools, after "I feel like we're writing a lot of our own unique code rather than re-using maintained open source components". Q1's per-bug approval stays; Q2's local cron session is replaced. The bug is a GitHub issue. The owner approves it by adding a label. A GitHub Actions workflow runs only on that label event, only when `github.event.sender.login` is the owner. It runs claude-code-action with the YANF plugins, which plans, builds and verifies one task and opens its pull request; the owner merges. Which tool meets which requirement:
+  - **M1** is met by the label. GitHub's issue timeline records who added it and when. The workflow takes the issue's title and body from the label event's payload, the text as it was when labelled, and creates the intake item from them in a workflow step, not in the agent. M1's `unattended` refusal stays in the engine. Removing the label before the run starts withdraws the approval. The rest of M1 is dropped.
+  - **M2:** `[maintenance] epic` stays. `prd` and `max_open` are dropped: the workflow runs one fix at a time and stops while a maintenance pull request is open.
+  - **M3** stays, without `changed-since-approval` and `at-limit`.
+  - **M4** stays, in the engine.
+  - **M5:** the `plan-fix` skill stays. The workflow's prompt starts it, so the `fix` stage in `yanf next` is dropped.
+  - **M6:** the triage text stays, and names the label. The `approve-fix` inbox item is dropped: the issue list filtered by the label shows the same thing.
+  - **M7:** the conductor's `unattended` rules stay. The profile and the profile dependency on prd/profiles are dropped.
+  - **M8:** the cron or launchd session and its settings file are dropped. The workflow file replaces them: the `if:`, `permissions`, `claude_args` allow and deny lists, and `YANF_UNATTENDED`.
+  - **M9** stays, rewritten for the workflow.
+
+  Lifecycle state written on the runner is discarded after the run. Keeping it is listed in epic/profiles-maintenance under "For the owner to decide". The goal still holds: from the label to the pull request, nobody types a prompt.
 
 ## Acceptance Criteria
 
-- [ ] `yanf gate approve I-001` on a triaged bug sets `approved_by`,
+- [ ] (dropped 2026-12-08) `yanf gate approve I-001` on a triaged bug sets `approved_by`,
       `approved_at` and `approved_sha` and logs `gate-approve`; on an idea
       it exits 1 `not-a-bug`; on a `new` bug, `not-triaged`; a second time
       with the text unchanged, `already-approved`.
-- [ ] After I-001's Description (or its title) is edited: `yanf gate check
+- [ ] (dropped 2026-12-08) After I-001's Description (or its title) is edited: `yanf gate check
       I-001` reports `current: false`; `yanf next --profile maintenance`
       offers no `fix` action for it; `yanf new task … --intake I-001` exits
       1 `changed-since-approval`; `yanf inbox` lists it as `approve-fix`
@@ -303,20 +315,20 @@ assume them.
 - [ ] With `YANF_UNATTENDED=1`, `yanf gate approve` exits 1 `unattended`
       and changes nothing, for an intake item, a PRD in review and a
       high-risk task, with and without `--via chat --as --quote`.
-- [ ] The hook denies an agent `yanf gate approve I-001`, an Edit that adds
+- [ ] (dropped 2026-12-08) The hook denies an agent `yanf gate approve I-001`, an Edit that adds
       `approved_by: x` to an intake file, and a shell write of it; with
       chat approvals on, the `--via chat` form is allowed from the main
       conversation and denied to a subagent (existing rules, new rows).
-- [ ] `yanf advance I-001 rejected` (and `new`, `duplicate`) on an approved
+- [ ] (dropped 2026-12-08) `yanf advance I-001 rejected` (and `new`, `duplicate`) on an approved
       item clears `approved_by`, `approved_at` and `approved_sha`.
-- [ ] `yanf packet I-001` prints the item's title, description and the
+- [ ] (dropped 2026-12-08) `yanf packet I-001` prints the item's title, description and the
       "Approving means" line; for an idea it exits 1 `no-packet`.
 - [ ] `yanf new task maintenance "t" --intake I-001 --scope "tests/**"
       --impact low --likelihood low --risk-why w` creates a task with
       `intake: I-001` and moves I-001 to `promoted`. One test per refusal
       in M3, each asserting its code, that no task file was created and
       that the item is unchanged.
-- [ ] With the maintenance epic `done`, that command still creates the
+- [ ] (dropped 2026-12-08) With the maintenance epic `done`, that command still creates the
       task and the epic becomes `in-progress`.
 - [ ] `yanf validate` reports a hand-written task in the maintenance epic
       without `intake` as an error.
@@ -337,31 +349,31 @@ assume them.
 - [ ] With an impact rule `min = "medium"` on `src/**`: a maintenance task
       scoped to `src/**` at likelihood low is tier low and offered for
       build; at likelihood medium it needs plan approval.
-- [ ] `yanf next --profile maintenance` with three approved bugs and
+- [ ] (dropped 2026-12-08) `yanf next --profile maintenance` with three approved bugs and
       `max_open = 2` offers two `fix` actions, oldest approval first; with
       two maintenance tasks open it offers none; an unapproved triaged bug
       and an approved idea are never offered; with the maintenance PRD in
       `draft` it offers none.
-- [ ] `yanf next` (no profile) offers no `fix` action and no `plan` action
+- [ ] `yanf next` (no profile) offers no `fix` action (dropped 2026-12-08: there is no `fix` stage) and no `plan` action
       for the maintenance PRD or epic.
-- [ ] With `[maintenance]` present, `yanf inbox --json` has one
+- [ ] (dropped 2026-12-08) With `[maintenance]` present, `yanf inbox --json` has one
       `approve-fix` item per triaged bug without a current approval, after
       all other kinds, each with a `reason`; without the table it has none.
-- [ ] `tests/e2e`: a fixture with one approved bug goes, using only the
+- [ ] (dropped 2026-12-08) `tests/e2e`: a fixture with one approved bug goes, using only the
       actions `yanf next --profile maintenance` offers, with
       `YANF_UNATTENDED=1` set throughout, from `fix` to a task in `in-pr`
       with a pull request on the test double.
-- [ ] The settings file in the docs is valid JSON and contains every allow
+- [ ] (dropped 2026-12-08) The settings file in the docs is valid JSON and contains every allow
       and deny entry M8 lists (a test parses the fenced block and checks
       the entries).
 - [ ] The `run`, `plan-fix` and `intake` skills say what M5–M7 list
       (checked by the reviewer); `claude plugin validate` passes;
       `yanf components` in this repository reports the `maintenance`
-      profile with no error.
+      profile with no error (dropped 2026-12-08: no profile).
 - [ ] `docs/cli.md` and `docs/design.md` say what M9 lists (checked by the
       reviewer).
 - [ ] `yanf check` passes within its 120-second budget.
-- [ ] Owner's check on gmcnaught/YANF, after the owner has approved a
+- [ ] (dropped 2026-12-08), replaced by the epic's owner's checks on the workflow: Owner's check on gmcnaught/YANF, after the owner has approved a
       `prd/maintenance` and one triaged test-only bug (I-020, I-021 or
       I-025):
       (a) the scheduled command from the docs, started by cron or launchd
