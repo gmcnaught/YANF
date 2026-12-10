@@ -1522,3 +1522,4 @@
 {"ts": "2026-12-10T02:28:37Z", "actor": "Grant McNaught", "event": "review", "ref": "T-130", "result": "PASS"}
 {"ts": "2026-12-10T02:29:13Z", "actor": "Grant McNaught", "event": "forge-open", "ref": "T-130", "pr": "https://github.com/gmcnaught/YANF/pull/208", "created": true}
 {"ts": "2026-12-10T02:29:13Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-130", "frm": "in-verify", "to": "in-pr", "why": null}
+{"ts": "2026-12-10T02:34:32Z", "actor": "Grant McNaught", "event": "advance", "ref": "T-115", "frm": "blocked", "to": "in-progress", "why": "Owner approved in chat: \"approve T-115 m3 contract edit\"; tests/test_task_contract_m3.py (one assertion line) and docs/cli.md in scope"}
