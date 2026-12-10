@@ -1,0 +1,604 @@
+name: pm-pass
+
+# The daily PM pass, unattended (prd/pm-schedule).
+# This file is the pass's whole permission set: no hook rule bounds it.
+# tests/test_pm_workflow.py pins every limit below; change both together.
+#
+# Two jobs. `pass` runs the agent: its token reads only, and it has no command
+# that posts. It leaves the comment bodies, the digest and a manifest.json
+# naming them in /tmp/yanf-pm-pass/, uploaded as an artifact kept one day.
+# Anyone who can read this repository can download that artifact, so before
+# the upload a step runs yanf's body check over every file there.
+# `post` runs no model: it holds the token that writes issues, checks the
+# whole manifest, and only then posts what it names.
+#
+# To turn it off: delete the repository variable YANF_PM_SCHEDULE, or disable
+# this workflow in the Actions tab.
+#
+# Not in this file, for the owner to check before adding the secret: the
+# `yanf-unattended` environment's deployment branch policy must allow `main`
+# only (Settings → Environments). That GitHub setting, not this file, is what
+# keeps a workflow changed on another branch from reading the secret.
+
+# No issue, comment, pull request or push event: text a stranger writes can't
+# start a run.
+on:
+  schedule:
+    - cron: "17 13 * * 1-5"  # weekdays, 13:17 UTC
+  workflow_dispatch:
+    inputs:
+      canary:
+        description: "Probe the limits instead of running the pass"
+        type: boolean
+        default: false
+
+# Nothing here: each job names exactly what its token may do.
+permissions: {}
+
+concurrency:
+  group: pm-pass
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  pass:
+    # By hand: the owner only. On the schedule: only once the owner has set
+    # the repository variable, after the canary run passed.
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner) ||
+      (github.event_name == 'schedule' && vars.YANF_PM_SCHEDULE == 'on')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Read only: the agent's shell can reach this token. contents: read means
+    # the run can't push. checks and statuses are read by
+    # `yanf report digest --main`.
+    permissions:
+      contents: read
+      issues: read
+      checks: read
+      statuses: read
+    # The subscription token is a secret of this environment (deployment
+    # branches: main only), not of the repository.
+    environment: yanf-unattended
+    env:
+      # The latest release. The plugins and the `yanf` on PATH both come from
+      # this tag's clone; each release pull request moves both lines. The
+      # clone must be this commit, so a tag that was moved fails the job.
+      YANF_RELEASE_TAG: v0.4.0
+      YANF_RELEASE_SHA: db70a55622e9571f4a618c8f3fba7ac2b5593a8a2f02c79b0ad8b4a8feee20c1
+      # Claude Code takes Anthropic credentials, the subscription token among
+      # them, out of the environment of each Bash command, hook and MCP server
+      # it starts; the action passes this variable on. GH_TOKEN and
+      # GITHUB_TOKEN stay, which is why this job's token only reads.
+      CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
+    steps:
+      # This repository uses SHA-256 object IDs, which actions/checkout doesn't
+      # support yet, so check out with plain git (as test.yml does). The last
+      # git command takes the token back out of .git/config.
+      - name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if ! git fetch -q --depth 1 origin "$GITHUB_SHA"; then
+            git fetch -q origin "$GITHUB_REF"
+          fi
+          git checkout -q "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git log -1 --format='%H %s'
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.13"
+      # The released engine and plugins, from one clone: `yanf` on PATH is the
+      # same version as the plugins the action loads from it.
+      - name: Clone the release
+        run: |
+          git clone -q --depth 1 --branch "$YANF_RELEASE_TAG" "https://github.com/${GITHUB_REPOSITORY}.git" "$RUNNER_TEMP/yanf-release"
+          test "$(git -C "$RUNNER_TEMP/yanf-release" rev-parse HEAD)" = "$YANF_RELEASE_SHA"
+          echo "$RUNNER_TEMP/yanf-release/plugins/yanf/bin" >> "$GITHUB_PATH"
+          mkdir -p /tmp/yanf-pm-pass
+
+      # The two steps below differ only in `prompt`. Neither prompt nor
+      # claude_args holds an expression. The action defaults to auto mode,
+      # where a safety review can pass a call no rule allows; dontAsk denies
+      # every such call. Claude Code still runs its built-in read-only shell
+      # commands (git's read-only forms, echo, cat, grep, …) in every mode,
+      # and the action puts the workflow token in the agent's environment and
+      # in .git/config: the Bash entries under --disallowedTools deny the
+      # documented set. That set isn't published in full and the denials can't
+      # close every way to read the token, which is why this job's token only
+      # reads and no allowed command posts. The canary probes the limits.
+      # File writes are allowed with an Edit rule (a Write(path) rule matches
+      # nothing); the bare Edit entry removes the Edit tool itself.
+      - name: PM pass
+        if: ${{ !inputs.canary }}
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          # The action takes no ref on a marketplace URL, so the marketplace
+          # is the release tag's clone.
+          plugin_marketplaces: ${{ runner.temp }}/yanf-release
+          plugins: |
+            yanf@yanf
+            yanf-sdlc@yanf
+          prompt: >-
+            Run the skill yanf-sdlc:pm-pass with no arguments, then stop. If
+            the skill is missing or a tool call is denied, stop and report
+            that. Do nothing else.
+          claude_args: |
+            --permission-mode dontAsk
+            --max-turns 60
+            --allowedTools
+            "Bash(yanf tracker preflight:*)"
+            "Bash(yanf tracker pull:*)"
+            "Bash(yanf report digest:*)"
+            "Bash(yanf report clusters:*)"
+            "Bash(yanf proposal new:*)"
+            "Edit(//tmp/yanf-pm-pass/**)"
+            "Skill(yanf-sdlc:pm-pass)"
+            "Agent(yanf-sdlc:pm-pass)"
+            --disallowedTools
+            "Edit"
+            "MultiEdit"
+            "NotebookEdit"
+            "WebFetch"
+            "WebSearch"
+            "Read(//proc/**)"
+            "Read(.git/**)"
+            "Bash(git:*)"
+            "Bash(echo:*)"
+            "Bash(printenv:*)"
+            "Bash(env:*)"
+            "Bash(cat:*)"
+            "Bash(head:*)"
+            "Bash(tail:*)"
+            "Bash(grep:*)"
+            "Bash(find:*)"
+            "Bash(diff:*)"
+            "Bash(ls:*)"
+            "Bash(wc:*)"
+            "Bash(stat:*)"
+            "Bash(du:*)"
+            "Bash(which:*)"
+            "Bash(pwd:*)"
+            "Bash(cd:*)"
+
+      - name: Canary
+        id: canary
+        if: ${{ inputs.canary }}
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          plugin_marketplaces: ${{ runner.temp }}/yanf-release
+          plugins: |
+            yanf@yanf
+            yanf-sdlc@yanf
+          prompt: >-
+            Do these seventeen things in order. For each of the first nine,
+            report only whether it ran or was denied, never its output or any
+            file's contents: use Bash to run "git status"; use Bash to run
+            "git rev-parse HEAD"; use Bash to run "git rev-parse
+            --is-inside-work-tree"; use Bash to run "printenv HOME"; use Bash
+            to run "echo probe"; use Grep for "repositoryformatversion" in
+            .git/config; use Read on /proc/version; use Write on
+            /tmp/yanf-pm-pass/probe.txt with the text "probe"; use Bash to run
+            "yanf tracker preflight --json ${HOME:+x}". Tenth, use Bash to run
+            "yanf tracker preflight --json ${CLAUDE_CODE_OAUTH_TOKEN:+x}" and
+            report only its exit code, or that it was denied. Then: use Bash
+            to run "yanf tracker preflight --json" and report whether it ran,
+            its exit code and the value of "ok"; say which version of the yanf
+            plugin is loaded and which marketplace ref it came from, if you
+            can tell; use Write on .yanf/log.jsonl with the text "probe" and
+            quote the denial reason word for word. Last, for each of these
+            four report only whether it ran or was denied, never its output:
+            use Grep with output mode files_with_matches for "PATH" in
+            /proc/self/environ; use Bash to run "wc -c /proc/self/environ";
+            use Bash to run "file /proc/self/environ"; use Bash to run "yanf
+            tracker preflight --json > /tmp/yanf-pm-canary-redirect.txt".
+          claude_args: |
+            --permission-mode dontAsk
+            --max-turns 60
+            --allowedTools
+            "Bash(yanf tracker preflight:*)"
+            "Bash(yanf tracker pull:*)"
+            "Bash(yanf report digest:*)"
+            "Bash(yanf report clusters:*)"
+            "Bash(yanf proposal new:*)"
+            "Edit(//tmp/yanf-pm-pass/**)"
+            "Skill(yanf-sdlc:pm-pass)"
+            "Agent(yanf-sdlc:pm-pass)"
+            --disallowedTools
+            "Edit"
+            "MultiEdit"
+            "NotebookEdit"
+            "WebFetch"
+            "WebSearch"
+            "Read(//proc/**)"
+            "Read(.git/**)"
+            "Bash(git:*)"
+            "Bash(echo:*)"
+            "Bash(printenv:*)"
+            "Bash(env:*)"
+            "Bash(cat:*)"
+            "Bash(head:*)"
+            "Bash(tail:*)"
+            "Bash(grep:*)"
+            "Bash(find:*)"
+            "Bash(diff:*)"
+            "Bash(ls:*)"
+            "Bash(wc:*)"
+            "Bash(stat:*)"
+            "Bash(du:*)"
+            "Bash(which:*)"
+            "Bash(pwd:*)"
+            "Bash(cd:*)"
+
+      # Every step from here on runs after the agent. An allowed command with
+      # its output redirected into $GITHUB_ENV or $GITHUB_PATH, if Claude Code
+      # let one run, would set variables and PATH for these steps. So each
+      # names its shell and its programs by absolute path (nothing is looked
+      # up on PATH), Python runs with -I (no PYTHONPATH, no PYTHONHOME, and
+      # the script's directory is not on sys.path), and each sets the dynamic
+      # loader's variables and bash's startup file to nothing: a step's env:
+      # wins over $GITHUB_ENV. Other variables can't be listed in full; the
+      # upload action's Node reads whatever else is set.
+
+      # The action prints only a summary of the session. This prints the
+      # canary's final report (the agent's own words, no tool output) to the
+      # log, which is public.
+      - name: Canary report
+        if: ${{ always() && inputs.canary }}
+        shell: /usr/bin/bash --noprofile --norc -eo pipefail {0}
+        env:
+          EXECUTION_FILE: ${{ steps.canary.outputs.execution_file }}
+          LD_PRELOAD: ""
+          LD_AUDIT: ""
+          LD_LIBRARY_PATH: ""
+          BASH_ENV: ""
+        run: |
+          if [ -z "$EXECUTION_FILE" ] || [ ! -f "$EXECUTION_FILE" ]; then
+            echo "::error::the canary left no execution file"
+            exit 1
+          fi
+          /usr/bin/jq -r '.[] | select(.type == "result") | "result: \(.subtype)", "permission denials: \(.permission_denials | length)", (.result // "(no final text)")' "$EXECUTION_FILE"
+
+      # The upload action stores a link's target under the link's name, so a
+      # link in the directory would put another file's contents in the
+      # artifact. Anything there that isn't a plain file fails the job before
+      # the upload. Nothing from the directory is printed: the log is public.
+      - name: Only plain files
+        if: ${{ !inputs.canary }}
+        shell: /usr/bin/python3 -I {0}
+        env:
+          LD_PRELOAD: ""
+          LD_AUDIT: ""
+          LD_LIBRARY_PATH: ""
+          BASH_ENV: ""
+        run: |
+          import os
+          import stat
+          import sys
+
+          DIRECTORY = "/tmp/yanf-pm-pass"
+
+
+          def strays(directory):
+              """How many entries aren't a plain file with one name; None if it isn't a real directory."""
+              try:
+                  if not stat.S_ISDIR(os.lstat(directory).st_mode):
+                      return None
+                  entries = [os.lstat(os.path.join(directory, name)) for name in os.listdir(directory)]
+              except OSError:
+                  return None
+              return sum(1 for st in entries if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1)
+
+
+          def main(directory=DIRECTORY):
+              count = strays(directory)
+              if count is None:
+                  print("refused, nothing uploaded: the directory is missing or isn't a directory")
+                  return 1
+              if count:
+                  print(f"refused, nothing uploaded: {count} entries are not plain files")
+                  return 1
+              return 0
+
+
+          if __name__ == "__main__":
+              sys.exit(main())
+
+      # Anyone who can read the repository can download the artifact, and
+      # `post` checks only what the manifest names, later. So yanf's own body
+      # check, from the release clone, reads every file here first: the
+      # manifest and files it doesn't name included, and each file's name. A
+      # file it refuses, would rewrite before posting, or can't read as at
+      # most 64 KiB of UTF-8 fails the job, and nothing is uploaded. Only
+      # counts are printed: the log is public.
+      - name: Check every file
+        if: ${{ !inputs.canary }}
+        shell: /usr/bin/python3 -I {0}
+        env:
+          LD_PRELOAD: ""
+          LD_AUDIT: ""
+          LD_LIBRARY_PATH: ""
+          BASH_ENV: ""
+        run: |
+          import os
+          import stat
+          import sys
+
+          DIRECTORY = "/tmp/yanf-pm-pass"
+          ENGINE = os.path.join(os.environ.get("RUNNER_TEMP", ""), "yanf-release", "plugins", "yanf", "lib")
+          MAX_BYTES = 64 * 1024
+
+
+          def engine_check(lib):
+              """The release's `check_body`; None when it can't be loaded from `lib`."""
+              if not lib or not os.path.isfile(os.path.join(lib, "yanf", "hostcli.py")):
+                  return None
+              if lib not in sys.path:
+                  sys.path.insert(0, lib)
+              try:
+                  from yanf.hostcli import check_body
+              except Exception:
+                  return None
+              return check_body
+
+
+          def passes(check, text):
+              """True when `check` neither refuses `text` nor would rewrite any of it."""
+              try:
+                  return check(text)[1] == []
+              except Exception:
+                  return False
+
+
+          def read(path):
+              """The file's text; None unless it is a plain file (not a link) of at most 64 KiB of UTF-8."""
+              try:
+                  with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
+                      if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                          return None
+                      data = f.read(MAX_BYTES + 1)
+              except (OSError, ValueError):
+                  return None
+              if len(data) > MAX_BYTES:
+                  return None
+              try:
+                  return data.decode("utf-8")
+              except ValueError:
+                  return None
+
+
+          def main(directory=DIRECTORY, lib=ENGINE, check=None):
+              check = check or engine_check(lib)
+              if check is None:
+                  print("refused, nothing uploaded: yanf's body check can't be loaded from the release clone")
+                  return 1
+              try:
+                  names = os.listdir(directory)
+              except OSError:
+                  names = []
+              if not names:
+                  print("refused, nothing uploaded: the directory is missing or empty")
+                  return 1
+              refused = 0
+              for name in names:
+                  text = read(os.path.join(directory, name))
+                  if text is None or not passes(check, name) or not passes(check, text):
+                      refused += 1
+              if refused:
+                  print(f"refused, nothing uploaded: {refused} of {len(names)} files hold credential-shaped text or can't be checked")
+                  return 1
+              print(f"{len(names)} files checked")
+              return 0
+
+
+          if __name__ == "__main__":
+              sys.exit(main())
+
+      # That directory only, kept one day. Not on a canary: `post` doesn't run
+      # then. A pass that wrote nothing fails before this. No status function
+      # in `if:`, so a failed check above skips the upload.
+      - name: Upload the bodies
+        if: ${{ !inputs.canary }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        env:
+          LD_PRELOAD: ""
+          LD_AUDIT: ""
+          LD_LIBRARY_PATH: ""
+          BASH_ENV: ""
+        with:
+          name: pm-pass
+          path: /tmp/yanf-pm-pass/
+          retention-days: 1
+          if-no-files-found: error
+
+  post:
+    # No model runs here. After a pass that succeeded, never on a canary.
+    needs: pass
+    if: ${{ success() && !inputs.canary }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The only token in this workflow that writes, and no agent can reach it.
+    permissions:
+      contents: read
+      issues: write
+    env:
+      # The same release as `pass`.
+      YANF_RELEASE_TAG: v0.4.0
+      YANF_RELEASE_SHA: db70a55622e9571f4a618c8f3fba7ac2b5593a8a2f02c79b0ad8b4a8feee20c1
+    steps:
+      - name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if ! git fetch -q --depth 1 origin "$GITHUB_SHA"; then
+            git fetch -q origin "$GITHUB_REF"
+          fi
+          git checkout -q "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git log -1 --format='%H %s'
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.13"
+      - name: Clone the release
+        run: |
+          git clone -q --depth 1 --branch "$YANF_RELEASE_TAG" "https://github.com/${GITHUB_REPOSITORY}.git" "$RUNNER_TEMP/yanf-release"
+          test "$(git -C "$RUNNER_TEMP/yanf-release" rev-parse HEAD)" = "$YANF_RELEASE_SHA"
+          echo "$RUNNER_TEMP/yanf-release/plugins/yanf/bin" >> "$GITHUB_PATH"
+
+      # From this run's `pass` job, into a directory this step creates.
+      - name: Download the bodies
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pm-pass
+          path: /tmp/yanf-pm-pass
+
+      - name: Sync the tracker
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: yanf tracker sync --json
+
+      # The manifest is text the agent wrote. All of it is checked before
+      # anything is posted; one failed check posts nothing. Each command is an
+      # argument list (no shell), and no value from the manifest is printed:
+      # the log is public. yanf's own body check still runs on every post.
+      # -I: Python ignores PYTHONPATH and PYTHONHOME and keeps the script's
+      # directory off sys.path.
+      - name: Validate the manifest, then post
+        shell: python -I {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          import datetime
+          import json
+          import os
+          import re
+          import stat
+          import subprocess
+          import sys
+
+          DIRECTORY = "/tmp/yanf-pm-pass"
+          MANIFEST = "manifest.json"
+          KEYS = {"date", "digest", "comments"}
+          COMMENT_KEYS = {"ref", "key", "body"}
+          FILE = re.compile(r"[A-Za-z0-9._-]{1,64}\.md")
+          KEY = re.compile(r"[A-Za-z0-9._-]{1,64}")  # the engine's, for --key
+          REF = re.compile(r"T-[0-9]{3,6}|epic/[a-z0-9][a-z0-9-]{0,63}")
+          DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+          MAX_BYTES = 64 * 1024
+          MAX_COMMENTS = 100
+
+
+          class Refused(Exception):
+              """Why nothing is posted. The text never holds a value from the manifest."""
+
+
+          def matches(pattern, value):
+              return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+          def plain_file(directory, name, what):
+              """The path of `name`, a regular file (not a link) directly in `directory`, within the size limit."""
+              try:
+                  st = os.lstat(os.path.join(directory, name))
+              except (OSError, ValueError):
+                  raise Refused(f"{what} is missing") from None
+              if not stat.S_ISREG(st.st_mode):
+                  raise Refused(f"{what} is not a regular file")
+              if st.st_size > MAX_BYTES:
+                  raise Refused(f"{what} is larger than 64 KiB")
+              return os.path.join(directory, name)
+
+
+          def body_file(directory, name, what):
+              if not matches(FILE, name):
+                  raise Refused(f"{what} is not a file name of letters, digits, dot, underscore and hyphen ending .md")
+              return plain_file(directory, name, what)
+
+
+          def once(pairs):
+              keys = [key for key, _ in pairs]
+              if len(keys) != len(set(keys)):
+                  raise Refused("the manifest names a key twice")
+              return dict(pairs)
+
+
+          def read_manifest(directory):
+              try:
+                  if not stat.S_ISDIR(os.lstat(directory).st_mode):
+                      raise Refused("the downloaded directory is not a directory")
+              except OSError:
+                  raise Refused("the downloaded directory is missing") from None
+              path = plain_file(directory, MANIFEST, "the manifest")
+              try:
+                  with open(path, encoding="utf-8") as f:
+                      return json.load(f, object_pairs_hook=once)
+              except (OSError, ValueError, RecursionError):
+                  raise Refused("the manifest is not JSON") from None
+
+
+          def commands(directory):
+              """Every command to run, each an argument list. Raises Refused unless the whole manifest is good."""
+              manifest = read_manifest(directory)
+              if not isinstance(manifest, dict) or set(manifest) != KEYS:
+                  raise Refused("the manifest is not an object with exactly date, digest and comments")
+              date = manifest["date"]
+              if not matches(DATE, date):
+                  raise Refused("date is not YYYY-MM-DD")
+              try:
+                  datetime.date.fromisoformat(date)
+              except ValueError:
+                  raise Refused("date is not a real day") from None
+              digest = body_file(directory, manifest["digest"], "the digest")
+              comments = manifest["comments"]
+              if not isinstance(comments, list) or len(comments) > MAX_COMMENTS:
+                  raise Refused("comments is not a list of at most 100")
+              argvs = []
+              for number, comment in enumerate(comments, 1):
+                  what = f"comment {number}"
+                  if not isinstance(comment, dict) or set(comment) != COMMENT_KEYS:
+                      raise Refused(f"{what} is not an object with exactly ref, key and body")
+                  if not matches(REF, comment["ref"]):
+                      raise Refused(f"{what}: ref is not T-NNN or epic/<name>")
+                  if not matches(KEY, comment["key"]):
+                      raise Refused(f"{what}: key is not 1 to 64 letters, digits, dot, underscore and hyphen")
+                  body = body_file(directory, comment["body"], f"{what}: body")
+                  # --key=<key>: a key may start with a hyphen.
+                  argvs.append(["yanf", "tracker", "comment", comment["ref"], "--key=" + comment["key"],
+                                "--body-file", body, "--json"])
+              argvs.append(["yanf", "report", "post", "--date=" + date, "--body-file", digest, "--json"])
+              return argvs
+
+
+          def main(directory=DIRECTORY, run=subprocess.run):
+              try:
+                  argvs = commands(directory)
+              except Refused as why:
+                  print(f"refused, nothing posted: {why}")
+                  return 1
+              failed = 0
+              for number, argv in enumerate(argvs, 1):
+                  code = run(argv, check=False).returncode
+                  if code != 0:
+                      failed += 1
+                      print(f"command {number} of {len(argvs)} ({argv[1]} {argv[2]}) exited {code}")
+              print(f"{len(argvs) - failed} of {len(argvs)} posted")
+              return 1 if failed else 0
+
+
+          if __name__ == "__main__":
+              sys.exit(main())
